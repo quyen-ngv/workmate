@@ -40,7 +40,7 @@ from .clock import AwakeClock
 from .command_guard import CommandGuard, command_limit
 from .gate import OfficeGate
 from .watchdog import Watchdog
-from .workspace import ticket_env, ticket_tmp
+from .workspace import ticket_env, ticket_tmp, without_office_venv
 
 # What a chat reads besides talking: documents of the connected systems (Jira, Confluence…), never a write to them.
 CHAT_READ_TOOLS = [*SOURCE_TOOLS, *(t for t in ATLASSIAN_TOOLS if t.read_only and t.effect == "read")]
@@ -48,6 +48,7 @@ TICKET_TOOLS = OFFICE_TOOLS + KNOWLEDGE_TOOLS + DOCS_TOOLS + WORK_TOOLS + CODE_T
 
 if TYPE_CHECKING:
     from mimions.app import Office
+    from mimions.domain.knowledge import Memory
     from mimions.domain.org import Actor, Position
 
 log = logging.getLogger(__name__)
@@ -63,6 +64,9 @@ class Executor:
         self.office = office
         self._stopped: set[str] = set()  # runs stopped by a person; checked between tries of a failed turn
         self._retry_waits: dict[str, asyncio.Event] = {}  # run_id → wakes the wait before the next try
+        # chat session key → memories (id, content) already in that session's transcript: a resumed chat is not
+        # told the same memories with every message (they would pile up in its context)
+        self._chat_memories: dict[str, set[tuple[int, str]]] = {}
 
     async def run_ticket(self, wake: WakeRequest, run_id: str) -> RunStatus:
         office = self.office
@@ -179,7 +183,7 @@ class Executor:
                     actor,
                     language=office.settings.language,
                     skills=office.skills.for_actor(actor, position),
-                    memories=await office.memory.context_for(actor, f"{ticket.title} {ticket.description}"),
+                    memories=await office.memory.context_for(actor, f"{ticket.title} {ticket.description}", project_id=ticket.project_id),
                 )
             spec = TurnSpec(
                 run_id=run_id,
@@ -362,6 +366,18 @@ class Executor:
             redo=redo,
         )
 
+    async def _chat_memories_to_tell(
+        self, session_key: str, resume: str | None, actor: Actor, query: str, project_id: str | None
+    ) -> list[Memory]:
+        """The memories that bear on these messages and are not in the chat's session yet (all of them for a new one)."""
+        if resume is None:
+            self._chat_memories.pop(session_key, None)
+        told = self._chat_memories.setdefault(session_key, set())
+        found = await self.office.memory.context_for(actor, query, project_id=project_id)
+        memories = [m for m in found if (m.id, m.content) not in told]
+        told.update((m.id, m.content) for m in memories)
+        return memories
+
     async def _drop_seen(self, actor_id: str, ticket_id: int, gate: OfficeGate, status: RunStatus) -> None:
         """A change or a direction delivered mid-run (gate interrupt) needs no second wake."""
         office = self.office
@@ -423,7 +439,9 @@ class Executor:
                     ticket_key,
                     recent,
                     project=context.project_line(project, str(cwd), chat=True),
-                    memories=await office.memory.context_for(actor, " ".join(m.body for m in history[-5:])),
+                    memories=await self._chat_memories_to_tell(
+                        session_key, resume, actor, " ".join(m.body for m in history[-5:]), conv.project_id
+                    ),
                 ),
                 cwd=cwd,
                 system_prompt=context.chat_system_prompt(
@@ -519,7 +537,7 @@ class Executor:
         # Ticket folders live under the data dir, which may itself sit inside a git repo (e.g. a home folder
         # under version control). Stop git from walking up past the workspaces, so a `git commit` in a
         # scratch folder can never land in some enclosing repository.
-        env = {"GIT_CEILING_DIRECTORIES": str(self.office.settings.workspaces_dir.resolve())}
+        env = {"GIT_CEILING_DIRECTORIES": str(self.office.settings.workspaces_dir.resolve()), **without_office_venv()}
         # The AI's CLI (Kiro, Claude) is a Node program: it does not read the operating system's certificate store, so
         # on a network that inspects TLS it is given the same certificate authorities the office trusts.
         node_ca = node_ca_file(self.office.settings.data_dir)
@@ -583,6 +601,10 @@ class Executor:
                 mark = guard.clock.now() if guard is not None else 0.0
                 result = await self._run_once(spec, watched, sink, stall)
                 result.usage.model = result.usage.model or spec.model or ""
+                if result.status == TurnStatus.ERROR and failures.rate_limited(result.error):
+                    # One place for both runtimes (Kiro's throttling text too): a rate limit waits for its reset in _settle,
+                    # it is not a network failure to retry at once.
+                    result.status = TurnStatus.RATE_LIMITED
                 await self.office.runs.event(
                     spec.run_id,
                     "turn",
@@ -704,13 +726,21 @@ class Executor:
             return RunStatus.PARKED, None
 
         if result.status == TurnStatus.RATE_LIMITED:
+            # The reset the runtime gave, else the wait the error text names, else the setting: never "now", or the
+            # ticket runs again at once and loops (a reset already past is no reset).
+            now = datetime.now(UTC)
             resets = result.rate_limit.resets_at if result.rate_limit else None
-            not_before = datetime.fromtimestamp(resets, UTC).isoformat(timespec="seconds") if resets else None
+            if resets and resets > now.timestamp():
+                not_before = datetime.fromtimestamp(resets, UTC)
+            else:
+                not_before = now + timedelta(seconds=failures.rate_limit_wait(result.error) or office.settings.rate_limit_wait_s)
             if still_mine:
                 await office.tickets.transition(
                     ticket.id, S.TODO, by="office", run_id=run_id, comment=f"Tạm dừng: hết hạn mức {runtime}. Sẽ tự làm tiếp khi hạn mức được làm mới."
                 )
-            await office.wakes.enqueue(actor_id, WakeSource.MANUAL, ticket_id=ticket.id, payload={"retry": "rate_limit"}, not_before=not_before)
+            await office.wakes.enqueue(
+                actor_id, WakeSource.MANUAL, ticket_id=ticket.id, payload={"retry": "rate_limit"}, not_before=not_before.isoformat(timespec="seconds")
+            )
             return RunStatus.FAILED, "rate limited"
 
         if result.status == TurnStatus.MAX_TURNS and await self._can_continue(run_id):

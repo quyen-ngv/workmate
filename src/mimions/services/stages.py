@@ -137,7 +137,7 @@ class StageService:
         """What the team already knows that bears on this ticket: memories and similar earlier tickets."""
         office = self.office
         query = f"{ticket.title} {ticket.description[:400]}"
-        memories = await office.memory.context_for(actor, query)
+        memories = await office.memory.context_for(actor, query, project_id=ticket.project_id)
         kb = await office.knowledge.for_ticket(ticket)
         similar: list[dict[str, Any]] = []
         seen: set[str] = {ticket.key}

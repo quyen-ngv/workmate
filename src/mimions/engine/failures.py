@@ -48,6 +48,21 @@ AUTH = re.compile(
 SIGN_IN = {"kiro": "kiro-cli login", "claude": "claude rồi gõ /login"}
 # Windows refused the CLI's command line (too long): the SDK reports it as "Claude Code not found".
 COMMAND_LINE_TOO_LONG = re.compile(r"WinError 206|filename or extension is too long", re.IGNORECASE)
+# A rate limit or quota, in Claude's words ("rate_limit", "API Error: 429") and Kiro's ("ThrottlingException", "Too many
+# requests", "rate limit exceeded", "usage limit"). One pattern for both runtimes; a rate limit is never retried at once.
+RATE_LIMIT = re.compile(
+    r"\brate[ -]limit(?:ed|s)?\b(?!\.\w)|\brate_limit_error\b|\bthrottling (?:limit|error)\b|\bThrottling(?:Exception|Error)\b"
+    r"|\bbeing throttled\b|\bthrottled by\b|\b(?:usage|quota) limit\b|\bquota\b[^.\n]{0,40}\b(?:exceeded|exhausted|reached|over|used up)\b"
+    r"|too many requests|(?:status(?: code)?|http|api error):? ?429\b",
+    re.IGNORECASE,
+)
+# A wait the error text names: "retry after 30 seconds", "try again in 5 minutes", "resets in 2h", "Retry-After: 120".
+# A number without a unit is seconds.
+WAIT = re.compile(
+    r"\b(?:retry[ -]after|try again in|retry in|resets? in|wait)\s*:?\s*(\d+(?:\.\d+)?)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)?\b",
+    re.IGNORECASE,
+)
+UNIT_S = {"s": 1, "m": 60, "h": 3600}
 
 LABELS = {
     FailureKind.NETWORK: "mạng/API",
@@ -69,6 +84,19 @@ def classify(error: str | None, *, progressed: bool, stalled: bool = False, comm
     if command_killed:
         return FailureKind.COMMAND_TIMEOUT
     return FailureKind.AI
+
+
+def rate_limited(error: str | None) -> bool:
+    return bool(RATE_LIMIT.search(error or ""))
+
+
+def rate_limit_wait(error: str | None) -> float | None:
+    """Seconds the error text asks the ticket to wait before the next try; None when it names none (or zero)."""
+    found = WAIT.search(error or "")
+    if not found:
+        return None
+    seconds = float(found.group(1)) * UNIT_S[(found.group(2) or "s")[0].lower()]
+    return seconds if seconds > 0 else None
 
 
 def label(kind: str | None) -> str:

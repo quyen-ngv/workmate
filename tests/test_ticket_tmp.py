@@ -206,3 +206,18 @@ def test_ac5_build_guides_say_use_tmpdir_not_tmp():
     for template_name in ("code", "quick"):
         assert "Temp files: use $TMPDIR" in _stage(template_name, "build") and "not /tmp" in _stage(template_name, "build")
         assert "$TMPDIR" not in _stage(template_name, "pr")
+
+
+def test_the_offices_own_virtualenv_is_kept_out_of_the_ai_commands(tmp_path) -> None:
+    """Started with `uv run`, the office's venv is first on PATH: a bare `python` in a worktree of a Python project
+    would import the office's installed packages instead of the worktree's code."""
+    import os
+
+    from mimions.engine.workspace import without_office_venv
+
+    venv, base = tmp_path / ".venv", tmp_path / "python"
+    bin_dir = venv / ("Scripts" if os.name == "nt" else "bin")
+    other = str(tmp_path / "tools")
+    environ = {"PATH": os.pathsep.join([str(bin_dir), other, str(bin_dir) + os.sep]), "VIRTUAL_ENV": str(venv)}
+    assert without_office_venv(environ, str(venv), str(base)) == {"PATH": other, "VIRTUAL_ENV": ""}
+    assert without_office_venv(environ, str(base), str(base)) == {}, "an office outside a virtualenv changes nothing"

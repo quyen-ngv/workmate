@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 from collections.abc import AsyncIterator
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,7 @@ from mimions.app import Office
 from mimions.config import Settings
 from mimions.domain.run import RateLimit, RunStatus, TurnResult, TurnStatus, Usage
 from mimions.engine import executor as executor_module
+from mimions.engine import failures
 from mimions.engine.clock import AwakeClock
 from mimions.engine.command_guard import CommandGuard, command_limit
 from mimions.engine.failures import FailureKind, classify
@@ -128,7 +130,10 @@ def sleeps(*seconds: str) -> list[psutil.Process]:
 
 def written(pid_file: Path) -> bool:
     """The command's shell wrote its PID file completely (the redirect creates it first, empty)."""
-    return pid_file.exists() and pid_file.read_text().split()[-1:] == ["."]
+    try:
+        return pid_file.read_text().split()[-1:] == ["."]
+    except OSError:  # not there yet, or (Windows) the shell is still writing it
+        return False
 
 
 # ---- office fixtures ----------------------------------------------------------------------------------------
@@ -579,6 +584,73 @@ async def test_ac12_rate_limit_not_retried(office: Office, runtime: FakeRuntime)
     assert "hết hạn mức Claude" in await comments(office, ticket.id)
     wake = await office.wakes.pending_for(run.actor_id, ticket.id)
     assert wake is not None and any(r.get("retry") == "rate_limit" for r in wake.payload.get("reasons", []))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ThrottlingException: Rate exceeded",
+        "Too many requests, slow down",
+        "rate limit exceeded for kiro",
+        "Usage limit reached",
+        "Your quota is over for this month",
+        "API Error: 429 Too Many Requests",
+        "HTTP 429",
+    ],
+)
+def test_ac14_rate_limit_text_of_both_runtimes(text: str) -> None:
+    assert failures.rate_limited(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["wrote 500 lines", "FileNotFoundError: no such file", "rate limiter.ts failed its test", "exit code 4290", "rate_limit.py has a bug", "the output throttled the loop"],
+)
+def test_ac14_other_errors_are_not_rate_limits(text: str) -> None:
+    assert not failures.rate_limited(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "seconds"),
+    [
+        ("ThrottlingException: retry after 30 seconds", 30),
+        ("try again in 5 minutes", 300),
+        ("quota resets in 2h", 7200),
+        ("Retry-After: 120", 120),
+        ("Too many requests", None),
+        ("retry after 0 seconds", None),
+        ("await 5 files", None),
+    ],
+)
+def test_ac14_wait_named_in_error_text(text: str, seconds: float | None) -> None:
+    assert failures.rate_limit_wait(text) == seconds
+
+
+async def _wake_due(office: Office, ticket_id: int) -> float:
+    row = await office.db.fetchone("SELECT not_before FROM wake_requests WHERE ticket_id = ? AND status = 'pending'", (ticket_id,))
+    return datetime.fromisoformat(row["not_before"]).timestamp()
+
+
+async def test_ac14_kiro_throttling_waits_the_wait_named_in_text(office: Office, runtime: FakeRuntime) -> None:
+    before = time.time()
+    runtime.scripts += [error("ThrottlingException: Too many requests, retry after 30 seconds")]
+    ticket, [run] = await run_ticket(office, model="kiro")
+    assert len(runtime.specs) == 1 and run.status == RunStatus.FAILED
+    assert await events(office, run.id, "retry") == [] and run.error == "rate limited" and run.error_kind is None
+    assert before + 29 <= await _wake_due(office, ticket.id) <= time.time() + 30
+
+
+async def test_ac14_no_reset_time_waits_rate_limit_wait_s(office: Office, runtime: FakeRuntime) -> None:
+    office.settings.rate_limit_wait_s = 42
+    before = time.time()
+    runtime.scripts += [error("ThrottlingException: Rate exceeded")]
+    ticket, [run] = await run_ticket(office, model="kiro")
+    assert len(runtime.specs) == 1 and await events(office, run.id, "retry") == []
+    assert before + 41 <= await _wake_due(office, ticket.id) <= time.time() + 42
+
+
+def test_ac14_default_rate_limit_wait_s() -> None:
+    assert Settings(data_dir=Path("x")).rate_limit_wait_s == 300
 
 
 @pytest.mark.parametrize(("model", "name", "other"), [("kiro", "Kiro", "Claude"), (None, "Claude", "Kiro")])

@@ -67,6 +67,14 @@ class Rule(BaseModel):
     def specificity(self) -> int:
         return SPECIFICITY.get(scope_kind(self.scope), 0)
 
+    def excerpt(self, limit: int = 1200) -> str:
+        """The body, cut at `limit` characters with a note saying where the rest is (never cut silently)."""
+        text = self.body.strip()
+        if len(text) <= limit:
+            return text
+        where = f"read {self.source[5:]} in the project folder" if (self.source or "").startswith("file:") else f"rule_search {self.id}"
+        return f"{text[:limit]}… (cut at {limit} of {len(text)} characters: {where} for the rest)"
+
     def applies_to_stage(self, stage: str) -> bool:
         stages = [s.strip() for s in self.stage.split(",") if s.strip()]
         return "any" in stages or stage in stages
@@ -84,12 +92,7 @@ class CompiledRules(BaseModel):
         return [r.ref for r in (*self.guidelines, *self.checks, *self.policies, *self.gates)]
 
     def guideline_lines(self) -> list[str]:
-        lines = [f"[{r.id}] {r.title}: {_one(r.body)}" for r in self.guidelines]
+        lines = [f"[{r.id}] {r.title}: {r.excerpt()}" for r in self.guidelines]
         if self.overflow:
             lines.append("More rules apply (read with rule_search): " + ", ".join(f"{r.id} {r.title}" for r in self.overflow))
         return lines
-
-
-def _one(text: str, limit: int = 1200) -> str:
-    text = text.strip()
-    return text if len(text) <= limit else text[:limit] + "…"

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import shutil
 from collections.abc import AsyncIterator
 
@@ -168,45 +167,80 @@ async def test_actor_creates_own_skill_via_tool(office, runtime):
     assert skill.ref.name == "release-checklist" and skill.created_by == "Minh"
 
 
-async def test_memory_compaction_merges_and_keeps_pinned(office, runtime):
-    from mimions.domain.run import TurnResult, TurnStatus
-    from mimions.engine.compaction import compact_memories
+async def test_ai_updates_and_forgets_memories_it_can_see(office, runtime):
+    minh, hung = await hire(office, "dev", "Minh"), await hire(office, "dev", "Hung")
+    own = await office.memory.add(minh, "Repo dùng Java 17", kind=MemoryKind.FACT, created_by="Minh")
+    team = await office.memory.add(minh, "Chạy test bằng mvn -q test", scope=MemoryScope.POSITION, created_by="Minh")
+    stale = await office.memory.add(minh, "Deploy thứ 6", kind=MemoryKind.DECISION, created_by="Minh")
+    results: list[str] = []
 
-    minh = await hire(office, "dev", "Minh")
-    ids = []
-    for text in ("Repo dùng Java 21", "Dự án dùng Java 21", "Test bằng JUnit 5", "Test bằng JUnit 5 + AssertJ", "Deploy thứ 6", "Không deploy thứ 6"):
-        ids.append((await office.memory.add(minh, text, kind=MemoryKind.FACT, created_by="Minh")).id)
-    pinned = await office.memory.add(minh, "Anh chủ thích câu ngắn", kind=MemoryKind.PREFERENCE, created_by="user", pinned=True)
-    answer = json.dumps(
-        {
-            "memories": [
-                {"kind": "fact", "content": "Dự án dùng Java 21", "from": ids[0:2]},
-                {"kind": "fact", "content": "Test bằng JUnit 5 + AssertJ", "from": ids[2:4]},
-                {"kind": "decision", "content": "Không deploy vào thứ 6", "from": ids[4:6]},
-            ]
-        },
-        ensure_ascii=False,
-    )
+    office.redact.register("mật-khẩu-kho-2026")
 
-    async def compact(ctx: TurnCtx) -> TurnResult:
-        assert ctx.spec.tools == [] and "Java 21" in ctx.spec.prompt and "câu ngắn" not in ctx.spec.prompt
-        return TurnResult(status=TurnStatus.COMPLETED, session_id="s", text="```json\n" + answer + "\n```")
+    async def work(ctx: TurnCtx) -> None:
+        results.append(await ctx.office("memory_update", {"id": own.id, "content": "Repo dùng Java 21 và Spring Boot 3"}))
+        results.append(await ctx.office("memory_update", {"id": team.id, "content": "Chạy test bằng mvn test"}))
+        results.append(await ctx.office("memory_update", {"id": own.id, "content": "Kho đặt mật-khẩu-kho-2026 ở wiki"}))
+        results.append(await ctx.office("memory_forget", {"id": stale.id, "reason": "đã đổi sang thứ 5"}))
+        await ctx.office("ticket_set_status", {"status": "done", "comment": "xong"})
 
-    runtime.scripts.append(compact)
-    result = await compact_memories(office, minh)
-    assert result == {"before": 6, "after": 3, "changed": 6}
-    contents = sorted(m.content for m in await office.memory.visible(minh))
-    assert contents == sorted(["Dự án dùng Java 21", "Test bằng JUnit 5 + AssertJ", "Không deploy vào thứ 6", pinned.content])
+    runtime.scripts.append(work)
+    await office.tickets.create("Sửa trí nhớ", assignee_actor_id=minh.id)
+    await office.scheduler.wait_idle(timeout=10)
 
-    async def garbage(ctx: TurnCtx) -> TurnResult:
-        return TurnResult(status=TurnStatus.COMPLETED, session_id="s", text="xin lỗi, tôi không làm được")
+    assert results[0] == f"Updated memory #{own.id}." and results[3] == f"Forgot memory #{stale.id}."
+    own_now = await office.memory.get_visible(minh, own.id)
+    assert "mật-khẩu-kho-2026" not in own_now.content and "Kho đặt" in own_now.content  # redacted like a save
+    assert (await office.memory.get_visible(hung, team.id)).content == "Chạy test bằng mvn test"  # the position's memory
+    with pytest.raises(NotFound):
+        await office.memory.get_visible(minh, stale.id)
 
-    for text in ("a1 x", "a2 x", "a3 x"):
-        await office.memory.add(minh, text, created_by="Minh")
-    runtime.scripts.append(garbage)
-    with pytest.raises(OfficeError):
-        await compact_memories(office, minh)
-    assert len(await office.memory.visible(minh)) == 7  # a bad answer changes nothing
+    # The next session's system prompt lists the kept memories with their ids, and not the forgotten one.
+    runtime.scripts.append(lambda ctx: _noop())
+    await office.tickets.create("Viết tiếp", assignee_actor_id=minh.id)
+    await office.scheduler.wait_idle(timeout=10)
+    prompt = runtime.specs[-1].system_prompt
+    assert f"- #{own.id} [fact, " in prompt and f"- #{team.id} [" in prompt and f"#{stale.id} [" not in prompt
+
+
+async def test_ai_cannot_change_or_forget_a_memory_it_cannot_see(office, runtime):
+    from mimions.tools.registry import ToolError
+
+    minh, hung = await hire(office, "dev", "Minh"), await hire(office, "dev", "Hung")
+    lan = await hire(office, "writer", "Lan")
+    own = await office.memory.add(minh, "Họp team thứ hai", created_by="Minh")
+    hung_own = await office.memory.add(hung, "Hung thích commit nhỏ", kind=MemoryKind.PREFERENCE, created_by="Hung")
+    lan_team = await office.memory.add(lan, "Báo cáo có bảng", scope=MemoryScope.POSITION, created_by="Lan")
+    lan_own = await office.memory.add(lan, "Lan hẹn khách lúc 10h", created_by="Lan")
+    gone = await office.memory.add(minh, "Thứ 2 họp lúc 9h", created_by="Minh")
+    await office.memory.delete(gone.id)
+    refused: list[str] = []
+
+    async def work(ctx: TurnCtx) -> None:
+        for name, args in (
+            ("memory_update", {"id": hung_own.id, "content": "Minh sửa"}),
+            ("memory_forget", {"id": hung_own.id}),
+            ("memory_update", {"id": lan_team.id, "content": "Minh sửa"}),
+            ("memory_forget", {"id": lan_team.id}),
+            ("memory_update", {"id": lan_own.id, "content": "Minh sửa"}),
+            ("memory_forget", {"id": lan_own.id}),
+            ("memory_update", {"id": gone.id, "content": "Minh sửa"}),
+            ("memory_update", {"id": own.id, "content": "bước " * 100}),
+            ("memory_update", {"id": own.id, "content": None}),
+        ):
+            with pytest.raises(ToolError) as err:
+                await ctx.office(name, args)
+            refused.append(str(err.value))
+        await ctx.office("ticket_set_status", {"status": "done", "comment": "xong"})
+
+    runtime.scripts.append(work)
+    await office.tickets.create("Thử sửa trí nhớ người khác", assignee_actor_id=minh.id)
+    await office.scheduler.wait_idle(timeout=10)
+
+    assert all("not found" in msg for msg in refused[:7]) and "Shorten it" in refused[7] and "as text" in refused[8]
+    assert (await office.memory.get_visible(hung, hung_own.id)).content == "Hung thích commit nhỏ"
+    assert (await office.memory.get_visible(lan, lan_team.id)).content == "Báo cáo có bảng"
+    assert (await office.memory.get_visible(lan, lan_own.id)).content == "Lan hẹn khách lúc 10h"
+    assert (await office.memory.get_visible(minh, own.id)).content == "Họp team thứ hai"  # a refused edit changes nothing
 
 
 async def test_history_search_finds_past_work_but_not_other_peoples_chats(office):
@@ -225,3 +259,53 @@ async def test_history_search_finds_past_work_but_not_other_peoples_chats(office
     assert len(docs) == 1 and "báo cáo riêng" in docs[0]["snip"]  # only the latest revision is indexed
     assert all(h["kind"] != "msg" for h in await office.memory.history(minh, "kho thang muoi"))  # not Minh's chat
     assert any(h["kind"] == "msg" for h in await office.memory.history(hung, "kho thang muoi"))
+
+
+async def test_a_memory_learned_in_a_project_stays_with_that_project(office, runtime, tmp_path):
+    """A lesson about one repository is put in front of that project's work only; a person's preference saved with
+    everywhere=true, and any memory saved outside a project, holds in every project. The AI's own search finds all."""
+    minh = await hire(office, "dev", "Minh")
+    from mimions.domain.work import ProjectAccess
+
+    billing = await office.projects.create("billing", path=None, access=ProjectAccess.READ_ONLY)
+    shop = await office.projects.create("shop", path=None, access=ProjectAccess.READ_ONLY)
+
+    async def work(ctx: TurnCtx) -> None:
+        await ctx.office("memory_save", {"content": "Repo billing chạy test bằng mvn -q test", "kind": "fact"})
+        await ctx.office("memory_save", {"content": "Anh chủ thích commit nhỏ", "kind": "preference", "everywhere": True})
+        await ctx.office("ticket_set_status", {"status": "done", "comment": "xong"})
+
+    runtime.scripts.append(work)
+    await office.tickets.create("Sửa hoàn tiền", assignee_actor_id=minh.id, project_id=billing.id)
+    await office.scheduler.wait_idle(timeout=10)
+    await office.memory.add(minh, "Họp team thứ hai", created_by="Minh")
+
+    def told(memories) -> set[str]:
+        return {m.content for m in memories}
+
+    everywhere = {"Anh chủ thích commit nhỏ", "Họp team thứ hai"}
+    assert told(await office.memory.context_for(minh, "test commit", project_id=billing.id)) == everywhere | {"Repo billing chạy test bằng mvn -q test"}
+    assert told(await office.memory.context_for(minh, "test commit", project_id=shop.id)) == everywhere
+    assert told(await office.memory.context_for(minh, "test commit")) == everywhere
+    [hit] = await office.memory.search(minh, "mvn")
+    assert hit.project_id == billing.id
+
+
+async def test_a_long_memory_is_refused_not_cut(office, runtime):
+    minh = await hire(office, "dev", "Minh")
+    with pytest.raises(ValueError, match="limit is 400"):
+        await office.memory.add(minh, "x" * 401, created_by="Minh")
+    seen: list[str] = []
+
+    async def work(ctx: TurnCtx) -> None:
+        from mimions.tools.registry import ToolError
+
+        with pytest.raises(ToolError) as refused:
+            await ctx.office("memory_save", {"content": "Quy trình release: " + "bước " * 100})
+        seen.append(str(refused.value))
+        await ctx.office("ticket_set_status", {"status": "done", "comment": "xong"})
+
+    runtime.scripts.append(work)
+    await office.tickets.create("Ghi nhớ", assignee_actor_id=minh.id)
+    await office.scheduler.wait_idle(timeout=10)
+    assert "Shorten it" in seen[0] and await office.memory.visible(minh) == []

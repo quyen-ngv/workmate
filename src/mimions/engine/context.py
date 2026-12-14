@@ -62,6 +62,8 @@ You are an employee in an office of AI actors. All work is managed through ticke
   work may help, and `history_search` to find how a similar ticket was done or decided before.
 - When you learn something reusable (a mistake and its fix, a project convention, the user's preference, a
   decision), save it with `memory_save`: one short sentence, a few per ticket at most.
+- A memory you see with its #id that turned out wrong or outdated: correct it with `memory_update`, or drop it with
+  `memory_forget`, instead of saving a second one.
 - When you notice a reusable procedure (steps, checklist, template), create or improve your own skill with
   `skill_save` (sub-skills go in files inside the skill).
 
@@ -120,7 +122,7 @@ def system_prompt(
 
 
 def _memory_lines(memories: list[Memory]) -> list[str]:
-    return [f"- [{m.kind.value}, {(m.updated_at or m.created_at)[:10]}] {m.content}" for m in memories]
+    return [f"- #{m.id} [{m.kind.value}, {(m.updated_at or m.created_at)[:10]}] {m.content}" for m in memories]
 
 
 CONVENTION_FILES = ("AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "CONVENTIONS.md", "docs/CONVENTIONS.md", "docs/STANDARDS.md")

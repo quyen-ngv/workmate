@@ -1,7 +1,8 @@
 """Long-term memory: lessons, facts, preferences and decisions, searchable with FTS5.
 
-Scopes: an actor sees its own memories, its position's, and the shared ones. Deletes are soft
-(`deleted_at`) so "undo" and "clear" are reversible from the database.
+Scopes: an actor sees its own memories, its position's, and the shared ones. A memory may also belong to a project:
+prompts then load it only for that project's work (search still finds it everywhere). Deletes are soft (`deleted_at`)
+so "undo" and "clear" are reversible from the database.
 """
 
 from __future__ import annotations
@@ -17,7 +18,8 @@ from mimions.domain.org import Actor
 from mimions.security.redact import Redactor
 from mimions.store import Database
 
-MAX_CONTENT = 1000
+MAX_CONTENT = 400  # one short sentence; a longer memory is refused so the AI shortens it (never cut silently)
+IN_PROJECT = "(project_id IS NULL OR project_id = ?)"
 VISIBLE = (
     "deleted_at IS NULL AND ((scope = 'actor' AND actor_id = ?) OR (scope = 'position' AND position_id = ?) "
     "OR scope = 'shared')"
@@ -41,11 +43,10 @@ class MemoryService:
         source_ticket_id: int | None = None,
         pinned: bool = False,
         conversation_id: str | None = None,  # where it was learned, so the 📌 notice shows up there
+        project_id: str | None = None,  # the project it holds for; None = everywhere
     ) -> Memory:
         # Never keep secrets in memory, even if an actor tries to.
-        text = self.redact(content.strip())[:MAX_CONTENT]
-        if not text:
-            raise ValueError("empty memory")
+        text = _checked(self.redact(content.strip()))
         existing = await self.db.fetchone(
             f"SELECT id FROM memories WHERE {VISIBLE} AND lower(content) = lower(?)", (actor.id, actor.position_id, text)
         )
@@ -55,7 +56,7 @@ class MemoryService:
         async with self.db.tx() as tx:
             cur = await tx.execute(
                 "INSERT INTO memories(actor_id, position_id, scope, kind, content, pinned, created_by, source_ticket_id, "
-                "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "created_at, updated_at, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     actor.id if scope == MemoryScope.ACTOR else None,
                     actor.position_id if scope == MemoryScope.POSITION else None,
@@ -67,6 +68,7 @@ class MemoryService:
                     source_ticket_id,
                     now,
                     now,
+                    project_id,
                 ),
             )
             memory_id = int(cur.lastrowid or 0)
@@ -81,29 +83,43 @@ class MemoryService:
             raise NotFound(f"Memory {memory_id} not found")
         return _memory(row)
 
-    async def visible(self, actor: Actor, *, limit: int = 200) -> list[Memory]:
+    async def get_visible(self, actor: Actor, memory_id: int) -> Memory:
+        """One memory this actor may see (its own, its position's, shared, not forgotten); anything else is NotFound."""
+        row = await self.db.fetchone(f"SELECT * FROM memories WHERE id = ? AND {VISIBLE}", (memory_id, actor.id, actor.position_id))
+        if not row:
+            raise NotFound(f"Memory {memory_id} not found")
+        return _memory(row)
+
+    async def visible(self, actor: Actor, *, limit: int = 200, project_id: str | None | bool = True) -> list[Memory]:
+        """`project_id` as in `search`."""
+        where = "" if project_id is True else f" AND {IN_PROJECT}"
         rows = await self.db.fetchall(
-            f"SELECT * FROM memories WHERE {VISIBLE} ORDER BY pinned DESC, updated_at DESC LIMIT ?",
-            (actor.id, actor.position_id, limit),
+            f"SELECT * FROM memories WHERE {VISIBLE}{where} ORDER BY pinned DESC, updated_at DESC LIMIT ?",
+            (actor.id, actor.position_id, *(() if project_id is True else (project_id,)), limit),
         )
         return [_memory(r) for r in rows]
 
-    async def search(self, actor: Actor, query: str, *, limit: int = 8) -> list[Memory]:
+    async def search(self, actor: Actor, query: str, *, limit: int = 8, project_id: str | None | bool = True) -> list[Memory]:
+        """`project_id`: True = every project's memories too (the AI's own search); a project id or None = that
+        project's and the general ones (what a prompt is given)."""
         match = _match(query)
         if not match:
             return []
+        where = "" if project_id is True else f" AND {IN_PROJECT}"
         rows = await self.db.fetchall(
-            f"SELECT m.* FROM memories_fts f JOIN memories m ON m.id = f.rowid WHERE memories_fts MATCH ? AND {VISIBLE} "
+            f"SELECT m.* FROM memories_fts f JOIN memories m ON m.id = f.rowid WHERE memories_fts MATCH ? AND {VISIBLE}{where} "
             "ORDER BY bm25(memories_fts) LIMIT ?",
-            (match, actor.id, actor.position_id, limit),
+            (match, actor.id, actor.position_id, *(() if project_id is True else (project_id,)), limit),
         )
         return [_memory(r) for r in rows]
 
-    async def context_for(self, actor: Actor, query: str, *, budget_chars: int = 2500) -> list[Memory]:
-        """Pinned first, then what matches the task, then the most recent — within a size budget."""
+    async def context_for(self, actor: Actor, query: str, *, project_id: str | None = None, budget_chars: int = 2500) -> list[Memory]:
+        """Pinned first, then what matches the task, then the most recent — within a size budget. Only the general
+        memories and those of `project_id`: another project's lessons do not belong in this prompt."""
         picked: dict[int, Memory] = {}
-        pinned = [m for m in await self.visible(actor, limit=50) if m.pinned]
-        for group in (pinned, await self.search(actor, query, limit=10), await self.visible(actor, limit=10)):
+        pinned = [m for m in await self.visible(actor, limit=50, project_id=project_id) if m.pinned]
+        matched = await self.search(actor, query, limit=10, project_id=project_id)
+        for group in (pinned, matched, await self.visible(actor, limit=10, project_id=project_id)):
             for m in group:
                 picked.setdefault(m.id, m)
         out, used = [], 0
@@ -139,7 +155,7 @@ class MemoryService:
 
     async def update(self, memory_id: int, *, content: str | None = None, pinned: bool | None = None) -> Memory:
         memory = await self.get(memory_id)
-        text = self.redact(content.strip())[:MAX_CONTENT] if content is not None else memory.content
+        text = _checked(self.redact(content.strip())) if content is not None else memory.content
         async with self.db.tx() as tx:
             await tx.execute(
                 "UPDATE memories SET content = ?, pinned = ?, updated_at = ? WHERE id = ?",
@@ -163,6 +179,17 @@ class MemoryService:
         return len(rows)
 
 
+def _checked(text: str) -> str:
+    if not text:
+        raise ValueError("empty memory")
+    if len(text) > MAX_CONTENT:
+        raise ValueError(
+            f"A memory is one short sentence: this one has {len(text)} characters, the limit is {MAX_CONTENT}. Shorten it "
+            "(or split it into separate facts); longer know-how belongs in a skill or a document."
+        )
+    return text
+
+
 def _match(query: str) -> str:
     terms = [t for t in re.findall(r"\w+", query.lower()) if len(t) > 1][:12]
     return " OR ".join(f'"{t}"' for t in terms)
@@ -180,6 +207,7 @@ def _memory(row: dict[str, Any]) -> Memory:
         created_by=row["created_by"],
         source_ticket_id=row["source_ticket_id"],
         use_count=row["use_count"],
+        project_id=row["project_id"],
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )

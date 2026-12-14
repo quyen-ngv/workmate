@@ -179,3 +179,30 @@ def test_the_chat_answer_streams_over_the_bus_and_its_pieces_are_not_stored(clie
     kinds = {r["kind"] for r in c.portal.call(lambda: office.db.fetchall("SELECT kind FROM run_events"))}
     assert "text" in kinds and "text_delta" not in kinds, "pieces of the answer are live only; the full text is logged"
     assert c.get("/api/copilot", headers=HEADERS).json()["messages"][-1]["body"] == "Xin chào bạn"
+
+
+def test_a_resumed_chat_is_told_each_memory_once(client) -> None:
+    """Memories ride along with a chat message (the system prompt stays fixed), but only the first time: the session's
+    transcript already holds them, so repeating them on every message would only fill the context."""
+    office, runtime, c = client
+    conv = c.get("/api/copilot", headers=HEADERS).json()["conversation"]["id"]
+    actor = c.portal.call(lambda: office.org.find_actor(office.settings.ai_name))
+    memory = c.portal.call(lambda: office.memory.add(actor, "Lan thích báo cáo ngắn", created_by="Lan"))
+    prompts: list[str] = []
+
+    async def ai(ctx: TurnCtx) -> TurnResult:
+        prompts.append(ctx.spec.prompt)
+        return TurnResult(status=TurnStatus.COMPLETED, session_id="s-mem", text="ok")
+
+    def say(body: str) -> None:
+        runtime.scripts.append(ai)
+        c.post(f"/api/conversations/{conv}/messages", json={"body": body}, headers=HEADERS)
+        c.portal.call(lambda: office.scheduler.wait_idle(timeout=15))
+
+    say("Lan muốn báo cáo thế nào?")
+    say("Còn báo cáo tuần thì sao?")
+    assert "Lan thích báo cáo ngắn" in prompts[0]
+    assert "Lan thích báo cáo ngắn" not in prompts[1], "the resumed session already holds that memory"
+    c.portal.call(lambda: office.memory.update(memory.id, content="Lan thích báo cáo ngắn, có bảng"))
+    say("Báo cáo tháng?")
+    assert "Lan thích báo cáo ngắn, có bảng" in prompts[2], "an edited memory is told again"

@@ -170,3 +170,15 @@ def test_chains_of_allowed_commands_need_no_approval(tmp_path) -> None:
     assert engine.decide("Bash", {"command": "py -m pytest -q 2>&1 | tail -5"}, ctx).decision == Decision.ALLOW
     assert engine.decide("Bash", {"command": "git add -A && rm -r build"}, ctx).decision != Decision.ALLOW
     assert engine.decide("Bash", {"command": "git commit -m $(cat secret)"}, ctx).decision != Decision.ALLOW
+
+
+def test_a_long_rule_is_never_cut_silently() -> None:
+    from mimions.domain.rules import CompiledRules, Rule, RuleKind
+
+    repo = Rule(id="R-1", title="Quy ước repo: CLAUDE.md", kind=RuleKind.GUIDELINE, body="x" * 3000, source="file:CLAUDE.md")
+    team = Rule(id="R-2", title="Viết test", kind=RuleKind.GUIDELINE, body="y" * 3000)
+    short = Rule(id="R-3", title="Ngắn", kind=RuleKind.GUIDELINE, body="  dùng pytest  ")
+    lines = CompiledRules(guidelines=[repo, team, short]).guideline_lines()
+    assert lines[0].endswith("(cut at 1200 of 3000 characters: read CLAUDE.md in the project folder for the rest)")
+    assert lines[1].endswith("(cut at 1200 of 3000 characters: rule_search R-2 for the rest)")
+    assert lines[2] == "[R-3] Ngắn: dùng pytest"

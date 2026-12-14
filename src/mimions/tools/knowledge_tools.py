@@ -17,6 +17,7 @@ async def memory_save(args: dict[str, Any], ctx: ToolCtx) -> str:
     if scope == MemoryScope.SHARED:
         raise ToolError("Only the user can save office-wide memories; use scope 'actor' or 'position'.")
     try:
+        project_id = None if args.get("everywhere") else await _project_of(ctx)
         memory = await ctx.office.memory.add(
             ctx.actor,
             str(args["content"]),
@@ -25,17 +26,51 @@ async def memory_save(args: dict[str, Any], ctx: ToolCtx) -> str:
             created_by=ctx.actor.name,
             source_ticket_id=ctx.ticket_id,
             conversation_id=ctx.conversation_id,
+            project_id=project_id,
         )
     except ValueError as exc:
         raise ToolError(str(exc)) from exc
     return f"Saved memory #{memory.id}."
 
 
+async def memory_update(args: dict[str, Any], ctx: ToolCtx) -> str:
+    if not isinstance(args.get("content"), str):  # never write "None" over a real memory
+        raise ToolError("memory_update needs the new memory as text in content.")
+    try:
+        memory_id = int(args["id"])
+        await ctx.office.memory.get_visible(ctx.actor, memory_id)
+        memory = await ctx.office.memory.update(memory_id, content=args["content"])
+    except (OfficeError, ValueError) as exc:
+        raise ToolError(str(exc)) from exc
+    return f"Updated memory #{memory.id}."
+
+
+async def memory_forget(args: dict[str, Any], ctx: ToolCtx) -> str:
+    try:
+        memory_id = int(args["id"])
+        await ctx.office.memory.get_visible(ctx.actor, memory_id)
+    except (OfficeError, ValueError) as exc:
+        raise ToolError(str(exc)) from exc
+    await ctx.office.memory.delete(memory_id)  # the reason stays in the logged tool call
+    return f"Forgot memory #{memory_id}."
+
+
+async def _project_of(ctx: ToolCtx) -> str | None:
+    """The project of the run's ticket or chat (a memory learned there belongs to it)."""
+    if ctx.ticket_id is not None:
+        return (await ctx.office.tickets.get(ctx.ticket_id)).project_id
+    if ctx.conversation_id is not None:
+        return (await ctx.office.chat.get(ctx.conversation_id)).project_id
+    return None
+
+
 async def memory_search(args: dict[str, Any], ctx: ToolCtx) -> str:
     found = await ctx.office.memory.search(ctx.actor, str(args["query"]), limit=int(args.get("limit", 8)))
     if not found:
         return "No matching memories."
-    return "\n".join(f"- #{m.id} [{m.kind.value}/{m.scope.value}] {m.content}" for m in found)
+    return "\n".join(
+        f"- #{m.id} [{m.kind.value}/{m.scope.value}{f', project {m.project_id}' if m.project_id else ''}] {m.content}" for m in found
+    )
 
 
 async def history_search(args: dict[str, Any], ctx: ToolCtx) -> str:
@@ -97,16 +132,34 @@ KNOWLEDGE_TOOLS: list[ToolDef] = [
         "memory_save",
         "Remember something useful for future work: a lesson from a mistake, a project fact, the user's preference, "
         "or a decision. One short, self-contained sentence in the language you use with the user (name the project "
-        "if it is project-specific). Never store secrets or personal data.",
+        "if it is project-specific). Never store secrets or personal data. A memory saved while working on a project "
+        "is loaded only for that project; pass everywhere=true for what holds in every project (a person's preference). "
+        "If a memory you see is wrong or outdated, update it with memory_update (or forget it with memory_forget) instead "
+        "of saving a second one.",
         schema(
             {
                 "content": {"type": "string"},
                 "kind": {"type": "string", "enum": [k.value for k in MemoryKind]},
                 "scope": {"type": "string", "enum": ["actor", "position"], "description": "position = shared with colleagues in the same role"},
+                "everywhere": {"type": "boolean", "description": "true = holds in every project, not only the current one"},
             },
             required=["content"],
         ),
         memory_save,
+    ),
+    ToolDef(
+        "memory_update",
+        "Rewrite one of the memories you can see (yours, your role's or the office's; memory_search shows their #id) when it "
+        "turned out wrong or outdated. Same rules as memory_save: one short sentence, no secrets.",
+        schema({"id": {"type": "integer"}, "content": {"type": "string"}}, required=["id", "content"]),
+        memory_update,
+    ),
+    ToolDef(
+        "memory_forget",
+        "Forget one of the memories you can see (its #id, as memory_search shows it) when it is wrong, outdated or no longer "
+        "useful. It is hidden from every prompt, not erased.",
+        schema({"id": {"type": "integer"}, "reason": {"type": "string", "description": "why it is no longer true or useful"}}, required=["id"]),
+        memory_forget,
     ),
     ToolDef(
         "memory_search",

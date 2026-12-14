@@ -205,7 +205,8 @@ class CommandGuard:
                 _stop(cmd)
         self.commands.clear()
         for pid_file in self.folder.glob("*.pid") if self.folder.is_dir() else []:
-            pid_file.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):  # Windows: a shell still writing it holds the file
+                pid_file.unlink(missing_ok=True)
         with contextlib.suppress(OSError):
             self.folder.rmdir()
 

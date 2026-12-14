@@ -31,6 +31,7 @@ class Memory(BaseModel):
     created_by: str
     source_ticket_id: int | None = None
     use_count: int = 0
+    project_id: str | None = None  # the project it holds for; None = everywhere
     created_at: str = ""
     updated_at: str = ""
 

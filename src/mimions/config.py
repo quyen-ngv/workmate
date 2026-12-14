@@ -16,13 +16,14 @@ class Settings(BaseModel):
     max_concurrent_runs: int = 2  # ~0.4 GB RAM per run
     approval_wait_s: float = 90  # live wait before a tool call is parked for later
     default_model: str = "sonnet"
-    meta_model: str = "haiku"
     claude_cli_path: str | None = None  # None = CLI bundled with the SDK
     kiro_cli_path: str | None = None  # None = kiro-cli on PATH (actors whose model is "kiro" or "kiro:<model>")
     kiro_engine: str = "v3"  # Kiro CLI ACP engine: "v3" (current) or "v2"
     corrective_turns: int = 1  # extra turns to make an actor set a final ticket status
     # Waits before re-running a turn that failed for a passing reason (start-up, network/API, stall): one per retry.
     transient_retry_delays_s: list[float] = [30, 120, 300]
+    # A rate-limited ticket waits this long before it runs again when neither the runtime nor the error text says when.
+    rate_limit_wait_s: float = 300
     command_timeout_s: float = 900  # hard limit of one AI shell command; a project overrides it in its profile
     max_unattended_agent_messages: int = 8  # actor↔actor chat messages in a row before pausing for the user
     # A PEM file with the certificate authorities to trust for every outgoing connection (a company network that

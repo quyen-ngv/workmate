@@ -364,7 +364,7 @@ async def rule_search(args: dict[str, Any], ctx: ToolCtx) -> str:
     rules = await ctx.office.rules.search(str(args.get("query") or ""), limit=int(args.get("limit") or 8))
     if not rules:
         return "No active rule matches."
-    return "\n\n".join(f"[{r.id} · {r.kind.value} · {r.scope} · stage {r.stage}] {r.title}\n{r.body[:1500]}" for r in rules)
+    return "\n\n".join(f"[{r.id} · {r.kind.value} · {r.scope} · stage {r.stage}] {r.title}\n{r.excerpt(1500)}" for r in rules)
 
 
 async def rule_propose(args: dict[str, Any], ctx: ToolCtx) -> str:

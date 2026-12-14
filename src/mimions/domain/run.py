@@ -20,7 +20,7 @@ class WakeSource(StrEnum):
 class RunKind(StrEnum):
     TICKET = "ticket"
     CHAT = "chat"
-    SYSTEM = "system"  # office maintenance, e.g. memory compaction
+    SYSTEM = "system"  # office work that is no ticket's or chat's turn, e.g. a cross-check or a review
 
 
 class RunStatus(StrEnum):

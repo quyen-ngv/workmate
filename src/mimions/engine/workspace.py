@@ -8,8 +8,11 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
+import sys
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -74,6 +77,20 @@ class WorkspaceManager:
 
 PORT_BASE = 20000
 PORTS_PER_TICKET = 10
+
+
+def without_office_venv(environ: Mapping[str, str] | None = None, prefix: str | None = None, base_prefix: str | None = None) -> dict[str, str]:
+    """The office's own Python virtualenv kept out of the AI's commands. Started with `uv run`, the office has it first on
+    PATH: a bare `python` / `pytest` in a ticket then runs the office's interpreter and imports the office's installed
+    packages, not the code of the worktree (seen when Mimions worked on its own repository). The runtimes add these
+    values over the inherited environment, so the folder is dropped from PATH and VIRTUAL_ENV emptied."""
+    environ = os.environ if environ is None else environ
+    prefix, base_prefix = prefix or sys.prefix, base_prefix or sys.base_prefix
+    if Path(prefix) == Path(base_prefix):
+        return {}  # not in a virtualenv
+    bin_dir = os.path.normcase(str(Path(prefix) / ("Scripts" if os.name == "nt" else "bin")))
+    path = os.pathsep.join(p for p in environ.get("PATH", "").split(os.pathsep) if p and os.path.normcase(p.rstrip("\\/")) != bin_dir)
+    return {"PATH": path, "VIRTUAL_ENV": ""}
 
 
 def ticket_env(ticket: Ticket, project: Project | None) -> dict[str, str]:

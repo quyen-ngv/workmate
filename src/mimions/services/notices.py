@@ -221,8 +221,8 @@ class ChatNotifier:
 
     async def _memory(self, data: dict[str, Any]) -> None:
         memory = data["memory"]
-        if memory.get("created_by") in ("user", "Bạn", "compaction"):
-            return  # added by hand or rewritten by a compaction: no need to announce each one
+        if memory.get("created_by") in ("user", "Bạn"):
+            return  # added by hand: no need to announce each one
         actor = await self.office.org.get_actor(data["actor_id"])
         conv_id, project_id = data.get("conversation_id"), None
         if not conv_id and memory.get("source_ticket_id"):

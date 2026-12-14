@@ -6,11 +6,11 @@ import re
 
 import pytest
 
-from actoroffice.domain.org import Actor
-from actoroffice.domain.run import WakeRequest, WakeSource
-from actoroffice.domain.stage import StageRun, default_templates
-from actoroffice.domain.work import Ticket
-from actoroffice.engine import prompt_pack
+from mimions.domain.org import Actor
+from mimions.domain.run import WakeRequest, WakeSource
+from mimions.domain.stage import StageRun, default_templates
+from mimions.domain.work import Ticket
+from mimions.engine import prompt_pack
 
 OLD = "run the project's build/test/lint"
 NO_RERUN = "Do not run the test suite again"
@@ -22,14 +22,13 @@ def _prompt(template_name: str, office_runs_tests: bool, stage_id: str = "build"
     stage = template.stage(stage_id)
     assert stage is not None
     return prompt_pack.build(
-        actor=Actor(id="copilot", position_id="ai-engineer", name="Copilot"),
+        actor=Actor(id="copilot", position_id="ai-engineer", name="Mimions"),
         ticket=Ticket(id=1, key="SI-3", title="t"),
         template=template,
         stage=stage,
         stage_run=StageRun(id=1, ticket_id=1, stage=stage_id, attempt=1, started_at=""),
         language="Vietnamese",
         team_name=None,
-        people=[],
         project_line="",
         dossier="",
         guidelines=[],

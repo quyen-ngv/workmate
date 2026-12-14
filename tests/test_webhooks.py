@@ -11,9 +11,10 @@ from typing import Any, ClassVar
 
 from pydantic import BaseModel
 
-from actoroffice.adapters import registry
-from actoroffice.ports.code import RepoRef, TreeEntry, WebhookEvent
-from actoroffice.ports.connection import Capability, ConnectionSpec, ConnectorError, Health
+from mimions.adapters import registry
+from mimions.ports.code import RepoRef, TreeEntry, WebhookEvent
+from mimions.ports.connection import Capability, ConnectionSpec, ConnectorError, Health
+from mimions.services.codeintel import Repo
 
 from .seed import IDENT, git
 from .test_codeintel import PY_REPO
@@ -40,7 +41,7 @@ def test_a_signed_push_brings_the_index_up_to_date(web) -> None:
     office, c, team, _people, project = web
     connect_github(office, c)
     c.portal.call(lambda: office.projects.configure(project.id, repo_url="https://github.com/acme/shop.git"))
-    assert c.get(f"/api/map?team={team.id}").status_code == 200  # indexed at the first commit
+    assert c.post(f"/api/index/refresh?team={team.id}", headers=HEADERS).status_code == 200  # indexed at the first commit
     before = c.get(f"/api/index?team={team.id}").json()[0]["indexed_commit"]
     with open(f"{project.path}/src/shop/extra.py", "w", encoding="utf-8") as f:
         f.write("def extra() -> int:\n    return 1\n")
@@ -159,10 +160,8 @@ def test_a_repository_that_must_not_be_cloned_is_indexed_through_the_api(web) ->
     try:
 
         async def go():
-            from actoroffice.ports.connection import Scope
-
             await office.connections.save(ConnectionSpec(id="vault", use="noclone", scope=f"team:{team.id}"))
-            repo = await office.codeintel.remote_repo("acme/shop", Scope(team_id=team.id))
+            repo = Repo("vault/acme/shop", None, team.id, None, "main", RepoRef(connection="vault", slug="acme/shop"))
             state = await office.codeintel.index(repo)
             hits = office.codeintel.query.search("LimitService", [repo.slug])
             piece = await office.codeintel.read(repo, "src/shop/limits.py", lines=(3, 3))
@@ -171,47 +170,13 @@ def test_a_repository_that_must_not_be_cloned_is_indexed_through_the_api(web) ->
             NoCloneHost.rev = "c2"
             NoCloneHost.reads.clear()
             again = await office.codeintel.index(repo)
-            swept = [r.slug for r in await office.codeintel.all_repos()]
-            return repo, state, hits, piece, first, again, swept
+            return state, hits, piece, first, again
 
-        repo, state, hits, piece, first, again, swept = c.portal.call(go)
+        state, hits, piece, first, again = c.portal.call(go)
         assert state.state == "ready" and state.indexed_commit == "c1" and state.files >= 4 and hits and hits[0].path == "src/shop/limits.py"
         assert "MAX_PER_DAY = 5" in piece["text"] and piece["commit"] == "c1"
         assert again.indexed_commit == "c2" and NoCloneHost.reads == ["src/shop/limits.py"], "only the file that changed is asked for again"
-        assert first > 1 and repo.slug in swept, "a repository indexed from a code host is kept fresh by the background pass"
+        assert first > 1
         assert not (office.settings.data_dir / "repos").exists(), "nothing was cloned"
     finally:
         registry.unregister("noclone")
-
-
-def test_a_repository_on_a_code_host_is_added_from_the_web_on_its_default_branch(web) -> None:
-    office, c, team, _people, _project = web
-    asked: list[str | None] = []
-
-    class Host(NoCloneHost):
-        name: ClassVar[str] = "noclone2"
-
-        async def repos(self, query: str | None = None) -> list[RepoRef]:
-            return [RepoRef(slug="ACME/shop", default_branch="develop")]
-
-        async def head(self, repo: RepoRef, branch: str | None = None) -> str:
-            asked.append(branch)
-            return "c9"
-
-    registry.register("noclone2", Host)
-    Host.files, Host.reads = dict(PY_REPO), []
-    try:
-        assert c.post("/api/index/remote", json={"slug": "ACME/shop", "team": team.id}, headers=HEADERS).status_code == 409, "nothing connected yet"
-        c.portal.call(lambda: office.connections.save(ConnectionSpec(id="vault2", use="noclone2", scope=f"team:{team.id}")))
-        state = c.post("/api/index/remote", json={"slug": "ACME/shop", "team": team.id}, headers=HEADERS).json()
-        assert state["state"] == "ready" and state["indexed_commit"] == "c9" and state["files"] >= 4
-        assert asked and set(asked) == {"develop"}, "the host's default branch is indexed, not a guessed `main`"
-        slugs = [s["repo"] for s in c.get(f"/api/index?team={team.id}").json()]
-        assert state["repo"] in c.portal.call(lambda: _slugs(office)) and {"shop", state["repo"]} <= set(slugs), "the team sees it next to its own projects"
-        assert c.get("/api/index").json() == [] or state["repo"] not in [s["repo"] for s in c.get("/api/index").json()], "another scope does not"
-    finally:
-        registry.unregister("noclone2")
-
-
-async def _slugs(office) -> list[str]:
-    return [r.slug for r in await office.codeintel.all_repos()]

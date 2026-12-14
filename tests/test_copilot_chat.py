@@ -11,15 +11,15 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
-from actoroffice.adapters import registry
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.run import TurnResult, TurnStatus
-from actoroffice.domain.work import InteractionKind
-from actoroffice.engine import context
-from actoroffice.ports.connection import Capability, ConnectionSpec, ConnectorError, Health, Scope
-from actoroffice.ports.docs import DocContent, DocRef
-from actoroffice.web.server import create_app
+from mimions.adapters import registry
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.run import TurnResult, TurnStatus
+from mimions.domain.work import InteractionKind
+from mimions.engine import context
+from mimions.ports.connection import Capability, ConnectionSpec, ConnectorError, Health, Scope
+from mimions.ports.docs import DocContent, DocRef
+from mimions.web.server import create_app
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import seed_db
@@ -68,7 +68,7 @@ def test_a_request_in_the_start_chat_becomes_a_proposal_and_a_button(client) -> 
 
     bodies = [(m["author_kind"], m["body"], m["meta"].get("actions")) for m in after["messages"]]
     assert bodies[0][:2] == ("user", "Cần thêm hạn mức hoàn tiền theo loại khách")
-    assert ("actor", "Chưa có kết nối Jira: thêm ở trang Kết nối.", [{"page": "connections", "label": "kết nối Jira, Confluence, Bitbucket, Oracle… (Kết nối)"}]) in bodies
+    assert ("actor", "Chưa có kết nối Jira: thêm ở trang Kết nối.", [{"page": "connections", "label": "kết nối Jira, Confluence, Bitbucket, MCP… (Kết nối)"}]) in bodies
     assert bodies[-1][:2] == ("actor", "Tôi đã đề xuất 1 epic, bạn xem và duyệt nhé.")
     (card,) = after["pending"]
     assert card["kind"] == InteractionKind.PROPOSE_TICKETS.value and card["payload"]["items"][0]["workflow"] == "epic" and not after["thinking"]
@@ -143,3 +143,39 @@ def test_the_start_chat_reads_a_jira_issue_through_the_teams_connection(client) 
             assert page.startswith("# HFTNP-2481: Đổi Side sang BUY/SELL") and "Mô tả chi tiết của ticket." in page, page
     finally:
         registry.unregister("jira_like")
+
+
+
+def test_the_chat_answer_streams_over_the_bus_and_its_pieces_are_not_stored(client) -> None:
+    office, runtime, c = client
+    conv = c.get("/api/copilot", headers=HEADERS).json()["conversation"]["id"]
+    specs: list[Any] = []
+
+    async def ai(ctx: TurnCtx) -> TurnResult:
+        specs.append(ctx.spec)
+        for piece in ("Xin ", "chào ", "bạn"):
+            await ctx.sink("text_delta", {"text": piece})
+        await ctx.sink("text", {"text": "Xin chào bạn", "subagent": False})
+        return TurnResult(status=TurnStatus.COMPLETED, session_id="s1", text="Xin chào bạn")
+
+    runtime.scripts.append(ai)
+
+    seen: list[dict[str, Any]] = []
+    publish = office.bus.publish
+
+    def recording(name: str, /, **data: Any) -> None:
+        if name == "chat.delta":
+            seen.append(data)
+        publish(name, **data)
+
+    office.bus.publish = recording  # type: ignore[method-assign]
+    c.post(f"/api/conversations/{conv}/messages", json={"body": "chào"}, headers=HEADERS)
+    c.portal.call(lambda: office.scheduler.wait_idle(timeout=15))
+
+    assert [d["text"] for d in seen] == ["Xin ", "chào ", "bạn"] and {d["conversation_id"] for d in seen} == {conv}
+    (spec,) = specs
+    assert spec.live_key and f":c{conv}" in spec.live_key, "the chat runs on its live process"
+    assert "What you remember" not in spec.system_prompt, "a fixed system prompt keeps the live process across messages"
+    kinds = {r["kind"] for r in c.portal.call(lambda: office.db.fetchall("SELECT kind FROM run_events"))}
+    assert "text" in kinds and "text_delta" not in kinds, "pieces of the answer are live only; the full text is logged"
+    assert c.get("/api/copilot", headers=HEADERS).json()["messages"][-1]["body"] == "Xin chào bạn"

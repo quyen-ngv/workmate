@@ -14,13 +14,13 @@ from typing import Any
 import httpx
 import pytest
 
-from actoroffice.adapters._http import Http
-from actoroffice.adapters.atlassian.adf import adf_to_markdown, text_to_adf
-from actoroffice.adapters.atlassian.confluence_cloud import ConfluenceCloud, ConfluenceCloudConfig
-from actoroffice.adapters.atlassian.jira_cloud import JiraCloud, JiraCloudConfig
-from actoroffice.adapters.atlassian.storage_html import MERGED_CELLS_NOTE, include_note, markdown_to_storage, storage_to_markdown
-from actoroffice.ports.connection import Capability, ConnectorError, Scope
-from actoroffice.ports.docs import DocRef
+from mimions.adapters._http import Http
+from mimions.adapters.atlassian.adf import adf_to_markdown, text_to_adf
+from mimions.adapters.atlassian.confluence_cloud import ConfluenceCloud, ConfluenceCloudConfig
+from mimions.adapters.atlassian.jira_cloud import JiraCloud, JiraCloudConfig
+from mimions.adapters.atlassian.storage_html import MERGED_CELLS_NOTE, include_note, markdown_to_storage, storage_to_markdown
+from mimions.ports.connection import Capability, ConnectorError, Scope
+from mimions.ports.docs import DocRef
 
 SITE = "https://acme.atlassian.net"
 CLOUD_ID = "11223344-a1b2-3b33-c444-def123456789"
@@ -805,11 +805,10 @@ async def test_confluence_health_and_missing_secret() -> None:
 
 # ---- the dependency rule -----------------------------------------------------------------------------------
 
-ADAPTERS = Path(__file__).resolve().parents[1] / "src" / "actoroffice" / "adapters"
-OWNED = ["_http.py", "bitbucket_cloud.py", "bitbucket_server.py", "github.py", "oracle_schema.py"]
+ADAPTERS = Path(__file__).resolve().parents[1] / "src" / "mimions" / "adapters"
+OWNED = ["_http.py", "bitbucket_cloud.py", "bitbucket_server.py", "github.py"]
 OWNED += [f"atlassian/{n}.py" for n in ("__init__", "auth", "adf", "storage_html", "jira_cloud", "confluence_cloud")]
 ALLOWED_THIRD_PARTY = {"httpx", "pydantic"}
-EXTRA_THIRD_PARTY = {"oracle_schema.py": {"oracledb"}}  # an optional driver, allowed for that one adapter only
 
 
 @pytest.mark.parametrize("relative", OWNED)
@@ -823,7 +822,7 @@ def test_adapters_import_only_ports_stdlib_httpx_and_pydantic(relative: str) -> 
             modules.append(node.module or "")
     for module in modules:
         top = module.split(".")[0]
-        if top == "actoroffice":
-            assert module.startswith(("actoroffice.ports", "actoroffice.adapters")), f"{relative} imports {module}"
+        if top == "mimions":
+            assert module.startswith(("mimions.ports", "mimions.adapters")), f"{relative} imports {module}"
         else:
-            assert top in sys.stdlib_module_names or top in ALLOWED_THIRD_PARTY | EXTRA_THIRD_PARTY.get(relative, set()), f"{relative} imports {module}"
+            assert top in sys.stdlib_module_names or top in ALLOWED_THIRD_PARTY, f"{relative} imports {module}"

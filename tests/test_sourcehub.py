@@ -10,13 +10,13 @@ from typing import Any, ClassVar
 import pytest
 from pydantic import BaseModel
 
-from actoroffice.adapters import registry
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.ports.connection import Capability, ConnectionSpec, ConnectorError, Health, Scope
-from actoroffice.ports.docs import DocContent, DocHit, DocRef
-from actoroffice.tools.registry import ToolCtx, ToolError
-from actoroffice.tools.source_tools import SOURCE_TOOLS
+from mimions.adapters import registry
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.ports.connection import Capability, ConnectionSpec, ConnectorError, Health, Scope
+from mimions.ports.docs import DocContent, DocHit, DocRef
+from mimions.tools.registry import ToolCtx, ToolError
+from mimions.tools.source_tools import SOURCE_TOOLS
 
 from .fakes import FakeRuntime
 from .seed import seed_db
@@ -174,6 +174,6 @@ async def test_a_cited_outside_document_is_pinned_as_evidence(office: Office) ->
 
 
 def test_reading_an_outside_document_taints_the_session() -> None:
-    from actoroffice.engine.executor import TICKET_TOOLS
+    from mimions.engine.executor import TICKET_TOOLS
 
     assert {"source_get", "source_search"} == {t.name for t in TICKET_TOOLS if t.untrusted}  # ToolDef.untrusted replaced the name set

@@ -4,7 +4,7 @@ The office runs it as the project's `ui.seed` command, in a fresh data folder gi
 
     uv run python scripts/ui_seed.py
 
-It fills that folder (never ~/.actoroffice) with a team, two people and tickets at the stages the team UI shows:
+It fills that folder (never ~/.mimions) with a team, two people and tickets at the stages the team UI shows:
 understand, build (waiting at a gate card), pr (review findings, an AC [review], AC [ui] with a screenshot and one
 with an environment reason), one done and one cancelled, one with sources in the "Nguồn" tab (SI-39). Running it
 twice adds nothing.
@@ -20,12 +20,12 @@ import sys
 import zlib
 from pathlib import Path
 
-from actoroffice.app import Office
-from actoroffice.config import load_settings, write_default_config
-from actoroffice.domain.ids import utcnow
-from actoroffice.domain.team import LOCAL_OWNER_ID
-from actoroffice.domain.work import TicketStatus
-from actoroffice.services.checks import CheckResult
+from mimions.app import Office
+from mimions.config import load_settings, write_default_config
+from mimions.domain.ids import utcnow
+from mimions.domain.team import LOCAL_OWNER_ID
+from mimions.domain.work import TicketStatus
+from mimions.services.checks import CheckResult
 
 REQUIREMENTS = """\
 # Hoàn tiền cho đơn VIP
@@ -81,12 +81,7 @@ def png(width: int, height: int, rgb: tuple[int, int, int]) -> bytes:
 async def seed(office: Office) -> None:
     if await office.db.fetchone("SELECT 1 FROM tickets WHERE stage IS NOT NULL LIMIT 1"):
         return
-    teams = office.teams
-    ba = await teams.create_user("Lan", roles=["ba"])
-    dev = await teams.create_user("Minh", roles=["dev", "lead"])
-    team = await teams.create_team("Web")
-    await teams.add_member(team.id, ba.id, ["ba"])
-    await teams.add_member(team.id, dev.id, ["dev", "lead"])
+    team = await office.teams.create_team("Web")
 
     async def ticket(title: str, stage: str) -> int:
         created = await office.tickets.create(title, description=title, created_by="user")
@@ -162,9 +157,9 @@ async def sources(office: Office, team_id: str, other_key: str) -> None:
 
 async def failed_run(office: Office, ticket_id: int) -> None:
     """SI-38: a ticket whose last run failed on the API connection after all its automatic retries."""
-    from actoroffice.domain.ids import new_id
-    from actoroffice.domain.run import Run, RunKind, RunStatus
-    from actoroffice.engine.failures import FailureKind, run_error
+    from mimions.domain.ids import new_id
+    from mimions.domain.run import Run, RunKind, RunStatus
+    from mimions.engine.failures import FailureKind, run_error
 
     ai = await office.ensure_ai()
     run_id = new_id("run")
@@ -175,7 +170,7 @@ async def failed_run(office: Office, ticket_id: int) -> None:
 
 async def queue(office: Office, team_id: str) -> None:
     """SI-31: a code project that runs one ticket at a time, with one ticket running and one waiting its turn."""
-    from actoroffice.domain.work import Project, ProjectAccess
+    from mimions.domain.work import Project, ProjectAccess
 
     # stored as is: the settings form only shows it, no git repo is needed (and none is made outside AO_UI_DATA)
     project = Project(id="prj-orders", name="orders", path=str(office.settings.data_dir.parent / "orders"), access=ProjectAccess.WORKTREE, team_id=team_id)
@@ -194,7 +189,7 @@ PROPOSED = [
 
 async def proposals(office: Office, team_id: str) -> None:
     """SI-24: a research ticket with a pending proposal card, the same card in the AI's chat, and a backlog."""
-    from actoroffice.domain.chat import MessageKind
+    from mimions.domain.chat import MessageKind
 
     ai = await office.ensure_ai()
     research = await office.tickets.create("Nghiên cứu: từ brainstorm tới backlog", description="Brainstorm", created_by="user")
@@ -217,7 +212,7 @@ async def proposals(office: Office, team_id: str) -> None:
 async def main() -> int:
     data = os.environ.get("AO_UI_DATA", "").strip()
     if not data:
-        print("AO_UI_DATA is not set: this script fills a temporary data folder, never ~/.actoroffice", file=sys.stderr)
+        print("AO_UI_DATA is not set: this script fills a temporary data folder, never ~/.mimions", file=sys.stderr)
         return 2
     settings = load_settings(Path(data))
     write_default_config(settings)

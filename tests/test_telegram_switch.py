@@ -8,9 +8,9 @@ from typing import Any
 
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.channels.telegram import TelegramBridge, TelegramError
-from actoroffice.config import Settings
+from mimions.app import Office
+from mimions.channels.telegram import TelegramBridge, TelegramError
+from mimions.config import Settings
 
 from .fakes import FakeRuntime
 from .seed import seed_db

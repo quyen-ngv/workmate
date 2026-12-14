@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from actoroffice.domain.errors import Conflict, InvalidTransition
-from actoroffice.domain.work import TicketStatus as S
+from mimions.domain.errors import Conflict, InvalidTransition
+from mimions.domain.work import TicketStatus as S
 
 
 @pytest.fixture

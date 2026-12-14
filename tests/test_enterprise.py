@@ -15,19 +15,19 @@ from pathlib import Path
 
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.core.schedule import next_after, normalize_repeat, parse_when
-from actoroffice.domain.automation import AutomationStatus
-from actoroffice.domain.chat import ConversationKind
-from actoroffice.domain.run import TurnResult, TurnStatus, Usage
-from actoroffice.domain.work import InteractionKind, InteractionStatus, ProjectAccess, TicketStatus
-from actoroffice.runtimes.base import GateDecision
-from actoroffice.services.automations import AutomationError
-from actoroffice.tools.registry import ToolError
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.core.schedule import next_after, normalize_repeat, parse_when
+from mimions.domain.automation import AutomationStatus
+from mimions.domain.chat import ConversationKind
+from mimions.domain.run import TurnResult, TurnStatus, Usage
+from mimions.domain.work import InteractionKind, InteractionStatus, ProjectAccess, TicketStatus
+from mimions.runtimes.base import GateDecision
+from mimions.services.automations import AutomationError
+from mimions.tools.registry import ToolError
 
 from .fakes import FakeRuntime, Script, TurnCtx
-from .seed import seed_db
+from .seed import install_positions, seed_db
 
 S = TicketStatus
 
@@ -63,7 +63,7 @@ async def office(tmp_path, runtime) -> AsyncIterator[Office]:
     o = Office(Settings(data_dir=tmp_path / "home", approval_wait_s=0.05), runtime=runtime)
     seed_db(o.settings.db_path)
     await o.open()
-    await o.install_default_positions(skills=False)
+    await install_positions(o)
     await o.start_notifier()
     yield o
     await o.close()
@@ -94,8 +94,9 @@ async def settle(office: Office) -> None:
 # ---- the full BA → Lead → Dev → QA → acceptance flow ---------------------------------------------
 
 
-async def test_feature_flows_from_ba_through_lead_meeting_to_devs_qa_and_acceptance(office, runtime):
-    ba, lead = await hire(office, "ba", "Hoa"), await hire(office, "lead", "Long")
+async def test_feature_flows_from_ba_through_lead_to_devs_qa_and_acceptance(office, runtime):
+    ba = await hire(office, "ba", "Hoa")
+    await hire(office, "lead", "Long")
     await hire(office, "dev", "Minh")
     await hire(office, "dev", "Tu")
     await hire(office, "qa", "Quang")
@@ -115,21 +116,9 @@ async def test_feature_flows_from_ba_through_lead_meeting_to_devs_qa_and_accepta
         keys["design"] = key_of(out)
         await ctx.office("ticket_set_status", {"status": "blocked", "comment": "Chờ team giao", "blocked_by": [keys["design"]]})
 
-    async def lead_asks_ba(ctx: TurnCtx) -> None:
+    async def lead_plans(ctx: TurnCtx) -> None:
         workspaces["lead"] = ctx.spec.cwd
         assert "requirements" in await ctx.office("ticket_get", {"ticket": keys["feature"]})
-        out = await ctx.office("ask_colleague", {"colleague": "Hoa", "question": "Nghỉ nửa ngày có tính không? Ai duyệt?"})
-        assert "Do not wait" in out
-        await ctx.office("ticket_set_status", {"status": "in_review", "comment": "Đang hỏi BA"})
-
-    async def ba_answers_in_meeting(ctx: TurnCtx) -> TurnResult:
-        assert "Linked ticket" in ctx.spec.prompt  # the meeting group is tied to the feature
-        doc = await ctx.office("doc_get", {"ticket": keys["feature"], "key": "requirements"})
-        assert "AC-1.1" in doc
-        return TurnResult(status=TurnStatus.COMPLETED, session_id="s2", text="Có tính nửa ngày; quản lý trực tiếp duyệt.")
-
-    async def lead_plans(ctx: TurnCtx) -> None:
-        assert "quản lý trực tiếp duyệt" in ctx.spec.prompt  # the BA's answer woke the lead
         await ctx.office("doc_put", {"key": "design", "body": "# Design", "base_revision": None})
         await ctx.office("doc_put", {"key": "plan", "body": "# Plan T-1 T-2", "base_revision": None})
         t1 = key_of(await ctx.office("ticket_create", {"title": "API nghỉ phép", "description": "d", "assignee": "Minh", "due": "2026-10-20"}))
@@ -156,8 +145,8 @@ async def test_feature_flows_from_ba_through_lead_meeting_to_devs_qa_and_accepta
         await ctx.office("doc_put", {"key": "acceptance", "body": "AC-1.1 pass", "base_revision": None})
         await ctx.office("ticket_set_status", {"status": "done", "comment": "Nghiệm thu: tất cả AC đạt"})
 
-    runtime.add("Hoa", ba_proposes, ba_requirements, ba_answers_in_meeting, ba_accepts)
-    runtime.add("Long", lead_asks_ba, lead_plans, lead_reports)
+    runtime.add("Hoa", ba_proposes, ba_requirements, ba_accepts)
+    runtime.add("Long", lead_plans, lead_reports)
     runtime.add("Minh", worker("Minh"))
     runtime.add("Tu", worker("Tu"))
     runtime.add("Quang", worker("Quang"))
@@ -177,14 +166,9 @@ async def test_feature_flows_from_ba_through_lead_meeting_to_devs_qa_and_accepta
     assert tree[keys["feature"]].type == "feature" and tree[keys["design"]].type == "design"
     # Everyone works in the feature's one workspace.
     assert len({str(p) for p in workspaces.values()}) == 1 and str(workspaces["ba"]).endswith(keys["feature"])
-    # The planning meeting happened in a group tied to the feature, with the BA and the lead.
+    # The team's reports live in the feature's one room.
     rooms = [c for c in await office.chat.list() if c["kind"] == ConversationKind.GROUP.value and c["ticket_id"] == tree[keys["feature"]].id]
     assert len(rooms) == 1
-    assert {ba.id, lead.id} <= set((await office.chat.get(rooms[0]["id"])).actor_ids)
-    room_msgs = [m.body for m in await office.chat.messages(rooms[0]["id"])]
-    assert any("@Hoa" in b for b in room_msgs) and any("quản lý trực tiếp" in b for b in room_msgs)
-    # The lead's chat persona was never woken by the BA's answer (its ticket run got it instead).
-    assert ("Long", "chat") not in runtime.seen
     # The BA reports acceptance back in the chat where the user asked.
     reports = [m for m in await office.chat.messages(dm.id) if m.meta.get("report")]
     assert any("Nghiệm thu" in m.body for m in reports)
@@ -192,35 +176,6 @@ async def test_feature_flows_from_ba_through_lead_meeting_to_devs_qa_and_accepta
     assert {m.author_id for m in reports} == {ba.id}
     room_reports = [m for m in await office.chat.messages(rooms[0]["id"]) if m.meta.get("report")]
     assert {m.meta["ticket_key"] for m in room_reports} >= {keys["t1"], keys["t2"], keys["qa"], keys["design"]}
-
-
-async def test_user_can_answer_a_colleague_question_in_the_meeting_group(office, runtime):
-    await hire(office, "ba", "Hoa")
-    lead = await hire(office, "lead", "Long")
-    seen: list[str] = []
-
-    async def ask(ctx: TurnCtx) -> None:
-        await ctx.office("ask_colleague", {"colleague": "Hoa", "question": "Deadline?"})
-        await ctx.office("ticket_set_status", {"status": "in_review", "comment": "hỏi"})
-
-    async def resume(ctx: TurnCtx) -> None:
-        seen.append(ctx.spec.prompt)
-        for key in ("design", "plan"):
-            await ctx.office("doc_put", {"key": key, "body": key, "base_revision": None})
-        await ctx.office("ticket_set_status", {"status": "done", "comment": "ok"})
-
-    runtime.add("Long", ask, resume)
-    runtime.add("Hoa", say("(no reply)"))
-    ticket = await office.tickets.create("Thiết kế", assignee_actor_id=lead.id)
-    await settle(office)
-    [q] = await office.interactions.pending(ticket_id=ticket.id)
-    await office.chat.post_user(q.payload["conversation_id"], "tiếp tục đi")  # not addressed to anyone: not an answer
-    await settle(office)
-    assert (await office.interactions.get(q.id)).status == InteractionStatus.PENDING
-    await office.chat.post_user(q.payload["conversation_id"], "@Long Deadline là 30/10")
-    await settle(office)
-    assert (await office.tickets.get(ticket.id)).status == S.DONE
-    assert "user answered: @Long Deadline là 30/10" in seen[0]
 
 
 # ---- requirement changes ----------------------------------------------------------------------
@@ -237,7 +192,7 @@ async def test_change_reaches_running_queued_and_done_work(office, runtime):
     first_prompts: list[str] = []
 
     async def dev_works(ctx: TurnCtx) -> None:
-        assert ctx.spec.env["GIT_AUTHOR_NAME"] == "Minh (Developer)" and ctx.spec.env["GIT_AUTHOR_EMAIL"] == "minh@actor-office.local"
+        assert ctx.spec.env["GIT_AUTHOR_NAME"] == "Minh (Developer)" and ctx.spec.env["GIT_AUTHOR_EMAIL"] == "minh@mimions.local"
         assert await ctx.tool("Write", {"file_path": str(ctx.spec.cwd / "a.py"), "content": "x"}) == GateDecision.ALLOW
         # Meanwhile the BA records a change on the whole tree.
         await office.tickets.change_notice(root.id, "Thêm cột lợi nhuận; bỏ PDF, dùng Excel", by="Hoa", reopen_done=True)
@@ -419,8 +374,8 @@ async def test_merge_brings_a_finished_tree_into_main(office, tmp_path):
 
     if shutil.which("git") is None:
         pytest.skip("git not installed")
-    from actoroffice.engine.workspace import branch_name
-    from actoroffice.services.merges import MergeError
+    from mimions.engine.workspace import branch_name
+    from mimions.services.merges import MergeError
 
     project = await office.projects.create("Leave", path=str(tmp_path / "leave"), access=ProjectAccess.WORKTREE)
     dev = await hire(office, "dev", "Minh")
@@ -450,8 +405,8 @@ async def test_merge_brings_a_finished_tree_into_main(office, tmp_path):
 
 
 def test_project_conventions_are_pointed_out(tmp_path):
-    from actoroffice.domain.work import Project
-    from actoroffice.engine.context import project_line
+    from mimions.domain.work import Project
+    from mimions.engine.context import project_line
 
     (tmp_path / "AGENTS.md").write_text("Use tabs", encoding="utf-8")
     (tmp_path / "docs").mkdir()
@@ -629,7 +584,7 @@ async def test_failing_automation_opens_one_fix_ticket(office, tmp_path):
 
 
 async def test_automation_timeout_kills_the_script(tmp_path):
-    from actoroffice.services.automations import _execute
+    from mimions.services.automations import _execute
 
     (tmp_path / "slow.py").write_text("import time\ntime.sleep(30)\n", encoding="utf-8")
     code, _out, err = await _execute(tmp_path, "slow.py", 1, "slow")
@@ -637,7 +592,7 @@ async def test_automation_timeout_kills_the_script(tmp_path):
 
 
 async def test_automation_relative_writes_land_in_the_output_folder(tmp_path):
-    from actoroffice.services.automations import _execute
+    from mimions.services.automations import _execute
 
     (tmp_path / "rel.py").write_text("open('report.csv', 'w').write('a,b\\n')\n", encoding="utf-8")
     code, _out, err = await _execute(tmp_path, "rel.py", 30, "rel")
@@ -646,8 +601,8 @@ async def test_automation_relative_writes_land_in_the_output_folder(tmp_path):
 
 
 async def test_only_the_reviewed_version_can_be_approved_and_run(office, tmp_path):
-    from actoroffice.domain.errors import Conflict
-    from actoroffice.services.automations import AutomationError
+    from mimions.domain.errors import Conflict
+    from mimions.services.automations import AutomationError
 
     col = await hire(office, "collector", "Khoa")
     script = tmp_path / "job.py"

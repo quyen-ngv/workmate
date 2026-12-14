@@ -15,12 +15,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.cli_team import cmd_project
-from actoroffice.config import Settings
-from actoroffice.domain.errors import OfficeError
-from actoroffice.domain.work import ProjectAccess
-from actoroffice.services.checks import CheckResult, check_coverage_changed_lines
+from mimions.app import Office
+from mimions.cli_team import cmd_project
+from mimions.config import Settings
+from mimions.domain.errors import OfficeError
+from mimions.domain.work import ProjectAccess
+from mimions.services.checks import CheckResult, check_coverage_changed_lines
 
 from .fakes import FakeRuntime
 from .seed import IDENT, build_repo, copy_repo, git, seed_db

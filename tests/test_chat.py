@@ -4,15 +4,15 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.chat import ConversationKind, MessageKind
-from actoroffice.domain.run import TurnResult, TurnStatus
-from actoroffice.domain.work import InteractionKind, TicketStatus
-from actoroffice.services.chat import handle
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.chat import ConversationKind, MessageKind
+from mimions.domain.run import TurnResult, TurnStatus
+from mimions.domain.work import InteractionKind, TicketStatus
+from mimions.services.chat import handle
 
 from .fakes import FakeRuntime, TurnCtx
-from .seed import seed_db
+from .seed import install_positions, seed_db
 
 
 @pytest.fixture
@@ -25,7 +25,7 @@ async def office(tmp_path, runtime) -> AsyncIterator[Office]:
     o = Office(Settings(data_dir=tmp_path / "home", approval_wait_s=0.05, max_unattended_agent_messages=3), runtime=runtime)
     seed_db(o.settings.db_path)
     await o.open()
-    await o.install_default_positions(skills=False)
+    await install_positions(o)
     await o.start_notifier()
     yield o
     await o.close()
@@ -63,7 +63,7 @@ async def test_dm_message_wakes_actor_and_reply_is_posted(office, runtime):
     spec = runtime.specs[0]
     assert "[User] Chào Lan" in spec.prompt
     assert spec.tools == ["Read", "Glob", "Grep"] and not spec.coding_preset
-    assert {t.name for t in spec.internal_tools} >= {"propose_ticket", "chat_create_group", "tickets_list"}
+    assert {t.name for t in spec.internal_tools} >= {"propose_ticket", "tickets_list"}
 
 
 async def test_group_only_mentioned_actors_reply(office, runtime):
@@ -98,8 +98,8 @@ async def test_actor_chatter_pauses_after_limit(office):
 
 
 async def test_relay_mention_does_not_wake_an_engaged_actor(office):
-    from actoroffice.domain.ids import new_id
-    from actoroffice.domain.run import Run, RunKind
+    from mimions.domain.ids import new_id
+    from mimions.domain.run import Run, RunKind
 
     pm, lan = await hire(office, "pm", "Phuong"), await hire(office, "writer", "Lan")
     conv = await office.chat.create_group("README", [pm.id, lan.id])
@@ -166,21 +166,3 @@ async def test_question_from_ticket_lands_in_actor_dm(office, runtime):
     assert dm.kind == ConversationKind.DM
     kinds = [m.kind for m in await office.chat.messages(dm.id)]
     assert MessageKind.INTERACTION in kinds
-
-
-async def test_actor_can_open_group_from_dm(office, runtime):
-    mai, minh = await hire(office, "ba", "Mai"), await hire(office, "dev", "Minh")
-    dm = await office.chat.dm(mai.id)
-
-    async def open_group(ctx: TurnCtx) -> TurnResult:
-        await ctx.office("chat_create_group", {"title": "Làm rõ API", "members": ["Minh"], "message": "@Minh API trả lỗi gì khi hết hạn?"})
-        return TurnResult(status=TurnStatus.COMPLETED, session_id="s", text="Mình đã lập nhóm với Minh.")
-
-    runtime.scripts += [open_group, reply("Trả 401.")]
-    await office.chat.post_user(dm.id, "Hỏi Minh giúp mình về API")
-    await office.scheduler.wait_idle(timeout=10)
-
-    groups = [c for c in await office.chat.list() if c["kind"] == "group"]
-    assert len(groups) == 1 and {groups[0]["members"][i]["id"] for i in range(3)} >= {mai.id, minh.id, "user"}
-    bodies = [m.body for m in await office.chat.messages(groups[0]["id"])]
-    assert "Trả 401." in bodies

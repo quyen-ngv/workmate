@@ -17,23 +17,23 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
-from actoroffice.adapters import registry
-from actoroffice.adapters.bitbucket_cloud import BitbucketCloud, BitbucketCloudConfig
-from actoroffice.adapters.bitbucket_server import BitbucketServer, BitbucketServerConfig
-from actoroffice.adapters.github import GitHub, GitHubConfig
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.run import TurnResult, TurnStatus
-from actoroffice.domain.work import ProjectAccess, TicketStatus
-from actoroffice.ports.code import CloneAuth, PrComment, PullRequest, RepoRef, TreeEntry, WebhookEvent
-from actoroffice.ports.connection import Capability, ConnectionSpec, ConnectorError, Health, Scope
-from actoroffice.services.atlassian import code_hosts, has_code_host
-from actoroffice.services.checks import check_pr_linked
-from actoroffice.services.projects import ProjectError
-from actoroffice.services.webhooks import _is_project_repo
+from mimions.adapters import registry
+from mimions.adapters.bitbucket_cloud import BitbucketCloud, BitbucketCloudConfig
+from mimions.adapters.bitbucket_server import BitbucketServer, BitbucketServerConfig
+from mimions.adapters.github import GitHub, GitHubConfig
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.run import TurnResult, TurnStatus
+from mimions.domain.work import ProjectAccess, TicketStatus
+from mimions.ports.code import CloneAuth, PrComment, PullRequest, RepoRef, TreeEntry, WebhookEvent
+from mimions.ports.connection import Capability, ConnectionSpec, ConnectorError, Health, Scope
+from mimions.services.atlassian import code_hosts, has_code_host
+from mimions.services.checks import check_pr_linked
+from mimions.services.projects import ProjectError
+from mimions.services.webhooks import _is_project_repo
 
 from .fakes import FakeRuntime, TurnCtx
-from .seed import seed_db
+from .seed import install_positions, seed_db
 from .test_merge import at_pr, commit
 from .test_web import HEADERS, client, login  # noqa: F401  (fixture re-export)
 
@@ -148,7 +148,7 @@ async def office(tmp_path, runtime) -> AsyncIterator[Office]:
     o = Office(Settings(data_dir=tmp_path / "home", approval_wait_s=0.05, ai_review=False), runtime=runtime)
     seed_db(o.settings.db_path)
     await o.open()
-    await o.install_default_positions(skills=False)
+    await install_positions(o)
     await o.start_notifier()
     yield o
     await o.close()
@@ -450,15 +450,6 @@ async def test_a_push_is_matched_by_connection_and_slug_for_a_bound_project_with
     assert "indexed shop" in (await office.webhooks.recent())[0]["result"]
 
 
-async def test_a_remote_repository_is_named_by_slug_or_link(office: Office, tmp_path: Path) -> None:
-    await connect(office, tmp_path)
-    repo = await office.codeintel.remote_repo("https://code.test/acme/shop/src/main", Scope())
-    assert repo.slug == "code/acme/shop" and repo.remote.slug == "ACME/shop" and repo.branch == "develop"
-    with pytest.raises(ConnectorError) as wrong:
-        await office.codeintel.remote_repo("https://github.com/acme/shop", Scope(), connection="code")
-    assert wrong.value.kind == "invalid" and "không phải một repo của kết nối code" in str(wrong.value)
-
-
 # ---- the web ------------------------------------------------------------------------------------------------------
 
 
@@ -486,7 +477,3 @@ def test_the_setup_form_saves_connection_repository_and_branch_and_returns_warni
     remote = client.post("/api/setup/project", json={"name": "pay", "path": "", "code_connection": "code", "repo_url": "acme/pay"}, headers=HEADERS)
     assert remote.status_code == 200 and remote.json()["project"]["path"] is None and remote.json()["warnings"] == []
 
-    wrong = client.post("/api/index/remote", json={"slug": "https://github.com/acme/shop", "connection": "code"}, headers=HEADERS)
-    assert wrong.status_code == 422, wrong.text
-    indexed = client.post("/api/index/remote", json={"slug": "https://code.test/acme/shop", "connection": "code"}, headers=HEADERS)
-    assert indexed.status_code == 200 and indexed.json()["state"] == "ready", indexed.text

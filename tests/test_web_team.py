@@ -1,4 +1,4 @@
-"""Team copilot JSON API: people, teams, tasks on a stage template, the board, controls, activity refs."""
+"""Team copilot JSON API: the team, who a web request acts as, tasks on a stage template, the board, controls, activity refs."""
 
 from __future__ import annotations
 
@@ -10,14 +10,14 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-import actoroffice
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.services.review import evaluate
-from actoroffice.web.server import create_app
+import mimions
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.services.review import evaluate
+from mimions.web.server import create_app
 
 from .fakes import FakeRuntime
-from .seed import seed_db
+from .seed import install_positions, seed_db
 from .test_web import HEADERS, TOKEN, client, login  # noqa: F401  (fixture re-export)
 
 
@@ -31,7 +31,7 @@ def office_client(tmp_path):
     async def lifespan(_app):
         seed_db(office.settings.db_path)
         await office.open()
-        await office.install_default_positions(skills=False)
+        await install_positions(office)
         yield
         await office.db.close()
 
@@ -75,8 +75,8 @@ def test_ac9_stage_api_returns_review_acs(office_client) -> None:
     async def at_pr() -> None:
         ticket = await office.tickets.get(task["key"])
         requirements = "- AC-1: Given a When b Then c\n- AC-2 [review]: Given README When đọc Then đủ.\n  Cách kiểm: đọc diff\n"
-        await office.tickets.put_document(ticket.id, "requirements", requirements, author="Copilot", base_revision=None)
-        await office.tickets.put_document(ticket.id, "handoff", "| AC-2 | đã đọc diff |\n", author="Copilot", base_revision=None)
+        await office.tickets.put_document(ticket.id, "requirements", requirements, author="Mimions", base_revision=None)
+        await office.tickets.put_document(ticket.id, "handoff", "| AC-2 | đã đọc diff |\n", author="Mimions", base_revision=None)
         await office.db.execute("UPDATE tickets SET stage = 'pr' WHERE id = ?", (ticket.id,))
 
     c.portal.call(at_pr)
@@ -88,9 +88,9 @@ def test_ac9_stage_api_returns_review_acs(office_client) -> None:
 def test_ac9_team_js_renders_review_acs() -> None:
     from pathlib import Path
 
-    import actoroffice
+    import mimions
 
-    js = (Path(actoroffice.__file__).parent / "web" / "static" / "team" / "team.js").read_text(encoding="utf-8")
+    js = (Path(mimions.__file__).parent / "web" / "static" / "team" / "team.js").read_text(encoding="utf-8")
     start = js.index("function reviewAcList(items)")
     body = js[start : js.index("\n}\n", start)]
     assert "AC kiểm bằng review" in body and "Cách kiểm" in body and "Đã kiểm" in body and "a.done" in body
@@ -100,7 +100,7 @@ def test_ac9_team_js_renders_review_acs() -> None:
     assert 'reviewList(d.stage?.review) + reviewAcList(d.stage?.review_acs)' in pane
 
 
-TEAM_JS = Path(actoroffice.__file__).parent / "web" / "static" / "team" / "team.js"
+TEAM_JS = Path(mimions.__file__).parent / "web" / "static" / "team" / "team.js"
 IDENTITY = ["-c", "user.name=t", "-c", "user.email=t@x", "-c", "commit.gpgsign=false"]
 
 
@@ -265,36 +265,13 @@ def test_ac6_team_js_reopen_sheet() -> None:
     assert 'cmd: "reopen"' in js and "Cần lý do" in js
 
 
-def test_ac1_closed_count_and_page_by_team(office_client) -> None:
-    office, c = office_client
-    login(c)
-    billing = c.post("/api/teams", json={"name": "Billing"}, headers=HEADERS).json()["id"]
-    ops = c.post("/api/teams", json={"name": "Ops"}, headers=HEADERS).json()["id"]
-    keys = _make_closed(office, c, 5, cancelled=set())
-
-    async def assign() -> None:
-        for i, key in enumerate(keys):
-            await office.db.execute("UPDATE tickets SET team_id = ? WHERE key = ?", (billing if i < 3 else ops, key))
-
-    c.portal.call(assign)
-    board = c.get("/api/board?viewer=user").json()
-    assert board["closed_count"] == 5 and board["closed_by_team"] == {billing: 3, ops: 2}
-    page = c.get(f"/api/board?closed=true&team={ops}").json()
-    assert [t["ticket"] for t in page["tickets"]] == [keys[4], keys[3]] and page["closed_count"] == 2
-    assert c.get("/api/board?closed=true").json()["closed_count"] == 5
-
-
-def test_ac1_team_js_closed_count_by_team() -> None:
+def test_ac1_team_js_closed_list_drops_stale_pages() -> None:
     js = _js()
-    side = _fn(js, "renderSidebar")
-    assert "state.team ? (state.board.closed_by_team || {})[state.team] || 0 : state.board.closed_count" in side
     load = _fn(js, "loadClosed")
-    assert "&team=${encodeURIComponent(team)}" in load and "closed_by_team" in load
-    # a stale page (other team, or "Xem thêm" overtaken by a reload) is dropped
+    # a stale page ("Xem thêm" overtaken by a reload) is dropped
     assert "const seq = ++closedSeq" in load and load.index("if (seq !== closedSeq) return") < load.index("state.closed.items =")
-    # switching team with the section open reloads it from the server
-    switch = js[js.index("if (ds.team !== undefined)") : js.index("if (ds.closedToggle !== undefined)")]
-    assert "state.closed.open" in switch and "loadClosed(0)" in switch
+    side = _fn(js, "renderSidebar")
+    assert "state.team" not in side and "data-team=" not in side and "Spaces" not in side  # one team: no spaces, no team filter
 
 
 def test_ac2_team_js_soon_reloads_open_closed_section() -> None:
@@ -371,22 +348,17 @@ def test_ac7_changes_of_office_merged_ticket(office_client) -> None:
     assert changed() == {"a.txt": (2, 1)} and "+TWO" in body["diff"] and body["base"] == f"{sha}^1"
 
 
-def test_people_teams_tasks_board_and_controls(client):  # noqa: F811
+def test_team_tasks_board_and_controls(client):  # noqa: F811
     login(client)
-    lan = client.post("/api/people", json={"name": "Lan", "roles": [], "telegram_id": 111}, headers=HEADERS).json()
-    team = client.post("/api/teams", json={"name": "Billing", "jira_project_key": "bil"}, headers=HEADERS).json()
+    team = client.get("/api/team").json()["teams"][0]
+    team = client.put(f"/api/teams/{team['id']}", json={"name": team["name"], "jira_project_key": "bil"}, headers=HEADERS).json()
     assert team["jira_project_key"] == "BIL"
-    r = client.post(f"/api/teams/{team['id']}/members", json={"user_id": lan["id"], "roles": ["ba"]}, headers=HEADERS)
-    assert r.json()["members"][0]["roles"] == ["ba"]
-    assert client.post("/api/people", json={"name": "X", "roles": ["boss"]}, headers=HEADERS).status_code == 422
+    listed = client.get("/api/team").json()
+    assert len(listed["teams"]) == 1 and "code" in listed["templates"]
+    assert client.get("/api/people").status_code in (404, 405) and client.get("/api/gates").status_code in (404, 405), "nobody to register"
 
-    people = client.get("/api/people").json()
-    assert people["teams"][0]["members"][0]["user"]["name"] == "Lan" and "code" in people["templates"]
-
-    task = client.post(
-        "/api/tasks", json={"title": "Hoàn tiền", "template": "code", "team_id": team["id"], "owner_user_id": lan["id"]}, headers=HEADERS
-    ).json()
-    assert task["stage"] == "understand" and task["origin_conversation_id"]
+    task = client.post("/api/tasks", json={"title": "Hoàn tiền", "template": "code", "team_id": team["id"], "owner_user_id": "Lan"}, headers=HEADERS).json()
+    assert task["stage"] == "understand" and task["origin_conversation_id"] and task["owner_user_id"] == "Lan"
 
     board = client.get("/api/board").json()
     assert board["tickets"][0]["ticket"] == task["key"] and board["tickets"][0]["stage_title"] == "Tìm hiểu"
@@ -415,7 +387,7 @@ def test_team_page_and_knowledge_api(client):  # noqa: F811
     task = client.post("/api/tasks", json={"title": "Báo cáo", "template": "research"}, headers=HEADERS).json()
     assert task["stage"] == "understand"
     # a gate note reaches the stage service (answer body accepts `note`)
-    from actoroffice.web.server import Answer
+    from mimions.web.server import Answer
 
     assert Answer(approved=False, note="thiếu AC").note == "thiếu AC"
 
@@ -425,7 +397,7 @@ def test_team_page_and_knowledge_api(client):  # noqa: F811
 
 def _propose(office: Office, c: TestClient, *, ticket_key: str | None = None) -> tuple[str, str | None]:
     """The AI proposes ITEMS from a ticket session (ticket_key) or from its DM; returns (card id, DM id)."""
-    from actoroffice.tools.proposal_tools import propose_tickets
+    from mimions.tools.proposal_tools import propose_tickets
 
     from .test_propose_tickets import ITEMS, ctx_for
 
@@ -469,7 +441,7 @@ def test_ac10_bad_edit_is_rejected_and_card_stays(office_client) -> None:
     card_id, _ = _propose(office, c)
     r = c.post(f"/api/interactions/{card_id}/answer", json={"approved": True, "items": [{"n": 1, "workflow": "deploy"}]}, headers=HEADERS)
     assert r.status_code == 422 and "mục 1" in r.json()["error"]
-    assert c.get(f"/api/interactions/{card_id}").json()["status"] == "pending"
+    assert c.portal.call(office.interactions.get, card_id).status == "pending"
 
 
 def test_ac11_chat_proposal_approved_posts_created_list(office_client) -> None:
@@ -510,7 +482,7 @@ def test_ac13_board_backlog_and_start(office_client) -> None:
 
 
 def _code_project(office: Office, c: TestClient, tmp_path: Path, name: str = "Leave") -> str:
-    from actoroffice.domain.work import ProjectAccess
+    from mimions.domain.work import ProjectAccess
 
     async def make() -> str:
         return (await office.projects.create(name, path=str(tmp_path / name.lower()), access=ProjectAccess.WORKTREE)).id
@@ -522,9 +494,9 @@ def _task(c: TestClient, project_id: str, title: str) -> dict:
     return c.post("/api/tasks", json={"title": title, "template": "code", "project_id": project_id}, headers=HEADERS).json()
 
 
-@pytest.mark.parametrize("path", ["tasks", "stages/start", "backlog/start"])
+@pytest.mark.parametrize("path", ["tasks", "backlog/start"])
 def test_ac1_tasks_and_stage_start_queue(office_client, tmp_path: Path, path: str) -> None:
-    from actoroffice.domain.work import TicketStatus
+    from mimions.domain.work import TicketStatus
 
     office, c = office_client
     login(c)
@@ -538,13 +510,13 @@ def test_ac1_tasks_and_stage_start_queue(office_client, tmp_path: Path, path: st
     if path == "tasks":
         b = _task(c, project_id, "SI-b")
     else:
-        status = TicketStatus.BACKLOG if path == "backlog/start" else TicketStatus.TODO
+        status = TicketStatus.BACKLOG
 
         async def make() -> str:
             return (await office.tickets.create("SI-b", description="x", project_id=project_id, status=status)).key
 
         key = c.portal.call(make)
-        body = {"template": "code"} if path == "stages/start" else None
+        body = None
         response = c.post(f"/api/tickets/{key}/{path}", json=body, headers=HEADERS)
         assert response.status_code == 200, response.text
         b = response.json()
@@ -606,8 +578,8 @@ def test_ac12_team_js_switch_and_waiting_label() -> None:
 
 def test_ac15_pane_shows_the_failure_kind_of_the_last_run(office_client) -> None:
     """SI-38 AC-15: the ticket API returns the kind of a failed run, and the pane shows its label and guidance."""
-    from actoroffice.domain.run import Run, RunKind, RunStatus
-    from actoroffice.engine.failures import FailureKind, run_error
+    from mimions.domain.run import Run, RunKind, RunStatus
+    from mimions.engine.failures import FailureKind, run_error
 
     office, c = office_client
     login(c)
@@ -631,3 +603,41 @@ def test_ac15_pane_shows_the_failure_kind_of_the_last_run(office_client) -> None
     assert '${closed ? "" : runError(d.detail.runs)}' in _fn(js, "renderPane")
     css = (TEAM_JS.parent / "team.css").read_text(encoding="utf-8")
     assert ".run-error {" in css and ".run-error.passing" in css
+
+
+# ---- who a web request acts as: the machine's owner, or the name this browser set --------------------------------
+
+
+def _gate(office: Office, c: TestClient, title: str) -> tuple[str, str]:
+    """A ticket on the code flow with its requirement card open: (ticket key, card id)."""
+    key = c.post("/api/tasks", json={"title": title, "template": "code"}, headers=HEADERS).json()["key"]
+
+    async def open_card() -> str:
+        ticket = await office.tickets.get(key)
+        await office.tickets.put_document(ticket.id, "requirements", "AC-1: Given a When b Then c", author="Mimions", base_revision=None)
+        await office.tickets.put_document(ticket.id, "dossier", "# Dossier", author="Mimions", base_revision=None)
+        stage = await office.stages.stage_def(ticket)
+        return (await office.stages._open_gate(ticket, stage, "requirement", "xong", [], run_id=None)).id
+
+    return key, c.portal.call(open_card)
+
+
+def test_the_name_this_browser_set_is_who_approved(office_client) -> None:
+    office, c = office_client
+    login(c)
+    key, card = _gate(office, c, "Hoàn tiền VIP")
+    named = {**HEADERS, "X-Mimions-Name": "L%C3%A2n%20Tr%E1%BA%A7n"}  # "Lân Trần", URL-encoded as the page sends it
+    assert c.get(f"/api/tickets/{key}/stage", headers=named).json()["cards"][card] == {"may_answer": True, "approved": False}
+    assert c.post(f"/api/interactions/{card}/answer", json={"approved": True}, headers=named).status_code == 200
+    item = c.portal.call(office.interactions.get, card)
+    assert item.resolved_by == "Lân Trần" and item.response["by_name"] == "Lân Trần" and item.response["at"]
+    assert [a["name"] for a in item.payload["approvals"]] == ["Lân Trần"]
+
+
+def test_without_a_name_the_web_acts_as_the_owner(office_client) -> None:
+    office, c = office_client
+    login(c)
+    key, card = _gate(office, c, "Hoàn tiền thường")
+    assert c.post(f"/api/interactions/{card}/answer", json={"approved": True}, headers=HEADERS).status_code == 200
+    item = c.portal.call(office.interactions.get, card)
+    assert item.resolved_by == "user" and item.response["by_name"] == "Owner"

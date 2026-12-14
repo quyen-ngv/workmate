@@ -7,15 +7,15 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.org import Actor
-from actoroffice.domain.run import TurnResult, TurnStatus, WakeRequest, WakeSource
-from actoroffice.domain.stage import StageRun, default_templates
-from actoroffice.domain.work import InteractionKind, Ticket, TicketStatus
-from actoroffice.engine import prompt_pack
-from actoroffice.engine.prompt_pack import REVIEW_REPLY
-from actoroffice.services.stages import StageError
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.org import Actor
+from mimions.domain.run import TurnResult, TurnStatus, WakeRequest, WakeSource
+from mimions.domain.stage import StageRun, default_templates
+from mimions.domain.work import InteractionKind, Ticket, TicketStatus
+from mimions.engine import prompt_pack
+from mimions.engine.prompt_pack import REVIEW_REPLY
+from mimions.services.stages import StageError
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import copy_repo, seed_db
@@ -121,14 +121,13 @@ def test_ac2_quick_build_guide_explains_review_reply() -> None:
         stage = template.stage(stage_id)
         assert stage is not None
         prompts[stage_id] = prompt_pack.build(
-            actor=Actor(id="copilot", position_id="ai-engineer", name="Copilot"),
+            actor=Actor(id="copilot", position_id="ai-engineer", name="Mimions"),
             ticket=Ticket(id=1, key="SI-11", title="t"),
             template=template,
             stage=stage,
             stage_run=StageRun(id=1, ticket_id=1, stage=stage_id, attempt=1, started_at=""),
             language="Vietnamese",
             team_name=None,
-            people=[],
             project_line="",
             dossier="",
             guidelines=[],
@@ -176,7 +175,7 @@ async def test_without_a_code_host_the_committed_branch_is_the_review(tmp_path) 
     import subprocess
     from types import SimpleNamespace
 
-    from actoroffice.services.checks import check_pr_linked
+    from mimions.services.checks import check_pr_linked
 
     repo = copy_repo(tmp_path / "repo", message="base")  # an empty commit on main
     git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@x", "-c", "commit.gpgsign=false"]

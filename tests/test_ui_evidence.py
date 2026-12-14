@@ -1,5 +1,5 @@
 """UI evidence (SI-23): the ticket's temporary app, the ui_screenshot tool, the check ui_evidence, the [ui] tag,
-the artifact file API, the PR description section, the prompts and the seed of actor-office's own temporary office."""
+the artifact file API, the PR description section, the prompts and the seed of mimions's own temporary office."""
 
 from __future__ import annotations
 
@@ -21,18 +21,18 @@ import httpx
 import psutil
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.stage import default_templates
-from actoroffice.domain.work import ProjectAccess
-from actoroffice.engine import prompt_pack
-from actoroffice.engine.browser import Action, BrowserError, PlaywrightBrowser, ShotResult, is_loopback, parse_actions
-from actoroffice.engine.workspace import PORT_BASE, PORTS_PER_TICKET, ticket_env
-from actoroffice.services import ui_preview
-from actoroffice.services.checks import review_ids, ui_evidence_markdown, ui_ids
-from actoroffice.services.ui_preview import free_port, listeners
-from actoroffice.tools.registry import ToolCtx, ToolError
-from actoroffice.tools.stage_tools import ui_screenshot
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.stage import default_templates
+from mimions.domain.work import ProjectAccess
+from mimions.engine import prompt_pack
+from mimions.engine.browser import Action, BrowserError, PlaywrightBrowser, ShotResult, is_loopback, parse_actions
+from mimions.engine.workspace import PORT_BASE, PORTS_PER_TICKET, ticket_env
+from mimions.services import ui_preview
+from mimions.services.checks import review_ids, ui_evidence_markdown, ui_ids
+from mimions.services.ui_preview import free_port, listeners
+from mimions.tools.registry import ToolCtx, ToolError
+from mimions.tools.stage_tools import ui_screenshot
 
 from .fakes import FakeRuntime
 from .seed import copy_repo, seed_db
@@ -155,7 +155,7 @@ def test_ac1_setup_saves_and_clears_ui_profile(client, tmp_path):  # noqa: F811
     body = {
         "name": "web", "path": str(repo), "test": "", "build": "", "lint": "",
         "ui_seed": "uv run python scripts/ui_seed.py",
-        "ui_start": "uv run actoroffice --home {data} serve --port {port} --token-env AO_UI_TOKEN",
+        "ui_start": "uv run mimions --home {data} serve --port {port} --token-env AO_UI_TOKEN",
         "ui_url": "http://127.0.0.1:{port}/login?t={token}&next=/team",
         "ui_paths": "src/**/static/**, *.css\nweb/**",
     }
@@ -163,7 +163,7 @@ def test_ac1_setup_saves_and_clears_ui_profile(client, tmp_path):  # noqa: F811
     assert r.status_code == 200, r.text
     assert r.json()["project"]["profile"]["ui"] == {
         "seed": ["uv", "run", "python", "scripts/ui_seed.py"],
-        "start": ["uv", "run", "actoroffice", "--home", "{data}", "serve", "--port", "{port}", "--token-env", "AO_UI_TOKEN"],
+        "start": ["uv", "run", "mimions", "--home", "{data}", "serve", "--port", "{port}", "--token-env", "AO_UI_TOKEN"],
         "url": "http://127.0.0.1:{port}/login?t={token}&next=/team",
         "paths": ["src/**/static/**", "*.css", "web/**"],
     }
@@ -587,8 +587,8 @@ def test_ac8_artifact_file_served_and_denied(office_client, tmp_path) -> None:  
         folder = office.settings.data_dir / "artifacts" / ticket.key
         folder.mkdir(parents=True)
         (folder / "ac-2.png").write_bytes(PNG)
-        await office.tickets.put_document(ticket.id, "requirements", UI_REQUIREMENTS, author="Copilot", base_revision=None)
-        await office.tickets.put_document(ticket.id, "handoff", "| AC-3 | không chụp được: không có Chrome |\n", author="Copilot", base_revision=None)
+        await office.tickets.put_document(ticket.id, "requirements", UI_REQUIREMENTS, author="Mimions", base_revision=None)
+        await office.tickets.put_document(ticket.id, "handoff", "| AC-3 | không chụp được: không có Chrome |\n", author="Mimions", base_revision=None)
         await office.tickets.add_work_product(ticket.id, "screenshot", str(folder / "ac-2.png"), {"note": "Nút", "ac": "AC-2"})
         outside = tmp_path / "secret.png"
         outside.write_bytes(PNG)
@@ -628,7 +628,7 @@ async def test_ac8_gate_card_payload_has_ui_evidence(office: Office, tmp_path: P
 
 
 async def test_ac10_pr_create_appends_ui_evidence_section(office: Office, tmp_path: Path, request: pytest.FixtureRequest) -> None:
-    from actoroffice.tools.atlassian_tools import pr_create
+    from mimions.tools.atlassian_tools import pr_create
 
     from .fake_adapters import FakeCodeHost, connect, install, uninstall
     from .test_atlassian import git
@@ -676,7 +676,7 @@ def test_ac11_prompts_mention_ui_tag_and_screenshot_tool() -> None:
     assert "screenshot if you can run the page" not in "".join(prompt_pack.STAGE_INSTRUCTIONS.values())
 
 
-# ---- AC-12 actor-office's own temporary office ----------------------------------------------------------------
+# ---- AC-12 mimions's own temporary office ----------------------------------------------------------------
 
 
 def free_local_port() -> int:
@@ -688,7 +688,7 @@ def free_local_port() -> int:
 def isolated_env(tmp_path: Path) -> dict[str, str]:
     home = tmp_path / "userhome"
     home.mkdir(exist_ok=True)
-    env = {k: v for k, v in os.environ.items() if k not in ("ACTOROFFICE_HOME", "VIRTUAL_ENV")}
+    env = {k: v for k, v in os.environ.items() if k not in ("MIMIONS_HOME", "VIRTUAL_ENV")}
     env.update(HOME=str(home), USERPROFILE=str(home), PYTHONUTF8="1", AO_UI_DATA=str(tmp_path / "data"), AO_UI_TOKEN="k" * 43)
     return env
 
@@ -713,12 +713,11 @@ def test_ac12_seed_script_fills_temp_home(tmp_path: Path) -> None:
         assert db.execute("SELECT COUNT(*) FROM tickets WHERE status = 'backlog' AND stage IS NULL").fetchone()[0] == 2
         assert {r[1] for r in rows} >= {"done", "cancelled", "in_review"}
         assert db.execute("SELECT COUNT(*) FROM teams").fetchone()[0] >= 1
-        assert db.execute("SELECT COUNT(*) FROM users WHERE id != 'owner'").fetchone()[0] >= 1
         assert db.execute("SELECT COUNT(*) FROM interactions WHERE kind = 'approve_stage' AND status = 'pending'").fetchone()[0] == 1
         assert db.execute("SELECT COUNT(*) FROM work_products WHERE kind = 'screenshot'").fetchone()[0] == 2
     finally:
         db.close()
-    assert not (tmp_path / "userhome" / ".actoroffice").exists()
+    assert not (tmp_path / "userhome" / ".mimions").exists()
     assert not list((tmp_path / "data").glob("secrets/web_token"))
     missing = subprocess.run([sys.executable, str(ROOT / "scripts" / "ui_seed.py")], env={**env, "AO_UI_DATA": ""}, capture_output=True, text=True, timeout=60, cwd=ROOT)
     assert missing.returncode == 2 and "AO_UI_DATA" in missing.stderr
@@ -728,7 +727,7 @@ def test_ac12_serve_uses_token_env_and_writes_no_token(tmp_path: Path) -> None:
     env = isolated_env(tmp_path)
     port = free_local_port()
     data = tmp_path / "data"
-    argv = [sys.executable, "-m", "actoroffice", "--home", str(data), "serve", "--host", "127.0.0.1", "--port", str(port), "--view-only", "--no-browser", "--token-env", "AO_UI_TOKEN"]
+    argv = [sys.executable, "-m", "mimions", "--home", str(data), "serve", "--host", "127.0.0.1", "--port", str(port), "--view-only", "--no-browser", "--token-env", "AO_UI_TOKEN"]
     log = (tmp_path / "serve.log").open("wb")
     proc = subprocess.Popen(argv, env=env, stdout=log, stderr=subprocess.STDOUT, cwd=ROOT)
     try:
@@ -751,4 +750,4 @@ def test_ac12_serve_uses_token_env_and_writes_no_token(tmp_path: Path) -> None:
         log.close()
     output = (tmp_path / "serve.log").read_text(encoding="utf-8", errors="replace")
     assert env["AO_UI_TOKEN"] not in output and "$AO_UI_TOKEN" in output
-    assert not (tmp_path / "userhome" / ".actoroffice").exists()
+    assert not (tmp_path / "userhome" / ".mimions").exists()

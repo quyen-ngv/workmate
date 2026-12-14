@@ -7,11 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from actoroffice.__main__ import cmd_pack
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.doccore import PackError
-from actoroffice.services import docflow
+from mimions.__main__ import cmd_pack
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.doccore import PackError
+from mimions.services import docflow
 
 from .fakes import FakeRuntime
 from .seed import seed_db
@@ -20,11 +20,10 @@ from .test_docflow import analysis, design, put, spec
 STRICT = """name: acme
 version: 2
 extends: default
-roles: [ba, dev, lead, architect]
 rules:
   R-NO-ORPHAN: {type: traces_to, each: design.C, to: [spec.AC, spec.BR], unless_tag: technical, severity: error}
 gates:
-  design: {roles: [architect], fallback: null, submit_by: [dev]}
+  design: {show: [trace_table]}
 """
 
 
@@ -55,21 +54,21 @@ async def test_a_units_pack_changes_rules_and_gates_without_code(tmp_path: Path)
         assert office.docs.pack.rules["R-COVER-AC"].severity == "error", "what the unit did not change comes from the built-in pack"
         ticket = await office.tickets.create("x")
         gate = await office.teams.gate_policy(ticket, "design")
-        assert gate.roles == ["architect"] and gate.submit_by == ["dev"]
+        assert gate.show == ["trace_table"] and not gate.external
         assert [s.id for s in docflow.pack_templates()["epic"].stages] == ["analyze", "breakdown", "close"]
     finally:
         await office.close()
     docflow.configure(None)
-    assert docflow.default_pack().name == "default" and docflow.pack_gates()["design"].roles == ["lead"]
+    assert docflow.default_pack().name == "default" and "baseline" in docflow.pack_gates()["design"].show
 
 
 async def test_a_pack_that_is_not_valid_stops_the_office_and_names_every_problem(tmp_path: Path) -> None:
-    bad = STRICT.replace("roles: [architect]", "roles: [cto]") + "doc_types:\n  memo: {template: templates/memo.md, sections: [A], items: [ZZ]}\n"
+    bad = STRICT.replace("each: design.C,", "each: design.ZQ,") + "doc_types:\n  memo: {template: templates/memo.md, sections: [A], items: [ZZ]}\n"
     path = write_pack(tmp_path / "bad", bad)
     with pytest.raises(PackError) as err:
         Office(Settings(data_dir=tmp_path / "home", doc_pack=str(path)), runtime=FakeRuntime(scripts=[]))
     text = " | ".join(err.value.problems)
-    assert "cto" in text and "ZZ" in text
+    assert "ZQ" in text and "ZZ" in text
     assert docflow.default_pack().name == "default", "the pack in use stays as it was"
 
 
@@ -100,7 +99,7 @@ async def test_pack_check_command(tmp_path: Path, capsys) -> None:
         assert stop.value.code == 2 and "Pack 'acme' v2 hợp lệ" in out and "1 lỗi, 0 cảnh báo" in out and "[LỖI] R-NO-ORPHAN" in out
 
         with pytest.raises(SystemExit) as stop:
-            await cmd_pack(office, argparse.Namespace(path=str(write_pack(tmp_path / "bad", STRICT.replace("[architect]", "[cto]"))), against=None))
+            await cmd_pack(office, argparse.Namespace(path=str(write_pack(tmp_path / "bad", STRICT.replace("each: design.C,", "each: design.ZQ,"))), against=None))
         assert stop.value.code == 1 and "Pack không hợp lệ" in capsys.readouterr().out
         assert office.docs.pack.name == "default", "checking a pack never switches the office to it"
     finally:

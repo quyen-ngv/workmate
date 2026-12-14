@@ -13,27 +13,27 @@ from typing import Any
 import httpx
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.ids import new_id
-from actoroffice.domain.run import Run, RunKind, RunStatus, TurnResult, TurnStatus
-from actoroffice.domain.work import (
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.ids import new_id
+from mimions.domain.run import Run, RunKind, RunStatus, TurnResult, TurnStatus
+from mimions.domain.work import (
     Interaction,
     InteractionKind,
     ProjectAccess,
     TicketStatus,
 )
-from actoroffice.engine.gate import OfficeGate
-from actoroffice.runtimes.base import GateDecision
-from actoroffice.security.policy import WAIT_LOOP_REASON
-from actoroffice.services.approvals_recheck import AUTO_BY
-from actoroffice.services.interactions import input_hash
+from mimions.engine.gate import OfficeGate
+from mimions.runtimes.base import GateDecision
+from mimions.security.policy import WAIT_LOOP_REASON
+from mimions.services.approvals_recheck import AUTO_BY
+from mimions.services.interactions import input_hash
 
 from .fakes import FakeRuntime, TurnCtx, deferred
-from .seed import seed_db
+from .seed import install_positions, seed_db
 
 TOKEN = "t" * 40
-HEADERS = {"X-Requested-With": "actoroffice"}
+HEADERS = {"X-Requested-With": "mimions"}
 
 
 @pytest.fixture
@@ -46,7 +46,7 @@ async def office(tmp_path, runtime) -> AsyncIterator[Office]:
     o = Office(Settings(data_dir=tmp_path / "home", approval_wait_s=5), runtime=runtime)
     seed_db(o.settings.db_path)
     await o.open()
-    await o.install_default_positions(skills=False)
+    await install_positions(o)
     await o.start_notifier()
     yield o
     await o.close()
@@ -106,7 +106,7 @@ async def test_always_allow_is_remembered_for_the_project_only(office, runtime, 
 
 
 async def test_permission_mode_per_project_from_the_api(office, tmp_path):
-    from actoroffice.domain.errors import OfficeError
+    from mimions.domain.errors import OfficeError
 
     billing = await project(office, tmp_path, "billing")
     assert billing.permission_mode == "workspace"
@@ -160,7 +160,7 @@ async def test_one_click_switches_the_project_to_the_folder_mode(office, runtime
 
 @pytest.fixture
 async def api(office) -> AsyncIterator[httpx.AsyncClient]:
-    from actoroffice.web.server import create_app
+    from mimions.web.server import create_app
 
     transport = httpx.ASGITransport(app=create_app(office, TOKEN))
     async with httpx.AsyncClient(transport=transport, base_url="http://localhost:8765") as client:

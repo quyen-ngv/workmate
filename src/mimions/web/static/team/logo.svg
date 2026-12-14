@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Mimions">
+  <title>Mimions</title>
+  <!-- sprout -->
+  <path d="M32 14 C32 10 32 8 33 5" fill="none" stroke="#2f7d5b" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M33 6 C38 2 44 3 45 6 C41 9 36 9 33 6 Z" fill="#5cc48a" stroke="#2f7d5b" stroke-width="1.5" stroke-linejoin="round"/>
+  <!-- wrench in the right hand -->
+  <path d="M53 40 L59 34" stroke="#8a94a6" stroke-width="3.5" stroke-linecap="round"/>
+  <circle cx="60" cy="33" r="3.2" fill="none" stroke="#8a94a6" stroke-width="2.4"/>
+  <!-- arms -->
+  <path d="M12 40 C7 42 5 45 6 48" fill="none" stroke="#2b5f73" stroke-width="3" stroke-linecap="round"/>
+  <path d="M52 40 C54 40 55 41 54 41" fill="none" stroke="#2b5f73" stroke-width="3" stroke-linecap="round"/>
+  <!-- feet -->
+  <ellipse cx="25" cy="59" rx="5" ry="2.6" fill="#2b5f73"/>
+  <ellipse cx="39" cy="59" rx="5" ry="2.6" fill="#2b5f73"/>
+  <!-- round body -->
+  <circle cx="32" cy="36" r="21" fill="#7fe0c7" stroke="#2b5f73" stroke-width="2.5"/>
+  <ellipse cx="25" cy="27" rx="6" ry="3.5" fill="#ffffff" opacity="0.45" transform="rotate(-25 25 27)"/>
+  <!-- cheeks -->
+  <circle cx="20" cy="42" r="3" fill="#ff9fb2" opacity="0.7"/>
+  <circle cx="44" cy="42" r="3" fill="#ff9fb2" opacity="0.7"/>
+  <!-- eyes -->
+  <ellipse cx="25.5" cy="35" rx="4.2" ry="5" fill="#ffffff" stroke="#2b5f73" stroke-width="1.5"/>
+  <ellipse cx="38.5" cy="35" rx="4.2" ry="5" fill="#ffffff" stroke="#2b5f73" stroke-width="1.5"/>
+  <circle cx="26.5" cy="36" r="2.3" fill="#1d2b36"/>
+  <circle cx="39.5" cy="36" r="2.3" fill="#1d2b36"/>
+  <circle cx="27.3" cy="35" r="0.8" fill="#ffffff"/>
+  <circle cx="40.3" cy="35" r="0.8" fill="#ffffff"/>
+  <!-- smile -->
+  <path d="M28 44 Q32 48 36 44" fill="none" stroke="#1d2b36" stroke-width="2" stroke-linecap="round"/>
+</svg>

@@ -11,15 +11,15 @@ from pathlib import Path
 import httpx
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.errors import PolicyDenied
-from actoroffice.domain.run import TurnResult, TurnStatus
-from actoroffice.services.infra import check_read_only_sql
-from actoroffice.services.logs import cluster, error_groups, parse_line, template
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.errors import PolicyDenied
+from mimions.domain.run import TurnResult, TurnStatus
+from mimions.services.infra import check_read_only_sql
+from mimions.services.logs import cluster, error_groups, parse_line, template
 
 from .fakes import FakeRuntime, TurnCtx
-from .seed import seed_db
+from .seed import person, seed_db
 
 
 @pytest.fixture
@@ -59,13 +59,12 @@ def test_log_parsing_templates_and_errors() -> None:
 
 async def test_tools_need_a_grant_and_answer_read_only(office: Office, runtime: FakeRuntime, tmp_path: Path) -> None:
     team = await office.teams.create_team("Billing")
-    minh = await office.teams.create_user("Minh")
-    await office.teams.add_member(team.id, minh.id, ["dev"])
+    minh = person("Minh")
     db = tmp_path / "orders.db"
     with sqlite3.connect(db) as conn:
         conn.execute("CREATE TABLE orders (id INTEGER, status TEXT, email TEXT)")
         conn.executemany("INSERT INTO orders VALUES (?, ?, ?)", [(i, "ACKED" if i % 2 else "NEW", f"u{i}@x.vn") for i in range(300)])
-    from actoroffice.services.access import save_secret
+    from mimions.services.access import save_secret
 
     save_secret(office.settings.data_dir, "orders-db", {"dsn": {"read": f"sqlite:///{db.as_posix()}"}})
     await office.access.add_resource("orders-db", "db", team_id=team.id, config={"secret": "orders-db", "mask_columns": ["email"]})
@@ -98,7 +97,7 @@ async def test_tools_need_a_grant_and_answer_read_only(office: Office, runtime: 
     out: dict[str, str] = {}
 
     async def explore(ctx: TurnCtx) -> TurnResult:
-        from actoroffice.tools.registry import ToolError
+        from mimions.tools.registry import ToolError
 
         with pytest.raises(ToolError, match="env_access"):
             await ctx.office("db_query", {"resource": "orders-db", "sql": "SELECT count(*) FROM orders"})
@@ -114,7 +113,7 @@ async def test_tools_need_a_grant_and_answer_read_only(office: Office, runtime: 
         out["schema"] = await ctx.office("db_schema", {"resource": "orders-db"})
         out["rows"] = await ctx.office("db_query", {"resource": "orders-db", "sql": "SELECT id, status, email FROM orders"})
         out["count"] = await ctx.office("db_query", {"resource": "orders-db", "sql": "SELECT status, count(*) AS n FROM orders GROUP BY status ORDER BY status"})
-        from actoroffice.tools.registry import ToolError
+        from mimions.tools.registry import ToolError
 
         with pytest.raises(ToolError):
             await ctx.office("db_query", {"resource": "orders-db", "sql": "DELETE FROM orders"})

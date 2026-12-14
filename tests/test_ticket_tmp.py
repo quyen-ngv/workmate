@@ -9,16 +9,16 @@ from pathlib import Path
 
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.org import Position, PositionPolicy, WorkspaceKind
-from actoroffice.engine.workspace import Workspace, ticket_tmp
-from actoroffice.security import shell
-from actoroffice.security.policy import Decision, PolicyEngine, ToolCallContext
-from actoroffice.security.shell import TICKET_TMP
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.org import Position, PositionPolicy, WorkspaceKind
+from mimions.engine.workspace import Workspace, ticket_tmp
+from mimions.security import shell
+from mimions.security.policy import Decision, PolicyEngine, ToolCallContext
+from mimions.security.shell import TICKET_TMP
 
 from .fakes import FakeRuntime
-from .seed import copy_repo, seed_db
+from .seed import copy_repo, install_positions, seed_db
 from .test_prompt_pack import _stage
 
 TMP_VARS = ("TMPDIR", "TEMP", "TMP")
@@ -34,7 +34,7 @@ async def office(tmp_path, runtime) -> AsyncIterator[Office]:
     o = Office(Settings(data_dir=tmp_path / "home", approval_wait_s=0.05, corrective_turns=0), runtime=runtime)
     seed_db(o.settings.db_path)
     await o.open()
-    await o.install_default_positions(skills=False)
+    await install_positions(o)
     await o.start_notifier()
     yield o
     await o.close()

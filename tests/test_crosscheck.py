@@ -9,16 +9,16 @@ from pathlib import Path
 
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.errors import OfficeError, PolicyDenied
-from actoroffice.domain.run import TurnResult, TurnStatus, Usage
-from actoroffice.domain.work import ProjectAccess, TicketStatus
-from actoroffice.runtimes.base import GateDecision
-from actoroffice.services.crosscheck import CROSSCHECKER, MAX_DOC, MAX_ROUNDS, REVIEWER, CrossCheckService, _ReadOnlyGate, blocks, parse_answer
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.errors import OfficeError
+from mimions.domain.run import TurnResult, TurnStatus, Usage
+from mimions.domain.work import ProjectAccess, TicketStatus
+from mimions.runtimes.base import GateDecision
+from mimions.services.crosscheck import CROSSCHECKER, MAX_DOC, MAX_ROUNDS, REVIEWER, CrossCheckService, _ReadOnlyGate, blocks, parse_answer
 
 from .fakes import FakeRuntime, TurnCtx, study
-from .seed import build_repo, seed_db
+from .seed import build_repo, person, seed_db
 from .test_codeintel import PY_REPO
 from .test_docflow import analysis, cards, design, put, spec
 
@@ -59,9 +59,7 @@ async def office(tmp_path, runtime) -> AsyncIterator[Office]:
 async def task(office: Office, tmp_path: Path):
     """A task with an approved spec under an epic with an approved analysis, handed to Minh, not started yet."""
     team = await office.teams.create_team("Pay")
-    lan, minh, hung = [await office.teams.create_user(n) for n in ("Lan", "Minh", "Hùng")]
-    for user, role in ((lan, "ba"), (minh, "dev"), (hung, "lead")):
-        await office.teams.add_member(team.id, user.id, [role])
+    lan, minh, hung = (person(n) for n in ("Lan", "Minh", "Hùng"))
     project = await office.projects.create("Shop", path=str(build_repo(tmp_path / "shop", PY_REPO)), access=ProjectAccess.READ_ONLY)
     project = await office.projects.configure(project.id, team_id=team.id)
     epic = await office.tickets.create("Nâng hạn mức", project_id=project.id)
@@ -70,7 +68,6 @@ async def task(office: Office, tmp_path: Path):
     child = await office.tickets.create("Nâng hạn mức lên 9", project_id=project.id, parent_id=epic.id)
     await put(office, child, "spec", spec(epic.key, "T-1"))
     await office.db.execute("UPDATE documents SET approved_revision = 1 WHERE ticket_id = ?", (child.id,))
-    await office.teams.set_participant(child.id, minh.id, ["dev"])
     return team, lan, minh, hung, epic, child
 
 
@@ -141,7 +138,7 @@ async def test_a_finding_blocks_until_the_document_is_fixed(office: Office, runt
     assert "MAX_PER_DAY = 5" in first, "the cited code is shown to the cross-checker as it was read"
     assert "trả lý do khi từ chối" in second
     (card,) = await cards(office, child.id)
-    assert card.payload["phase"] == "submit" and card.payload["doc_core"]["open"] == []
+    assert card.payload["doc_core"]["open"] == []
     checks = {c["id"]: c["status"] for c in card.payload["checks"]}
     assert checks["crosscheck_clean"] == "passed" and checks["doc_rules"] == "passed"
 
@@ -174,8 +171,6 @@ async def test_after_the_last_round_the_approver_fixes_or_accepts(office: Office
     runtime.scripts += [write_design(office, child, epic, outcomes, edits=edits)] + [lambda ctx: _async(answer(ctx, [finding()]))] * MAX_ROUNDS
     await start(office, team, lan, child)
     assert [("Checks passed" in o) for o in outcomes] == [False, False, True], outcomes
-    (submit,) = await cards(office, child.id)
-    await office.answer(submit.id, {"approved": True}, by=minh.id)
     (gate,) = await cards(office, child.id)
     (left,) = gate.payload["doc_core"]["open"]
     assert (left["rule"], left["item"], left["severity"]) == ("X-DESIGN-SPEC", "C-1", "error")
@@ -184,8 +179,6 @@ async def test_after_the_last_round_the_approver_fixes_or_accepts(office: Office
 
     with pytest.raises(OfficeError, match="Còn 1 điểm lệch chưa xử lý"):
         await office.answer(gate.id, {"approved": True}, by=hung.id)
-    with pytest.raises(PolicyDenied):
-        await office.docs.accept(await office.tickets.get(child.id), left["id"], by=minh.id, reason="tôi thấy ổn")  # the author cannot
     assert (await office.tickets.get(child.id)).status != S.DONE
     await office.answer(gate.id, {"approved": True, "accept": {left["id"]: "lý do từ chối làm ở task T-2"}}, by=hung.id)
     assert (await office.tickets.get(child.id)).status == S.DONE
@@ -208,7 +201,7 @@ async def test_an_acceptance_survives_a_new_round_and_other_wording(office: Offi
     ]
     await office.stages.retry(child.id, by="user") if (await office.stages.status(current))["status"] == "failed" else None
     office.scheduler.kick()
-    await office.wakes.enqueue(current.assignee_actor_id, __import__("actoroffice.domain.run", fromlist=["WakeSource"]).WakeSource.MANUAL, ticket_id=child.id, payload={})
+    await office.wakes.enqueue(current.assignee_actor_id, __import__("mimions.domain.run", fromlist=["WakeSource"]).WakeSource.MANUAL, ticket_id=child.id, payload={})
     await office.scheduler.wait_idle(timeout=30)
     assert "Checks passed" in outcomes[-1], outcomes[-1]
     (again,) = await office.crosscheck.findings(await office.tickets.get(child.id))

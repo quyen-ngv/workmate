@@ -4,12 +4,12 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from actoroffice.core.events import EventBus
-from actoroffice.domain.org import Position
-from actoroffice.services.org import OrgService
-from actoroffice.services.tickets import TicketService
-from actoroffice.services.wakes import WakeService
-from actoroffice.store import Database
+from mimions.core.events import EventBus
+from mimions.domain.org import Position
+from mimions.services.org import OrgService
+from mimions.services.tickets import TicketService
+from mimions.services.wakes import WakeService
+from mimions.store import Database
 
 from . import seed
 

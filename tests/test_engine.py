@@ -6,16 +6,16 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.ids import new_id
-from actoroffice.domain.run import RateLimit, Run, RunKind, RunStatus, TurnResult, TurnStatus
-from actoroffice.domain.work import TicketStatus as S
-from actoroffice.engine.reaper import reap_orphans
-from actoroffice.runtimes.base import GateDecision
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.ids import new_id
+from mimions.domain.run import RateLimit, Run, RunKind, RunStatus, TurnResult, TurnStatus
+from mimions.domain.work import TicketStatus as S
+from mimions.engine.reaper import reap_orphans
+from mimions.runtimes.base import GateDecision
 
 from .fakes import FakeRuntime, TurnCtx, deferred
-from .seed import seed_db
+from .seed import install_positions, seed_db
 
 
 @pytest.fixture
@@ -28,7 +28,7 @@ async def office(tmp_path, runtime) -> AsyncIterator[Office]:
     o = Office(Settings(data_dir=tmp_path / "home", approval_wait_s=0.05, max_concurrent_runs=2), runtime=runtime)
     seed_db(o.settings.db_path)
     await o.open()
-    await o.install_default_positions(skills=False)
+    await install_positions(o)
     yield o
     await o.scheduler.shutdown()
     await o.db.close()

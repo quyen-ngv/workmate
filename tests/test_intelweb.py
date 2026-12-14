@@ -52,36 +52,9 @@ def test_test_and_remove_a_connection(web) -> None:
     assert next(a for a in c.get("/api/connections").json() if a["name"] == "github")["connections"] == []
 
 
-def test_index_and_service_map_of_a_team(web) -> None:
+def test_index_of_a_team(web) -> None:
     office, c, team, people, project = web
     assert c.get(f"/api/index?team={team.id}").json()[0]["state"] == "none"
-    graph = c.get(f"/api/map?team={team.id}").json()
-    assert [(s["repo"], s["state"], s["level"]) for s in graph["index"]] == [("shop", "ready", "graph")]
-    names = {n["id"]: (n["kind"], n["name"]) for n in graph["nodes"]}
-    assert set(names.values()) == {("service", "shop"), ("external", "audit.internal")}
-    (edge,) = graph["edges"]
-    assert (names[edge["src"]][1], names[edge["dst"]][1], edge["kind"]) == ("shop", "audit.internal", "calls_http")
-    assert edge["cite"].startswith("shop:src/shop/audit.py:"), "an edge leads back to a line of code"
-    assert graph["mermaid"].startswith("flowchart LR") and graph["commit"]["shop"]
+    (state,) = c.post(f"/api/index/refresh?team={team.id}", headers=HEADERS).json()
+    assert (state["repo"], state["state"], state["level"]) == ("shop", "ready", "graph")
     assert c.get(f"/api/index?team={team.id}").json()[0]["state"] == "ready"
-    assert c.get(f"/api/map?team={team.id}&tables=everything").status_code == 422
-    # a team without repositories has an empty map, not an error
-    empty = c.post("/api/teams", json={"name": "Platform"}, headers=HEADERS).json()
-    assert c.get(f"/api/map?team={empty['id']}").json()["nodes"] == []
-
-
-def test_overlay_shows_what_a_tickets_documents_touch(web) -> None:
-    office, c, team, people, project = web
-    from .test_docflow import analysis, put
-
-    epic = c.post("/api/tasks", json={"title": "Nâng hạn mức", "template": "epic", "team_id": team.id, "project_id": project.id}, headers=HEADERS).json()
-
-    async def analyse():
-        ticket = await office.tickets.get(epic["key"])
-        await put(office, ticket, "analysis", analysis(ticket.key))
-        await office.docs.check(ticket)  # pins the cited code
-
-    c.portal.call(analyse)
-    overlay = c.get(f"/api/map/overlay?ticket={epic['key']}").json()
-    assert overlay["targets"] == ["src/shop/limits.py:3"] and overlay["services"] == ["shop"]
-    assert c.get("/api/map/overlay?ticket=AO-999").status_code == 404

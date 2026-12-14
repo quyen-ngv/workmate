@@ -12,10 +12,10 @@ from typing import Any, ClassVar
 import pytest
 from pydantic import BaseModel
 
-from actoroffice.adapters import registry
-from actoroffice.ports.connection import Capability, ConnectionSpec, ConnectorError, Health, Scope
-from actoroffice.ports.docs import DocContent, DocHit, DocRef
-from actoroffice.web import mcp_api
+from mimions.adapters import registry
+from mimions.ports.connection import Capability, ConnectionSpec, ConnectorError, Health, Scope
+from mimions.ports.docs import DocContent, DocHit, DocRef
+from mimions.web import mcp_api
 
 from .test_docflow import analysis, put
 from .test_docweb import web  # noqa: F401  (fixture)
@@ -145,7 +145,7 @@ def test_handshake_and_tool_list(env) -> None:
     assert (body["jsonrpc"], body["id"]) == ("2.0", 1)
     result = body["result"]
     assert result["protocolVersion"] == "2025-06-18" and result["capabilities"] == {"tools": {}}
-    assert result["serverInfo"]["name"] == "actor-office" and "ticket" in result["instructions"]
+    assert result["serverInfo"]["name"] == "mimions" and "ticket" in result["instructions"]
     older = rpc(c, env.token, "initialize", {"protocolVersion": "1999-01-01"}).json()["result"]
     assert older["protocolVersion"] == mcp_api.PROTOCOLS[0], "a version the server does not know: it offers its newest"
 
@@ -212,25 +212,13 @@ def test_only_a_live_token_gets_in(env) -> None:
     assert c.get("/api/mcp/tokens").status_code == 401 and c.post("/api/mcp/tokens", json={"user_id": "user"}, headers=HEADERS).status_code == 401
 
 
-def test_a_token_is_for_a_person_who_may_have_it(env) -> None:
-    c, office, team, people = env.c, env.office, env.team, env.people
-    assert c.post("/api/mcp/tokens", json={"user_id": "usr_nobody"}, headers=HEADERS).status_code == 404
-
-    async def outsider():
-        return await office.teams.create_user("Khách")
-
-    guest = c.portal.call(outsider)
-    refused = c.post("/api/mcp/tokens", json={"user_id": guest.id, "team_id": team.id}, headers=HEADERS)
-    assert refused.status_code == 422 and "không phải thành viên" in refused.text
-    tied = new_token(c, people["Lan"].id, name="  ", team_id="Pay")
-    assert (tied["name"], tied["team_id"], tied["team_name"]) == ("IDE", team.id, "Pay")
-
-    async def lock():
-        await office.teams.update_user(people["Lan"].id, active=False)
-
-    c.portal.call(lock)
-    assert rpc(c, tied["token"], "ping").status_code == 401, "the token of a person who was locked out stops working"
-    assert c.post("/api/mcp/tokens", json={"user_id": people["Lan"].id}, headers=HEADERS).status_code == 422
+def test_a_token_is_for_a_name(env) -> None:
+    c = env.c
+    assert c.post("/api/mcp/tokens", json={"user_id": "  "}, headers=HEADERS).status_code == 422
+    guest = new_token(c, "Khách chưa đăng ký")
+    assert guest["user_id"] and rpc(c, guest["token"], "ping").status_code == 200, "anyone may have one: a person is a name"
+    named = new_token(c, env.people["Lan"].id, name="  ")
+    assert (named["name"], named["user_id"] != guest["user_id"]) == ("IDE", True)
 
 
 # ---- reading ---------------------------------------------------------------------------------------------------------
@@ -258,7 +246,7 @@ def test_documents_of_a_ticket(env) -> None:
     c, token = env.c, env.token
     failed, listed = call(c, token, "ticket_docs", ticket=env.key)
     assert not failed and listed.startswith(f"Tài liệu của {env.key} — Nâng hạn mức (giai đoạn analyze)")
-    assert "- analysis: bản 1, chưa duyệt, khớp · cập nhật " in listed and "bởi Copilot" in listed
+    assert "- analysis: bản 1, chưa duyệt, khớp · cập nhật " in listed and "bởi Mimions" in listed
     failed, body = call(c, token, "ticket_doc", ticket=env.key.lower(), key="analysis")
     assert not failed and body.startswith(f"{env.key} · analysis · bản 1, chưa duyệt") and SECRET_IN_DOC in body and "Nguồn: src/shop/limits.py:3" in body
 
@@ -302,68 +290,12 @@ def test_outside_documents_are_masked_and_reading_them_marks_nothing(env) -> Non
         assert c.portal.call(still_unread) == [LIMITS], "a person reading in their IDE is not the AI having read the ticket's source"
         failed, hits = call(c, token, "source_search", query="hạn mức")
         assert not failed and hits.startswith(f"- [wiki] {LIMITS} — Quy định hạn mức") and leaked not in hits, "without a ticket: the team's connections"
-        guest = c.portal.call(office.teams.create_user, "Khách")
-        failed, nothing = call(c, new_token(c, guest.id)["token"], "source_get", ref=LIMITS)
-        assert failed and "Quy định" not in nothing, "another team's connection is never used"
     finally:
         registry.unregister("fake_wiki")
         PAGES.clear()
 
 
 # ---- scope -----------------------------------------------------------------------------------------------------------
-
-
-def test_nothing_of_a_team_the_person_is_not_in(env) -> None:
-    c, office, team, people = env.c, env.office, env.team, env.people
-
-    async def others():
-        hr = await office.teams.create_team("HR")
-        hoa = await office.teams.create_user("Hoa")
-        await office.teams.add_member(hr.id, hoa.id, ["dev"])
-        return hr, hoa, await office.teams.create_user("Khách")
-
-    hr, hoa, guest = c.portal.call(others)
-    for person in (hoa, guest):  # a member of another team, and a person in no team
-        token = new_token(c, person.id)["token"]
-        attempts = [
-            call(c, token, "code_search", query="LimitService"),
-            call(c, token, "code_search", query="LimitService", repo="shop"),
-            call(c, token, "code_read", path="src/shop/limits.py", repo="shop"),
-            call(c, token, "repo_list", ticket=env.key),
-            call(c, token, "code_search", query="LimitService", ticket=env.key),
-            call(c, token, "service_map", ticket=env.key),
-            call(c, token, "ticket_docs", ticket=env.key),
-            call(c, token, "ticket_doc", ticket=env.key, key="analysis"),
-            call(c, token, "source_search", query="hạn mức", ticket=env.key),
-        ]
-        for failed, text in attempts:
-            assert failed, text
-            assert SECRET_IN_CODE not in text and "limits.py" not in text and SECRET_IN_DOC not in text and "analysis" not in text and "Nâng hạn mức" not in text, text
-        assert call(c, token, "repo_list")[1].startswith("Project này chưa có nguồn code"), "their own scope has no repository: nothing of team Pay shows"
-        assert "shop" not in call(c, token, "service_map")[1]
-        # a ticket of another team is refused in the words used for a ticket that does not exist
-        assert call(c, token, "ticket_docs", ticket=env.key)[1].replace(env.key, "X") == call(c, token, "ticket_docs", ticket="AO-999")[1].replace("AO-999", "X")
-
-    # in two teams: the call has to say which, by a ticket or by the token
-    c.portal.call(office.teams.add_member, hr.id, people["Lan"].id, ["ba"])
-    loose = new_token(c, people["Lan"].id)["token"]
-    failed, which = call(c, loose, "code_search", query="LimitService")
-    assert failed and "nhiều team (HR, Pay)" in which and SECRET_IN_CODE not in which
-    assert not call(c, loose, "code_search", query="LimitService", ticket=env.key)[0]
-    tied = new_token(c, people["Lan"].id, team_id=team.id)["token"]
-    assert "shop:src/shop/limits.py" in call(c, tied, "code_search", query="LimitService")[1]
-    assert call(c, new_token(c, people["Lan"].id, team_id=hr.id)["token"], "code_search", query="LimitService")[0], "tied to HR: no code of Pay"
-
-    # membership is looked at on every call, not when the token was made
-    c.portal.call(office.teams.remove_member, team.id, people["Lan"].id)
-    failed, gone = call(c, tied, "code_search", query="LimitService")
-    assert failed and "không còn là thành viên" in gone and SECRET_IN_CODE not in gone
-    assert call(c, loose, "ticket_doc", ticket=env.key, key="analysis")[0]
-    assert call(c, env.token, "ticket_doc", ticket=env.key, key="analysis")[0] is False, "Minh is still in the team"
-
-    # the person running the office is an admin: every team's tickets, and a team's code through a token tied to it
-    owner = new_token(c, "user", team_id=team.id)["token"]
-    assert SECRET_IN_DOC in call(c, owner, "ticket_doc", ticket=env.key, key="analysis")[1] and not call(c, owner, "code_search", query="LimitService")[0]
 
 
 def test_tools_that_write_do_not_exist_here(env) -> None:

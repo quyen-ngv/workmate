@@ -9,10 +9,10 @@ from pathlib import Path
 import httpx
 import pytest
 
-from actoroffice.adapters import _http as adapter_http
-from actoroffice.codeintel.sync import auth_env
-from actoroffice.core import http as core_http
-from actoroffice.ports.code import CloneAuth
+from mimions.adapters import _http as adapter_http
+from mimions.codeintel.sync import auth_env
+from mimions.core import http as core_http
+from mimions.ports.code import CloneAuth
 
 
 @pytest.fixture(autouse=True)

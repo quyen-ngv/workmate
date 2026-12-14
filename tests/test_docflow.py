@@ -9,15 +9,15 @@ from pathlib import Path
 
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.errors import OfficeError, PolicyDenied
-from actoroffice.domain.run import TurnResult, TurnStatus, Usage
-from actoroffice.domain.work import InteractionKind, ProjectAccess, Ticket, TicketStatus
-from actoroffice.services.docflow import pack_gates, pack_templates
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.errors import OfficeError
+from mimions.domain.run import TurnResult, TurnStatus, Usage
+from mimions.domain.work import InteractionKind, ProjectAccess, Ticket, TicketStatus
+from mimions.services.docflow import pack_gates, pack_templates
 
 from .fakes import FakeRuntime, TurnCtx, study
-from .seed import IDENT, build_repo, git, seed_db
+from .seed import IDENT, build_repo, git, person, seed_db
 from .test_codeintel import PY_REPO
 
 S = TicketStatus
@@ -211,10 +211,7 @@ async def office(tmp_path, runtime) -> AsyncIterator[Office]:
 @pytest.fixture
 async def setup(office: Office, tmp_path: Path):
     team = await office.teams.create_team("Pay")
-    lan, minh, hung = [await office.teams.create_user(n) for n in ("Lan", "Minh", "Hùng")]
-    await office.teams.add_member(team.id, lan.id, ["ba"])
-    await office.teams.add_member(team.id, minh.id, ["dev"])
-    await office.teams.add_member(team.id, hung.id, ["lead"])
+    lan, minh, hung = (person(n) for n in ("Lan", "Minh", "Hùng"))  # nobody is registered: a person is a name
     repo = build_repo(tmp_path / "shop", PY_REPO)
     project = await office.projects.create("Shop", path=str(repo), access=ProjectAccess.READ_ONLY)
     project = await office.projects.configure(project.id, team_id=team.id)
@@ -228,7 +225,7 @@ async def cards(office: Office, ticket_id: int):
 
 async def put(office: Office, ticket: Ticket, key: str, body: str) -> None:
     current = await office.tickets.get_document(ticket.id, key)
-    await office.tickets.put_document(ticket.id, key, body, author="Copilot", base_revision=current.revision if current else None)
+    await office.tickets.put_document(ticket.id, key, body, author="Mimions", base_revision=current.revision if current else None)
     await office.docs.on_saved(await office.tickets.get(ticket.id), key)
 
 
@@ -244,7 +241,7 @@ def test_pack_flows_become_stage_templates() -> None:
     assert "repo:test" in task["build"].checks and task["pr"].gate == "merge", "a task that goes on to code is built like any code ticket"
     assert "doc_rules" in task["design"].checks and task["design"].instructions
     gate = pack_gates()["design"]
-    assert (gate.roles, gate.fallback, gate.submit_by, gate.accept_findings) == (["lead"], None, ["dev"], ["lead"])
+    assert set(gate.model_dump()) == {"external", "show"} and not gate.external, "anyone approves: a gate says only how it is passed"
 
 
 # ---- the whole flow ---------------------------------------------------------------------------------------------------
@@ -265,18 +262,16 @@ async def test_epic_to_approved_design(office: Office, runtime: FakeRuntime, set
         await ctx.office("doc_put", {"key": "analysis", "body": analysis(E), "base_revision": 1})
         assert "không có điểm nào cần sửa" in await ctx.office("doc_check", {})
         out = await ctx.office("stage_complete", {"summary": "Phân tích: 3 yêu cầu, 1 hiện trạng"})
-        assert "Lan" in out and "analysis" in out
+        assert "analysis" in out
         return done(ctx)
 
     runtime.scripts.append(analyze)
     await office.stages.start(E, template="epic", by="user", team_id=team.id, owner_user_id=lan.id)
     await office.scheduler.wait_idle(timeout=30)
     (card,) = await cards(office, epic.id)
-    assert card.payload["gate"] == "analysis" and card.payload["approver_names"] == ["Lan"]
+    assert card.payload["gate"] == "analysis" and "approver_names" not in card.payload
     view = card.payload["doc_core"]
     assert view["states"]["analysis"]["state"] == "khop" and [a["id"] for a in view["assumptions"]] == ["A-1"]
-    with pytest.raises(PolicyDenied):
-        await office.answer(card.id, {"approved": True}, by=minh.id)
 
     async def break_down(ctx: TurnCtx) -> TurnResult:
         assert "Current stage: breakdown" in ctx.spec.system_prompt
@@ -309,9 +304,9 @@ async def test_epic_to_approved_design(office: Office, runtime: FakeRuntime, set
     await office.scheduler.wait_idle(timeout=30)
 
     (card,) = await cards(office, epic.id)
-    assert card.payload["gate"] == "business" and card.payload["spawn"]["people"] == [{"id": minh.id, "name": "Minh"}]
+    assert card.payload["gate"] == "business" and card.payload["spawn"] == {"flows": ["task", "task-spec"]}
     assert [(t["id"], t["has_spec"]) for t in card.payload["doc_core"]["tasks"]] == [("T-1", True), ("T-2", True), ("T-3", True)]
-    answer = {"approved": True, "drop": ["T-3"], "flows": {"T-1": "task-spec", "T-2": "task-spec"}, "assign": {"T-1": minh.id}}
+    answer = {"approved": True, "drop": ["T-3"], "flows": {"T-1": "task-spec", "T-2": "task-spec"}}
     await office.answer(card.id, answer, by=lan.id)
     await office.scheduler.wait_idle(timeout=30)
 
@@ -324,61 +319,22 @@ async def test_epic_to_approved_design(office: Office, runtime: FakeRuntime, set
     after = await office.tickets.get(epic.id)
     assert after.stage == "close" and after.status == S.BLOCKED and await office.tickets.open_blockers(epic.id) == [first.key, second.key]
 
-    # T-1 was handed to Minh: Minh sends it, then the lead approves. Nobody else can do either.
-    (submit,) = await cards(office, first.id)
-    assert submit.payload["phase"] == "submit" and submit.payload["approver_names"] == ["Minh"] and submit.payload["final_roles"] == ["lead"]
-    trace = {t["id"]: t["traces"] for t in submit.payload["doc_core"]["trace"]}
-    assert trace["C-1"] == ["AC-1.1", "BR-1"] and trace["C-2"] == ["AC-1.2"]
-    assert submit.payload["doc_core"]["declared_changes"][0]["changes"] == f"{E}/F-1"
-    assert submit.payload["doc_core"]["baseline"]["design"] == {f"{first.key}/spec": 1, f"{E}/analysis": 2}
-    with pytest.raises(PolicyDenied):
-        await office.answer(submit.id, {"approved": True}, by=hung.id)
-    await office.answer(submit.id, {"approved": True, "note": "ổn"}, by=minh.id)
+    # each task goes straight to its card; anyone approves it
     (gate,) = await cards(office, first.id)
-    assert "phase" not in gate.payload and gate.payload["roles"] == ["lead"] and gate.payload["approver_names"] == ["Hùng"]
-    for other in (minh.id, lan.id):
-        with pytest.raises(PolicyDenied):
-            await office.answer(gate.id, {"approved": True}, by=other)
-    await office.answer(gate.id, {"approved": True}, by=hung.id)
+    assert "phase" not in gate.payload and "roles" not in gate.payload
+    trace = {t["id"]: t["traces"] for t in gate.payload["doc_core"]["trace"]}
+    assert trace["C-1"] == ["AC-1.1", "BR-1"] and trace["C-2"] == ["AC-1.2"]
+    assert gate.payload["doc_core"]["declared_changes"][0]["changes"] == f"{E}/F-1"
+    assert gate.payload["doc_core"]["baseline"]["design"] == {f"{first.key}/spec": 1, f"{E}/analysis": 2}
+    await office.answer(gate.id, {"approved": True}, by=minh.id)
     assert (await office.tickets.get(first.id)).status == S.DONE
     doc = await office.tickets.get_document(first.id, "design")
     assert doc is not None and doc.approved_revision == 2
-    comments = " ".join(c.body for c in await office.tickets.comments(first.id, limit=50))
-    assert "Minh gửi Thiết kế cho Lead duyệt" in comments and "Hùng duyệt" in comments
+    assert "Minh duyệt" in " ".join(c.body for c in await office.tickets.comments(first.id, limit=50))
 
-    # T-2 was handed to nobody: the card goes straight to the lead, and the ticket says why.
     (gate,) = await cards(office, second.id)
-    assert "phase" not in gate.payload and gate.payload["approver_names"] == ["Hùng"]
-    assert "chưa được giao" in " ".join(c.body for c in await office.tickets.comments(second.id, limit=50))
     await office.answer(gate.id, {"approved": True}, by=hung.id)
     assert await office.tickets.open_blockers(epic.id) == [], "the epic no longer waits once its tasks are done"
-
-
-async def test_author_can_take_the_design_back_instead_of_sending(office: Office, runtime: FakeRuntime, setup) -> None:
-    team, lan, minh, hung, repo, epic = setup
-    await put(office, epic, "analysis", analysis(epic.key))
-    await office.db.execute("UPDATE documents SET approved_revision = 1 WHERE ticket_id = ?", (epic.id,))
-    child = await office.tickets.create("Nâng hạn mức", project_id=epic.project_id, parent_id=epic.id)
-    await put(office, child, "spec", spec(epic.key, "T-1"))
-    await office.db.execute("UPDATE documents SET approved_revision = 1 WHERE ticket_id = ?", (child.id,))
-    await office.teams.set_participant(child.id, minh.id, ["dev"])
-
-    async def design_once(ctx: TurnCtx) -> TurnResult:
-        await study(ctx, epic.key)
-        current = await office.tickets.get_document(child.id, "design")
-        await ctx.office("doc_put", {"key": "design", "body": design(child.key, epic.key), "base_revision": current.revision if current else None})
-        await ctx.office("stage_complete", {"summary": "Design"})
-        return done(ctx)
-
-    runtime.scripts += [design_once, design_once]
-    await office.stages.start(child.key, template="task-spec", by="user", team_id=team.id, owner_user_id=lan.id)
-    await office.scheduler.wait_idle(timeout=30)
-    (submit,) = await cards(office, child.id)
-    await office.answer(submit.id, {"approved": False, "note": "thiếu trường hợp lỗi"}, by=minh.id)
-    await office.scheduler.wait_idle(timeout=30)
-    (again,) = await cards(office, child.id)
-    assert again.payload["phase"] == "submit", "after reworking, it comes back to the author first"
-    assert "thiếu trường hợp lỗi" in " ".join(c.body for c in await office.tickets.comments(child.id, limit=50))
 
 
 # ---- matching over time (service level) -----------------------------------------------------------------------------
@@ -450,15 +406,12 @@ async def test_spec_changed_after_the_design_only_matters_for_traced_items(offic
     assert open_errors(await office.docs.check(child)) == [], "a design revised against the new spec matches again"
 
 
-async def test_only_an_approver_may_accept_a_finding(office: Office, designed) -> None:
+async def test_anyone_may_accept_a_finding_with_a_reason(office: Office, designed) -> None:
     team, lan, minh, hung, repo, epic, child = designed
     await put(office, child, "design", design(child.key, epic.key, cover_all=False))
     stage = await office.stages.stage_def(child)
     (finding,) = [f for f in await office.docs.check(child, stage) if f.severity == "error"]
     assert (finding.rule, finding.item) == ("R-COVER-AC", "AC-1.2")
-    for other in (minh.id, lan.id):
-        with pytest.raises(PolicyDenied):
-            await office.docs.accept(child, finding.id, by=other, reason="để sau")
     with pytest.raises(OfficeError, match="lý do"):
         await office.docs.accept(child, finding.id, by=hung.id, reason=" ")
     await office.docs.accept(child, finding.id, by=hung.id, reason="AC-1.2 làm ở task khác")

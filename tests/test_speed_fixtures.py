@@ -6,22 +6,19 @@ import ast
 import re
 import ssl
 import tomllib
-from importlib.resources import files
 from pathlib import Path
 from types import SimpleNamespace
 
 import aiosqlite
 import pytest
-import yaml
 
-from actoroffice.app import position_template
-from actoroffice.channels.telegram import BotApi
-from actoroffice.core.http import ssl_context
-from actoroffice.domain.work import ProjectAccess
-from actoroffice.security.redact import Redactor
-from actoroffice.services import projects
-from actoroffice.services.access import HttpEnvelope
-from actoroffice.store import Database
+from mimions.channels.telegram import BotApi
+from mimions.core.http import ssl_context
+from mimions.domain.work import ProjectAccess
+from mimions.security.redact import Redactor
+from mimions.services import projects
+from mimions.services.access import HttpEnvelope
+from mimions.store import Database
 
 from . import seed
 
@@ -178,16 +175,6 @@ def test_ac4_an_empty_repo_copy_has_one_empty_commit(tmp_path) -> None:
     repo = seed.copy_repo(tmp_path / "empty")
     assert seed.git(repo, "ls-tree", "-r", "HEAD") == "" and seed.git(repo, "log", "--format=%s") == "init"
     assert seed.git(repo, "status", "--porcelain") == ""
-
-
-def test_position_templates_are_parsed_once_and_copied() -> None:
-    text = (files("actoroffice.templates.positions") / "engineer.yaml").read_text(encoding="utf-8")
-    first = position_template(text)
-    assert first == yaml.safe_load(text)
-    first["name"] = "changed"
-    first.setdefault("tools", []).append("x")
-    assert position_template(text) == yaml.safe_load(text)  # a caller's changes never reach the next caller
-    assert position_template("name: other\n") == {"name": "other"}
 
 
 def test_a_worktree_project_asks_git_once_for_an_existing_repo(tmp_path, monkeypatch) -> None:

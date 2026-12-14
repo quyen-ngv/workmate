@@ -1,0 +1,226 @@
+"""Command line: `uv run mimions <command>` (or `uv run py -m mimions …`)."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import logging
+import os
+import sys
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+
+from mimions import cli_connections, cli_team
+from mimions.app import Office
+from mimions.config import load_settings, write_default_config
+from mimions.domain.errors import OfficeError
+
+Command = Callable[[Office, argparse.Namespace], Awaitable[None]]
+
+
+def out(text: str = "") -> None:
+    print(text, flush=True)
+
+
+# ---- setup -----------------------------------------------------------------------------------
+
+
+async def cmd_init(office: Office, _args: argparse.Namespace) -> None:
+    from mimions.cli_team import advice, detect_environment, save_environment
+
+    write_default_config(office.settings)
+    await office.install_default_skills()
+    ai = await office.ensure_ai()
+    out(f"Office ready at {office.settings.data_dir}")
+    out(f"AI engineer: {ai.name}")
+    env = detect_environment()
+    save_environment(office, env)
+    for tip in advice(env):
+        out(f"• {tip}")
+
+
+async def cmd_serve(office: Office, args: argparse.Namespace) -> None:
+    """Run the office with the web UI (scheduler + notifier + HTTP in one process)."""
+    import webbrowser
+
+    import uvicorn
+
+    from mimions.web.server import create_app, load_or_create_token
+
+    settings = office.settings
+    write_default_config(settings)
+    await office.install_default_skills()  # standard skills new in this version; existing ones are never overwritten
+    if args.token_env:
+        # a temporary office (UI screenshots, SI-23): the token comes from the caller and is never written to disk
+        token = os.environ.get(args.token_env, "").strip()
+        if len(token) < 32:
+            raise OfficeError(f"Biến môi trường {args.token_env} cần chứa token dài ít nhất 32 ký tự")
+    else:
+        token = load_or_create_token(settings)
+    await office.ensure_ai()  # the AI engineer exists from the first start (no separate init needed)
+    await office.start(schedule=not args.view_only)  # --view-only: look around without the AI running
+    if args.view_only:
+        out("Chế độ chỉ xem: AI không chạy việc nào.")
+    from mimions.channels.telegram import load_token
+
+    bot_token = load_token(settings)
+    if bot_token:
+        await office.start_telegram(bot_token)
+        out("Telegram: đang chạy" + ("" if office.telegram.chat_id else " — thêm bot vào group có bật Topics rồi nhắn /start"))
+    host, port = args.host or settings.web_host, args.port or settings.web_port
+    server = uvicorn.Server(uvicorn.Config(create_app(office, token), host=host, port=port, log_level="warning", ws_ping_interval=20))
+    url = f"http://{'localhost' if host in ('127.0.0.1', '0.0.0.0') else host}:{port}/login?t={token}"
+    out(f"Mimions đang chạy: {url.replace(token, f'${args.token_env}') if args.token_env else url}")
+    out("(link chứa mã đăng nhập — đừng chia sẻ; Ctrl+C để dừng)")
+    if not args.no_browser:
+        webbrowser.open(url)
+    await server.serve()
+
+
+async def cmd_telegram(office: Office, args: argparse.Namespace) -> None:
+    """Save, check or remove the Telegram bot token (secrets/telegram_token)."""
+    from mimions.channels.telegram import TOKEN_RE, BotApi, TelegramError, load_token, token_path
+
+    path = token_path(office.settings)
+    if args.off:
+        path.unlink(missing_ok=True)
+        out("Đã tắt Telegram (xoá token). Khởi động lại `mimions serve` để áp dụng.")
+        return
+    token = (args.token or "").strip() or load_token(office.settings)
+    if not token:
+        out("Chưa có token. Tạo bot với @BotFather rồi chạy: mimions telegram <token>")
+        return
+    if not TOKEN_RE.match(token):
+        raise OfficeError("Token không đúng dạng 123456789:AA… (lấy từ @BotFather)")
+    api = BotApi(token)
+    try:
+        me = await api.call("getMe")
+    except TelegramError as exc:
+        raise OfficeError(f"Telegram từ chối token: {exc}") from None
+    finally:
+        await api.close()
+    if args.token:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(token, encoding="utf-8")
+        out(f"Đã lưu token của bot @{me.get('username')}.")
+    else:
+        out(f"Bot @{me.get('username')} hoạt động.")
+    row = await office.db.fetchone("SELECT value FROM telegram_state WHERE key = 'chat_id'")
+    if row:
+        out(f"Đang gắn với group {row['value']}.")
+    else:
+        out("Bước tiếp: tạo group Telegram, bật Topics, thêm bot làm admin (quyền quản lý topic), "
+            "chạy `mimions serve` rồi nhắn /start trong group.")
+    if not me.get("can_read_all_group_messages"):
+        out("Lưu ý: bot phải là admin của group để đọc được mọi tin nhắn (hoặc tắt privacy mode bằng /setprivacy ở @BotFather).")
+
+
+async def cmd_pack(office: Office, args: argparse.Namespace) -> None:
+    """Check a standard pack before using it: is it valid, and what would it say about documents that already exist."""
+    from mimions.doccore import PackError, load_default, load_pack, parse, run_rules
+
+    try:
+        pack = load_pack(Path(args.path)) if args.path else load_default()
+    except PackError as exc:
+        out(f"Pack không hợp lệ ({len(exc.problems)} lỗi):")
+        for problem in exc.problems:
+            out(f"  - {problem}")
+        raise SystemExit(1) from None
+    out(f"Pack '{pack.name}' v{pack.version} hợp lệ: {len(pack.doc_types)} loại tài liệu, {len(pack.item_kinds)} loại mục, {len(pack.rules)} luật, "
+        f"luồng: {', '.join(pack.flows)}.")
+    if not args.against:
+        return
+    ticket = await office.tickets.get(args.against)
+    ds = await office.docs.docset(ticket)
+    docs = {}
+    for key, (ticket_id, stored_key) in ds.stored.items():
+        doctype = stored_key.split(".", 1)[0]
+        doc = await office.tickets.get_document(ticket_id, stored_key)
+        if doc is not None and doctype in pack.doc_types:
+            docs[key] = parse(doc.body, doctype, pack)
+    findings = run_rules(pack, docs, None, None, None, only_docs={k for k in ds.own if k in docs})
+    errors = [f for f in findings if f.severity == "error"]
+    out(f"Trên tài liệu của {ticket.key} ({len(docs)} tài liệu): {len(errors)} lỗi, {len(findings) - len(errors)} cảnh báo "
+        "(chưa kiểm nguồn và baseline: hai thứ đó không phụ thuộc pack).")
+    for f in findings:
+        out(f"  - [{'LỖI' if f.severity == 'error' else 'cảnh báo'}] {f.rule} · {f.doc}{' · ' + f.item if f.item else ''}: {f.message}")
+    if errors:
+        raise SystemExit(2)
+
+
+async def cmd_mcp_token(office: Office, args: argparse.Namespace) -> None:
+    """A personal token for a developer's IDE to reach the office as an MCP server. The value is shown here only."""
+    row, token = await office.mcp_tokens.create(args.user, args.name)
+    out(f"Token MCP '{row.name}' của {row.user_id} (chỉ hiện một lần, hãy lưu lại):")
+    out(token)
+    if not office.settings.mcp_server:
+        out("Lưu ý: MCP server đang tắt. Bật bằng `mcp_server: true` trong config.yaml rồi chạy lại `mimions serve`.")
+
+
+# ---- entry -----------------------------------------------------------------------------------
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="mimions", description="An office of AI actors working through tickets.")
+    parser.add_argument("--home", help="data directory (default ~/.mimions or $MIMIONS_HOME)")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("init", help="create the data dir, config and the AI engineer").set_defaults(fn=cmd_init)
+
+    p = sub.add_parser("pack", help="check a document standard pack (and what it would say about a ticket's documents)")
+    p.add_argument("path", nargs="?", help="folder with pack.yaml (default: the built-in pack)")
+    p.add_argument("--against", help="a ticket key: run the pack's rules on its documents")
+    p.set_defaults(fn=cmd_pack)
+
+    p = sub.add_parser("mcp-token", help="create a personal token for the read-only MCP server (/mcp); it is printed once")
+    p.add_argument("user", help="the name of the person the token is for")
+    p.add_argument("--name", default="", help="what the token is for, e.g. the IDE or the machine")
+    p.set_defaults(fn=cmd_mcp_token)
+
+    p = sub.add_parser("telegram", help="connect a Telegram bot: mimions telegram <token from @BotFather>")
+    p.add_argument("token", nargs="?")
+    p.add_argument("--off", action="store_true", help="remove the token")
+    p.set_defaults(fn=cmd_telegram)
+
+    cli_connections.register(sub)
+    cli_team.register(sub)
+
+    p = sub.add_parser("serve", help="run the office with the web UI")
+    p.add_argument("--host")
+    p.add_argument("--port", type=int)
+    p.add_argument("--no-browser", action="store_true")
+    p.add_argument("--view-only", action="store_true", help="web UI only: the scheduler does not start, the AI runs nothing")
+    p.add_argument("--token-env", metavar="NAME", help="take the sign-in token from this environment variable (not saved to disk)")
+    p.set_defaults(fn=cmd_serve)
+    return parser
+
+
+async def _main(args: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    office = Office(load_settings(Path(args.home) if args.home else None))
+    await office.open()
+    try:
+        await args.fn(office, args)
+        return 0
+    except OfficeError as exc:
+        out(f"error: {exc}")
+        return 1
+    finally:
+        await office.close()
+
+
+def main() -> None:
+    with contextlib.suppress(AttributeError):
+        sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    args = build_parser().parse_args()
+    try:
+        sys.exit(asyncio.run(_main(args)))
+    except KeyboardInterrupt:
+        sys.exit(130)
+
+
+if __name__ == "__main__":
+    main()

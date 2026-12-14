@@ -10,16 +10,16 @@ from pathlib import Path
 import pytest
 from fastapi import HTTPException
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.core import http as core_http
-from actoroffice.domain.stage import default_templates
-from actoroffice.domain.work import Project, split_command
-from actoroffice.engine.gate import _profile_commands
-from actoroffice.services import checks
-from actoroffice.services.checks import CheckContext, ProfileError, check_profile, project_env
-from actoroffice.services.docflow import pack_templates
-from actoroffice.web import team_api
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.core import http as core_http
+from mimions.domain.stage import default_templates
+from mimions.domain.work import Project, split_command
+from mimions.engine.gate import _profile_commands
+from mimions.services import checks
+from mimions.services.checks import CheckContext, ProfileError, check_profile, project_env
+from mimions.services.docflow import pack_templates
+from mimions.web import team_api
 
 from .fakes import FakeRuntime
 from .seed import copy_repo, seed_db
@@ -63,11 +63,11 @@ async def test_proxy_mirror_and_tool_variables_reach_the_projects_commands(offic
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("http_proxy", "http://proxy.acme.test:3128")  # curl and pip read the lower-case name
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-not-for-the-build")
-    monkeypatch.setenv("ACTOROFFICE_SECRET_THING", "nope")
+    monkeypatch.setenv("MIMIONS_SECRET_THING", "nope")
     env = checks.test_env(office)
     assert {name: env.get(name) for name in kept} == kept
     assert env.get("http_proxy" if sys.platform != "win32" else "HTTP_PROXY") == "http://proxy.acme.test:3128"
-    assert "ANTHROPIC_API_KEY" not in env and "ACTOROFFICE_SECRET_THING" not in env
+    assert "ANTHROPIC_API_KEY" not in env and "MIMIONS_SECRET_THING" not in env
     assert env["CI"] == "1" and "PATH" in {k.upper() for k in env}
 
 

@@ -10,10 +10,10 @@ from typing import Any
 import httpx
 import pytest
 
-from actoroffice.adapters.bitbucket_cloud import BitbucketCloud, BitbucketCloudConfig
-from actoroffice.adapters.github import GitHub, GitHubConfig
-from actoroffice.ports.code import ChangedFile, CloneAuth, RepoRef, TreeEntry
-from actoroffice.ports.connection import Capability, ConnectorError
+from mimions.adapters.bitbucket_cloud import BitbucketCloud, BitbucketCloudConfig
+from mimions.adapters.github import GitHub, GitHubConfig
+from mimions.ports.code import ChangedFile, CloneAuth, RepoRef, TreeEntry
+from mimions.ports.connection import Capability, ConnectorError
 
 
 class Fake:

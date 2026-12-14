@@ -13,26 +13,26 @@ from typing import Any, ClassVar
 import pytest
 from pydantic import BaseModel
 
-from actoroffice.adapters import registry
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.run import TurnResult, TurnStatus
-from actoroffice.engine.activity import describe_call
-from actoroffice.engine.executor import TICKET_TOOLS
-from actoroffice.engine.gate import acts_outside
-from actoroffice.ports.code import PrComment, PullRequest, RepoRef
-from actoroffice.ports.connection import Capability, ConnectionSpec, ConnectorError, Health, Scope
-from actoroffice.ports.docs import DocContent, DocRef, Issue, PageRef
-from actoroffice.security.policy import brings_untrusted
-from actoroffice.services.atlassian import parse_pr
-from actoroffice.services.sources import _matches
-from actoroffice.tools.atlassian_tools import ATLASSIAN_TOOLS
-from actoroffice.tools.chat_tools import CHAT_TOOLS
-from actoroffice.tools.infra_tools import INFRA_TOOLS
-from actoroffice.tools.knowledge_tools import KNOWLEDGE_TOOLS
-from actoroffice.tools.registry import ToolCtx, ToolDef, ToolError, catalog, schema, tool_def
-from actoroffice.tools.stage_tools import STAGE_TOOLS
-from actoroffice.tools.work_tools import CHAT_WORK_TOOLS
+from mimions.adapters import registry
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.run import TurnResult, TurnStatus
+from mimions.engine.activity import describe_call
+from mimions.engine.executor import TICKET_TOOLS
+from mimions.engine.gate import acts_outside
+from mimions.ports.code import PrComment, PullRequest, RepoRef
+from mimions.ports.connection import Capability, ConnectionSpec, ConnectorError, Health, Scope
+from mimions.ports.docs import DocContent, DocRef, Issue, PageRef
+from mimions.security.policy import brings_untrusted
+from mimions.services.atlassian import parse_pr
+from mimions.services.sources import _matches
+from mimions.tools.atlassian_tools import ATLASSIAN_TOOLS
+from mimions.tools.chat_tools import CHAT_TOOLS
+from mimions.tools.infra_tools import INFRA_TOOLS
+from mimions.tools.knowledge_tools import KNOWLEDGE_TOOLS
+from mimions.tools.registry import ToolCtx, ToolDef, ToolError, catalog, schema, tool_def
+from mimions.tools.stage_tools import STAGE_TOOLS
+from mimions.tools.work_tools import CHAT_WORK_TOOLS
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import seed_db
@@ -409,20 +409,3 @@ async def test_the_watcher_follows_a_pull_request_of_a_connection(office: Office
 
 
 # ---- import of the old configuration --------------------------------------------------------------------------
-
-
-async def test_import_legacy_creates_equivalent_connections_once(office: Office) -> None:
-    data = office.settings.data_dir
-    assert await office.connections.import_legacy() == []
-    old_files(data)
-    await office.connections.save(ConnectionSpec(id="confluence-main", use="meta_wiki"))  # already there: left as it is
-    created = await office.connections.import_legacy()
-    assert [(c.id, c.use, c.scope, c.write) for c in created] == [("jira-main", "jira_cloud", "office", True), ("bitbucket-main", "bitbucket_cloud", "office", True)]
-    assert created[0].config == {"site": "https://acme.atlassian.net"} and created[1].config == {"workspace": "acme"}
-    assert json.loads((data / "secrets" / "jira-main.json").read_text(encoding="utf-8")) == {"email": "bot@acme.vn", "token": "jira-token"}
-    assert json.loads((data / "secrets" / "bitbucket-main.json").read_text(encoding="utf-8")) == {"email": "bot@acme.vn", "token": "bb-token"}
-    assert (await office.connections.get("confluence-main")).use == "meta_wiki"
-    assert json.loads((data / "secrets" / "jira.json").read_text(encoding="utf-8"))["base_url"] == "https://acme.atlassian.net", "the old file stays"
-    assert await office.connections.import_legacy() == []
-    assert await office.connections.has(Capability.CODE_PR) and await office.connections.has(Capability.TRACKER)
-    assert await office.jira.ready(), "the mirror runs through the imported connection"

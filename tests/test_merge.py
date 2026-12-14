@@ -16,17 +16,17 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.errors import Conflict
-from actoroffice.domain.work import ProjectAccess, Ticket
-from actoroffice.engine.workspace import branch_name
-from actoroffice.services.merges import MergeError
-from actoroffice.web.server import create_app
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.errors import Conflict
+from mimions.domain.work import ProjectAccess, Ticket
+from mimions.engine.workspace import branch_name
+from mimions.services.merges import MergeError
+from mimions.web.server import create_app
 
 from .fake_adapters import connect, install, uninstall
 from .fakes import FakeRuntime
-from .seed import seed_db
+from .seed import install_positions, seed_db
 from .test_web import HEADERS, TOKEN, login
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
@@ -55,7 +55,7 @@ async def office(tmp_path) -> AsyncIterator[Office]:
     o = Office(Settings(data_dir=tmp_path / "home", approval_wait_s=0.05), runtime=FakeRuntime(scripts=[]))
     seed_db(o.settings.db_path)
     await o.open()
-    await o.install_default_positions(skills=False)
+    await install_positions(o)
     yield o
     await o.close()
 
@@ -291,7 +291,7 @@ def office_client(tmp_path):
     async def lifespan(_app):
         seed_db(office.settings.db_path)
         await office.open()
-        await office.install_default_positions(skills=False)
+        await install_positions(office)
         yield
         await office.merges.close()
         await office.db.close()
@@ -433,7 +433,7 @@ time.sleep(60)
 async def test_si30_ac6_cancelled_run_argv_kills_process_tree(tmp_path: Path) -> None:
     import psutil
 
-    from actoroffice.services.checks import run_argv
+    from mimions.services.checks import run_argv
 
     pids = tmp_path / "pids.txt"
     task = asyncio.get_running_loop().create_task(run_argv([sys.executable, "-c", SPAWN, str(pids)], tmp_path, timeout=120))
@@ -478,12 +478,12 @@ async def test_si30_ac7_unexpected_error_is_audited(office: Office, tmp_path: Pa
 
 
 def test_ac8_no_ai_tool_can_merge() -> None:
-    import actoroffice.tools as tools_pkg
-    from actoroffice.tools.registry import ToolDef
+    import mimions.tools as tools_pkg
+    from mimions.tools.registry import ToolDef
 
     names: list[str] = []
     for info in pkgutil.iter_modules(tools_pkg.__path__):
-        module = importlib.import_module(f"actoroffice.tools.{info.name}")
+        module = importlib.import_module(f"mimions.tools.{info.name}")
         source = Path(module.__file__ or "").read_text(encoding="utf-8")
         assert "merges." not in source and "MergeService" not in source, info.name
         for value in vars(module).values():
@@ -554,7 +554,7 @@ async def test_leftover_scratch_worktree_is_cleaned_up(office: Office, tmp_path:
 
 async def test_knowledge_goes_stale_after_a_button_merge(office: Office, tmp_path: Path) -> None:
     root, repo, ws = await at_pr(office, tmp_path)
-    note = await office.knowledge.note(kind="code_note", title="Số ngày phép", content="leave.py", by="Copilot", anchor={"path": "leave.py"})
+    note = await office.knowledge.note(kind="code_note", title="Số ngày phép", content="leave.py", by="Mimions", anchor={"path": "leave.py"})
     commit(ws, {"leave.py": "x = 1\n"}, "leave")
     commit(repo, {"holiday.py": "DAYS = 11\n"}, "main moved on")
     await office.merges.start(root.key, by="user")

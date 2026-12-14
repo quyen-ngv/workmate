@@ -9,12 +9,12 @@ from pathlib import Path
 
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.knowledge import MemoryKind, MemoryScope
-from actoroffice.domain.run import TurnResult, TurnStatus
-from actoroffice.domain.work import ProjectAccess, TicketStatus
-from actoroffice.ports.code import PrComment
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.knowledge import MemoryKind, MemoryScope
+from mimions.domain.run import TurnResult, TurnStatus
+from mimions.domain.work import ProjectAccess, TicketStatus
+from mimions.ports.code import PrComment
 
 from .fake_adapters import FakeCodeHost, connect, install, uninstall
 from .fakes import FakeRuntime, TurnCtx

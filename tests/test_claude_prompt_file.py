@@ -2,9 +2,9 @@
 
 from pathlib import Path
 
-from actoroffice.runtimes.base import TurnSpec
-from actoroffice.runtimes.claude_sdk import PROMPT_ARG_LIMIT, ClaudeSdkRuntime, _prompt_file
-from actoroffice.services.review import _ReadOnlyGate
+from mimions.runtimes.base import TurnSpec
+from mimions.runtimes.claude_sdk import PROMPT_ARG_LIMIT, ClaudeSdkRuntime, _prompt_file
+from mimions.services.review import _ReadOnlyGate
 
 
 def _spec(system_prompt: str, *, coding_preset: bool) -> TurnSpec:

@@ -7,14 +7,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.run import TurnResult, TurnStatus, Usage
-from actoroffice.engine.activity import ActivityTracker
-from actoroffice.runtimes.claude_sdk import _to_turn_result
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.run import TurnResult, TurnStatus, Usage
+from mimions.engine.activity import ActivityTracker
+from mimions.runtimes.claude_sdk import _to_turn_result
 
 from .fakes import FakeRuntime, TurnCtx
-from .seed import seed_db
+from .seed import install_positions, person, seed_db
 
 AI_MODEL = "claude-opus-5-5"
 
@@ -30,7 +30,7 @@ async def office(tmp_path, runtime) -> AsyncIterator[Office]:
     o = Office(settings, runtime=runtime)
     seed_db(o.settings.db_path)
     await o.open()
-    await o.install_default_positions(skills=False)
+    await install_positions(o)
     await o.start_notifier()
     yield o
     await o.close()
@@ -59,8 +59,7 @@ async def run_stage_ticket(office: Office, team_model: str | None) -> int:
     team = await office.teams.create_team("Billing", jira_project_key="bil")
     team.settings.model = team_model
     await office.teams.update_team(team)
-    lan = await office.teams.create_user("Lan", telegram_id=111)
-    await office.teams.add_member(team.id, lan.id, ["ba"])
+    lan = person("Lan")
     ticket = await office.tickets.create("Export CSV", description="x")
     await office.stages.start(ticket.key, template="quick", by="user", team_id=team.id, owner_user_id=lan.id)
     await office.scheduler.wait_idle(timeout=20)
@@ -86,7 +85,7 @@ async def test_ac1_ai_actor_without_ai_model_keeps_old_choice(tmp_path, runtime)
     o = Office(Settings(data_dir=tmp_path / "home", approval_wait_s=0.05, corrective_turns=0), runtime=runtime)
     seed_db(o.settings.db_path)
     await o.open()
-    await o.install_default_positions(skills=False)
+    await install_positions(o)
     await o.start_notifier()
     try:
         ai = await hire(o, o.settings.ai_name)

@@ -12,13 +12,13 @@ from pathlib import Path
 
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.run import TurnResult, TurnStatus
-from actoroffice.domain.work import ProjectAccess
-from actoroffice.engine.workspace import changes, ticket_env
-from actoroffice.runtimes.base import GateDecision
-from actoroffice.services.checks import CheckResult, parse_coverage
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.run import TurnResult, TurnStatus
+from mimions.domain.work import ProjectAccess
+from mimions.engine.workspace import changes, ticket_env
+from mimions.runtimes.base import GateDecision
+from mimions.services.checks import CheckResult, parse_coverage
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import copy_repo, seed_db
@@ -60,8 +60,8 @@ async def repo_project(office: Office, tmp_path: Path, profile: dict | None = No
 async def build_ticket(office: Office, project) -> int:
     ticket = await office.tickets.create("Tổng tiền", description="x", project_id=project.id)
     await office.db.execute("UPDATE tickets SET stage = 'build', stage_template = 'code' WHERE id = ?", (ticket.id,))
-    await office.tickets.put_document(ticket.id, "requirements", REQUIREMENTS, author="Copilot", base_revision=None)
-    await office.tickets.put_document(ticket.id, "handoff", "pytest", author="Copilot", base_revision=None)
+    await office.tickets.put_document(ticket.id, "requirements", REQUIREMENTS, author="Mimions", base_revision=None)
+    await office.tickets.put_document(ticket.id, "handoff", "pytest", author="Mimions", base_revision=None)
     return ticket.id
 
 
@@ -149,8 +149,8 @@ def reviewer(text: str, prompts: list[str] | None = None):
 
 async def review_ticket(office: Office, tmp_path: Path) -> int:
     """A ticket at the build stage of a template whose build only checks review_clean, then closes."""
-    from actoroffice.domain.stage import StageDef, StageTemplate
-    from actoroffice.domain.team import TeamSettings
+    from mimions.domain.stage import StageDef, StageTemplate
+    from mimions.domain.team import TeamSettings
 
     project = await repo_project(office, tmp_path)
     ticket_id = await build_ticket(office, project)
@@ -264,7 +264,7 @@ async def test_ac3_wontfix_reply_passes_after_rounds(office: Office, runtime: Fa
 
 
 async def test_ac4_review_reply_rejects_bad_input(office: Office, runtime: FakeRuntime, tmp_path: Path) -> None:
-    from actoroffice.tools.registry import ToolError
+    from mimions.tools.registry import ToolError
 
     ticket_id = await review_ticket(office, tmp_path)
     errors: list[str] = []
@@ -380,7 +380,7 @@ def state_of(*items: tuple[str, str | None]) -> dict:
 
 
 def test_ac8_summary_counts_by_severity() -> None:
-    from actoroffice.services.review import evaluate
+    from mimions.services.review import evaluate
 
     state = state_of(("medium", "fixed"), ("medium", "wontfix"), ("low", None), ("low", None), ("low", None))
     result = evaluate(state, rounds=1)
@@ -394,21 +394,21 @@ def test_ac8_summary_counts_by_severity() -> None:
 
 
 def test_ac8_summary_lists_at_most_ten_open_findings() -> None:
-    from actoroffice.services.review import evaluate
+    from mimions.services.review import evaluate
 
     result = evaluate(state_of(*[("medium", None)] * 12), rounds=1)
     assert "- F10 " in result.summary and "- F11 " not in result.summary and "…và 2 điểm nữa" in result.summary
 
 
 def test_ac9_low_only_passes() -> None:
-    from actoroffice.services.review import evaluate
+    from mimions.services.review import evaluate
 
     result = evaluate(state_of(("low", None), ("low", None)), rounds=1)
     assert result.status == "passed" and result.summary.startswith("0 high · 0 medium (0 đã sửa, 0 không sửa) · 2 low")
 
 
 def test_ac5_apply_previous_ignores_wontfix_and_unanswered() -> None:
-    from actoroffice.services.review import apply_previous, assign_ids
+    from mimions.services.review import apply_previous, assign_ids
 
     state = state_of(("medium", "fixed"), ("medium", "wontfix"), ("medium", None))
     apply_previous(state, [{"id": "f1", "status": "still", "note": "n1"}, {"id": "F2", "status": "still"}, {"id": "F3", "status": "resolved"}, {"id": "F7"}])
@@ -421,7 +421,7 @@ def test_ac5_apply_previous_ignores_wontfix_and_unanswered() -> None:
 
 
 async def test_ac10_gate_card_lists_review(office: Office, runtime: FakeRuntime, tmp_path: Path) -> None:
-    from actoroffice.channels.tg_format import card
+    from mimions.channels.tg_format import card
 
     ticket_id = await review_ticket(office, tmp_path)
     ticket = await office.tickets.get(ticket_id)
@@ -455,7 +455,7 @@ async def test_ac10_gate_card_lists_review(office: Office, runtime: FakeRuntime,
 
 async def test_review_reply_refused_after_the_stage_finished(office: Office, runtime: FakeRuntime, tmp_path: Path) -> None:
     """The gate card holds a copy of the replies; a finished stage run must not change behind it."""
-    from actoroffice.tools.registry import ToolError
+    from mimions.tools.registry import ToolError
 
     ticket_id = await review_ticket(office, tmp_path)
     ticket = await office.tickets.get(ticket_id)
@@ -484,7 +484,7 @@ async def test_review_reply_refused_after_the_stage_finished(office: Office, run
 
 
 def test_gate_card_stays_under_telegram_limit() -> None:
-    from actoroffice.channels.tg_format import LIMIT, card
+    from mimions.channels.tg_format import LIMIT, card
 
     checks = [{"id": f"check_{i}", "status": "passed", "summary": "s" * 300} for i in range(11)]
     review = [{"id": f"F{i}", "severity": "medium", "where": "src/a.py:1", "claim": "c" * 300, "reply": "r" * 300, "label": "chưa xác minh"} for i in range(1, 16)]
@@ -497,8 +497,8 @@ def test_gate_card_stays_under_telegram_limit() -> None:
 
 
 def test_ac10_gate_items_labels() -> None:
-    from actoroffice.channels.tg_format import review_lines
-    from actoroffice.services.review import evaluate, gate_items
+    from mimions.channels.tg_format import review_lines
+    from mimions.services.review import evaluate, gate_items
 
     state = state_of(("medium", "fixed"), ("high", None), ("low", None))
     state["findings"][1].update(reopened=True, reviewer_note="vẫn còn")
@@ -556,7 +556,7 @@ def structured_reviewer(answer: dict, seen: list[tuple[str, str]]):
     """A reviewer on a runtime with structured output: the answer comes back in TurnResult.structured, no text."""
 
     async def script(ctx: TurnCtx) -> TurnResult:
-        from actoroffice.services.review import REVIEW_SCHEMA
+        from mimions.services.review import REVIEW_SCHEMA
 
         assert ctx.spec.output_schema == REVIEW_SCHEMA
         allowed = await ctx.gate.before_tool("StructuredOutput", answer, "tu1")
@@ -603,7 +603,7 @@ async def test_si34_ac1_empty_structured_answer_passes(office: Office, runtime: 
 
 
 async def test_si34_ac2_text_json_without_structured_still_read(office: Office, runtime: FakeRuntime, tmp_path: Path) -> None:
-    from actoroffice.services.review import REVIEWER
+    from mimions.services.review import REVIEWER
 
     ticket_id = await review_ticket(office, tmp_path)
 
@@ -624,7 +624,7 @@ async def test_si34_ac2_text_json_without_structured_still_read(office: Office, 
 
 
 def test_si34_ac2_structured_without_findings_falls_back_to_text() -> None:
-    from actoroffice.services.review import parse_review, review_data
+    from mimions.services.review import parse_review, review_data
 
     assert review_data(None) is None and review_data({"previous": []}) is None and review_data([]) is None
     assert review_data({"findings": [{"claim": "a"}, "x"]}) == {"findings": [{"claim": "a"}], "previous": []}
@@ -634,9 +634,9 @@ def test_si34_ac2_structured_without_findings_falls_back_to_text() -> None:
 def test_si34_ac3_claude_options_output_format() -> None:
     from claude_agent_sdk import ResultMessage
 
-    from actoroffice.runtimes.base import TurnSpec
-    from actoroffice.runtimes.claude_sdk import ClaudeSdkRuntime, _to_turn_result
-    from actoroffice.services.review import REVIEW_SCHEMA, _ReadOnlyGate
+    from mimions.runtimes.base import TurnSpec
+    from mimions.runtimes.claude_sdk import ClaudeSdkRuntime, _to_turn_result
+    from mimions.services.review import REVIEW_SCHEMA, _ReadOnlyGate
 
     runtime = ClaudeSdkRuntime()
     gate = _ReadOnlyGate(Path.cwd())
@@ -675,7 +675,7 @@ async def test_ac11_last_review_for_the_pr_stage(office: Office, runtime: FakeRu
 
 
 def test_ac13_build_prompt_and_tool() -> None:
-    from actoroffice.tools.stage_tools import STAGE_TOOLS
+    from mimions.tools.stage_tools import STAGE_TOOLS
 
     from .test_prompt_pack import _prompt
 
@@ -732,7 +732,7 @@ def test_coverage_report_parsers(tmp_path: Path) -> None:
 
 
 async def test_artifacts_reach_the_ticket_topic(office: Office, tmp_path: Path) -> None:
-    from actoroffice.channels.telegram import TelegramBridge
+    from mimions.channels.telegram import TelegramBridge
 
     from .test_telegram import FakeBot, tg_message
 
@@ -765,8 +765,8 @@ async def test_artifacts_reach_the_ticket_topic(office: Office, tmp_path: Path) 
 async def test_watchdog_lets_many_different_edits_through_but_stops_repeats() -> None:
     from types import SimpleNamespace
 
-    from actoroffice.engine.activity import describe_call
-    from actoroffice.engine.watchdog import Watchdog
+    from mimions.engine.activity import describe_call
+    from mimions.engine.watchdog import Watchdog
 
     async def event(*_args, **_kwargs) -> None:
         return None
@@ -797,8 +797,8 @@ async def test_watchdog_lets_many_different_edits_through_but_stops_repeats() ->
 def _undo_watchdog(run_id: str):
     from types import SimpleNamespace
 
-    from actoroffice.engine.activity import describe_call
-    from actoroffice.engine.watchdog import Watchdog
+    from mimions.engine.activity import describe_call
+    from mimions.engine.watchdog import Watchdog
 
     async def event(*_args, **_kwargs) -> None:
         return None
@@ -860,8 +860,8 @@ async def test_ac3_a_command_resets_the_undo_count() -> None:
 def _health_watchdog(run_id: str):
     from types import SimpleNamespace
 
-    from actoroffice.engine.activity import describe_call
-    from actoroffice.engine.watchdog import Watchdog
+    from mimions.engine.activity import describe_call
+    from mimions.engine.watchdog import Watchdog
 
     events: list[dict] = []
 
@@ -1140,7 +1140,7 @@ REVIEW_HANDOFF = "# AC → test\n| AC-1 | test_ac1_x |\n| AC-2 | đọc diff, kh
 
 async def set_doc(office: Office, ticket_id: int, key: str, body: str) -> None:
     doc = await office.tickets.get_document(ticket_id, key)
-    await office.tickets.put_document(ticket_id, key, body, author="Copilot", base_revision=doc.revision if doc else None)
+    await office.tickets.put_document(ticket_id, key, body, author="Mimions", base_revision=doc.revision if doc else None)
 
 
 async def review_build(office: Office, tmp_path: Path, requirements: str = REVIEW_REQUIREMENTS, handoff: str = REVIEW_HANDOFF, tests: str = "") -> tuple[int, Path]:
@@ -1158,7 +1158,7 @@ async def review_build(office: Office, tmp_path: Path, requirements: str = REVIE
 
 
 def test_ac1_review_tag_only_right_after_id() -> None:
-    from actoroffice.services.checks import review_ids
+    from mimions.services.checks import review_ids
 
     assert review_ids(REVIEW_REQUIREMENTS) == {"AC-2"}
     assert review_ids("### AC-7 [Review]\nGiven…") == {"AC-7"}
@@ -1178,7 +1178,7 @@ async def test_ac1_checks_treat_only_the_tagged_ac_as_review(office: Office, tmp
 
 
 async def test_ac2_ac_testable_requires_cach_kiem(office: Office, tmp_path: Path) -> None:
-    from actoroffice.services.checks import how_to_check
+    from mimions.services.checks import how_to_check
 
     ticket_id, repo = await review_build(office, tmp_path, requirements=REVIEW_REQUIREMENTS.replace("  - Cách kiểm: đọc diff\n", ""))
     result, _ = await run_checks(office, ticket_id, repo, "ac_testable")
@@ -1244,7 +1244,7 @@ async def test_ac6_ac_coverage_skips_tests_for_review_acs(office: Office, tmp_pa
 
 
 async def test_ac7_ac_coverage_needs_handoff_line(office: Office, tmp_path: Path) -> None:
-    from actoroffice.services.checks import handoff_line
+    from mimions.services.checks import handoff_line
 
     handoff = "# AC-2 cách kiểm\n| AC-21 | khác |\n| AC-1 | test_ac1_x |\n"  # a heading and AC-21 do not count for AC-2
     ticket_id, repo = await review_build(office, tmp_path, handoff=handoff, tests="def test_ac1_x():\n    pass\n")
@@ -1290,7 +1290,7 @@ FOUR_PART_HANDOFF = """\
 
 async def test_si35_ac2_four_part_handoff_still_read_by_checks(office: Office, tmp_path: Path) -> None:
     """SI-35: a handoff in the new four-part shape still gives each check its AC line."""
-    from actoroffice.services.checks import handoff_line, review_acs, ui_evidence
+    from mimions.services.checks import handoff_line, review_acs, ui_evidence
 
     # the first non-heading line naming the AC wins, even outside the table
     assert handoff_line(FOUR_PART_HANDOFF, "AC-2") == "- Rút gọn hướng dẫn handoff (AC-2 được kiểm ở bảng dưới)."
@@ -1307,8 +1307,8 @@ async def test_si35_ac2_four_part_handoff_still_read_by_checks(office: Office, t
 
 
 async def test_ac8_rules_gate_lists_review_acs(office: Office, runtime: FakeRuntime, tmp_path: Path) -> None:
-    from actoroffice.domain.stage import StageDef, StageTemplate
-    from actoroffice.domain.team import TeamSettings
+    from mimions.domain.stage import StageDef, StageTemplate
+    from mimions.domain.team import TeamSettings
 
     ticket_id, _repo = await review_build(office, tmp_path)
     stages = [StageDef(id="build", outputs=["handoff"], checks=["outputs"]), StageDef(id="close")]
@@ -1339,7 +1339,7 @@ async def test_ac8_rules_gate_lists_review_acs(office: Office, runtime: FakeRunt
 
 
 def test_ac10_telegram_card_lists_review_acs() -> None:
-    from actoroffice.channels.tg_format import LIMIT, card
+    from mimions.channels.tg_format import LIMIT, card
 
     acs = [{"id": "AC-2", "title": "AC-2 [review]: Given tài liệu", "how": "đọc diff", "done": "| AC-2 | đọc diff, khớp |"}]
     checks = [{"id": "outputs", "status": "passed", "summary": "đủ"}]

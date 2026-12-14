@@ -8,16 +8,16 @@ from pathlib import Path
 
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.errors import OfficeError, PolicyDenied
-from actoroffice.domain.org import PermissionMode, Position, PositionPolicy
-from actoroffice.domain.work import ProjectAccess, TicketStatus
-from actoroffice.runtimes.base import GateDecision
-from actoroffice.security.policy import Decision, PolicyEngine, ToolCallContext, rule_matches, suggest_rules
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.errors import OfficeError, PolicyDenied
+from mimions.domain.org import PermissionMode, Position, PositionPolicy
+from mimions.domain.work import ProjectAccess, TicketStatus
+from mimions.runtimes.base import GateDecision
+from mimions.security.policy import Decision, PolicyEngine, ToolCallContext, rule_matches, suggest_rules
 
 from .fakes import FakeRuntime, TurnCtx
-from .seed import seed_db
+from .seed import install_positions, seed_db
 
 
 @pytest.fixture
@@ -30,7 +30,7 @@ async def office(tmp_path, runtime) -> AsyncIterator[Office]:
     o = Office(Settings(data_dir=tmp_path / "home", approval_wait_s=5), runtime=runtime)
     seed_db(o.settings.db_path)
     await o.open()
-    await o.install_default_positions(skills=False)
+    await install_positions(o)
     await o.start_notifier()
     yield o
     await o.close()
@@ -170,7 +170,7 @@ async def test_dm_per_project_and_tickets_follow_conversation(office, runtime, t
     assert [c["id"] for c in await office.chat.list(project.id)] == [scoped.id]
 
     async def reply(ctx: TurnCtx):
-        from actoroffice.domain.run import TurnResult, TurnStatus
+        from mimions.domain.run import TurnResult, TurnStatus
 
         # In chat the actor can read the project folder.
         assert ctx.spec.cwd == folder.resolve() or str(ctx.spec.cwd) == str(folder.resolve())
@@ -192,7 +192,7 @@ async def test_dm_per_project_and_tickets_follow_conversation(office, runtime, t
     (folder / "api" / "routes.go").write_text("x", encoding="utf-8")
 
     async def explore(ctx: TurnCtx):
-        from actoroffice.domain.run import TurnResult, TurnStatus
+        from mimions.domain.run import TurnResult, TurnStatus
 
         listing = await ctx.office("list_dir", {})
         assert "api/  (1 items)" in listing and "main.go" in listing
@@ -269,7 +269,7 @@ async def test_usage_summary_per_conversation_and_actor(office, runtime):
     conv = await office.chat.dm(lan.id)
 
     async def reply(ctx: TurnCtx):
-        from actoroffice.domain.run import TurnResult, TurnStatus, Usage
+        from mimions.domain.run import TurnResult, TurnStatus, Usage
 
         return TurnResult(status=TurnStatus.COMPLETED, session_id="s", text="hi", usage=Usage(input_tokens=100, output_tokens=20), cost_usd=0.01)
 

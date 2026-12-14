@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from actoroffice.doccore import (
+from mimions.doccore import (
     Approved,
     Baseline,
     Evidence,
@@ -25,8 +25,8 @@ from actoroffice.doccore import (
     parse_sources,
     run_rules,
 )
-from actoroffice.doccore.model import RULE_TYPES
-from actoroffice.doccore.pack import DEFAULT_DIR
+from mimions.doccore.model import RULE_TYPES
+from mimions.doccore.pack import DEFAULT_DIR
 
 PACK = load_default()
 
@@ -162,8 +162,7 @@ def test_default_pack_loads():
     breakdown = PACK.flows["epic"][1]
     assert breakdown.spawn.flows == ["task", "task-spec"]
     assert breakdown.spawn.copy_docs == ["spec"]
-    assert PACK.gates["design"].submit_by == ["dev"]
-    assert PACK.gates["design"].fallback is None
+    assert "trace_table" in PACK.gates["design"].show and not PACK.gates["design"].external
     assert PACK.kind_of("EP-4/AC-1.2") == "AC"
     assert PACK.kind_of("PAY-120") is None
 
@@ -172,7 +171,7 @@ def test_default_pack_loads():
     ("change", "location"),
     [
         (lambda d: d["doc_types"]["spec"]["items"].append("ZZ"), "doc_types.spec.items"),
-        (lambda d: d["gates"]["design"]["roles"].append("ceo"), "gates.design.roles"),
+        (lambda d: d["gates"]["design"].update(external="maybe"), "gates.design.external"),
         (lambda d: d["doc_types"]["design"]["based_on"].append("contract"), "doc_types.design.based_on"),
         (lambda d: d["rules"].update({"R-X": {"type": "magic"}}), "rules.R-X.type"),
         (lambda d: d["rules"]["R-COVER-AC"].update(each="spec/AC"), "rules.R-COVER-AC.each"),
@@ -198,7 +197,7 @@ def test_bad_pack_is_rejected_with_its_location(change, location):
 def test_pack_error_lists_every_problem():
     data = raw_default()
     data["doc_types"]["spec"]["items"].append("ZZ")
-    data["gates"]["design"]["roles"].append("ceo")
+    data["rules"]["R-COVER-AC"]["each"] = "spec/AC"
     data["doc_types"]["design"]["based_on"].append("contract")
     with pytest.raises(PackError) as err:
         build_pack(data)
@@ -208,13 +207,13 @@ def test_pack_error_lists_every_problem():
 def test_extends_overrides_one_rule_and_keeps_the_rest(tmp_path):
     folder = tmp_path / "acme"
     folder.mkdir()
-    (folder / "pack.yaml").write_text("name: acme\nextends: default\nroles: [ba, dev, lead, qa]\nrules:\n  R-NO-ORPHAN: {severity: error}\n", encoding="utf-8")
+    (folder / "pack.yaml").write_text("name: acme\nextends: default\ngates:\n  design: {show: [baseline]}\nrules:\n  R-NO-ORPHAN: {severity: error}\n", encoding="utf-8")
     pack = load_pack(folder)
     assert pack.name == "acme"
     assert pack.rules["R-NO-ORPHAN"].severity == "error"
     assert pack.rules["R-NO-ORPHAN"].type == "traces_to"  # the rest of the rule comes from the parent
     assert pack.rules["R-COVER-AC"].severity == PACK.rules["R-COVER-AC"].severity
-    assert pack.roles == ["ba", "dev", "lead", "qa"]  # a list is replaced, not merged
+    assert pack.gates["design"].show == ["baseline"]  # a list is replaced, not merged
     assert "Phiên bản" in pack.template_text("design")  # templates it did not replace are the parent's
 
 
@@ -482,7 +481,7 @@ def test_shipped_template_passes_the_template_rule(doctype):
 
 
 def test_doccore_imports_only_stdlib_pydantic_yaml():
-    package = Path(sys.modules["actoroffice.doccore"].__file__).parent
+    package = Path(sys.modules["mimions.doccore"].__file__).parent
     allowed = set(sys.stdlib_module_names) | {"pydantic", "yaml"}
     bad = []
     files = sorted(package.rglob("*.py"))

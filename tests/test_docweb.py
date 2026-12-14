@@ -8,13 +8,13 @@ import contextlib
 import pytest
 from fastapi.testclient import TestClient
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.work import ProjectAccess
-from actoroffice.web.server import create_app
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.work import ProjectAccess
+from mimions.web.server import create_app
 
 from .fakes import FakeRuntime
-from .seed import build_repo, seed_db
+from .seed import build_repo, install_positions, person, seed_db
 from .test_codeintel import PY_REPO
 from .test_docflow import analysis, breakdown, design, put, spec
 from .test_web import HEADERS, TOKEN, login
@@ -29,7 +29,7 @@ def web(tmp_path):
     async def lifespan(_app):
         seed_db(office.settings.db_path)
         await office.open()
-        await office.install_default_positions(skills=False)
+        await install_positions(office)
         yield
         await office.close()
 
@@ -40,10 +40,7 @@ def web(tmp_path):
 
         async def prepare():
             team = await office.teams.create_team("Pay")
-            people = {}
-            for name, role in (("Lan", "ba"), ("Minh", "dev"), ("Hùng", "lead")):
-                people[name] = await office.teams.create_user(name)
-                await office.teams.add_member(team.id, people[name].id, [role])
+            people = {name: person(name) for name in ("Lan", "Minh", "Hùng")}  # nobody is registered: a person is a name
             project = await office.projects.create("Shop", path=str(repo), access=ProjectAccess.READ_ONLY)
             await office.projects.configure(project.id, team_id=team.id)
             return team, people, project
@@ -54,7 +51,7 @@ def web(tmp_path):
 
 def test_epic_is_a_kind_of_work_people_can_start(web) -> None:
     office, c, team, people, project = web
-    listed = c.get("/api/people").json()
+    listed = c.get("/api/team").json()
     assert {"epic", "task", "task-spec"} <= set(listed["templates"]) and listed["template_titles"]["epic"].startswith("Epic")
     task = c.post("/api/tasks", json={"title": "Nâng hạn mức", "template": "epic", "team_id": team.id, "project_id": project.id}, headers=HEADERS).json()
     assert task["stage"] == "analyze" and task["stage_template"] == "epic"
@@ -83,17 +80,17 @@ def test_breakdown_card_choices_create_the_tasks(web) -> None:
         return (await office.stages._open_gate(ticket, stage, "business", "3 task", [], run_id=None)).id
 
     card_id = c.portal.call(to_business_gate)
-    card = c.get(f"/api/interactions/{card_id}").json()["payload"]
-    assert card["spawn"] == {"flows": ["task", "task-spec"], "assign": ["dev"], "people": [{"id": people["Minh"].id, "name": "Minh"}]}
+    card = c.portal.call(office.interactions.get, card_id).payload
+    assert card["spawn"] == {"flows": ["task", "task-spec"]}
     assert [t["id"] for t in card["doc_core"]["tasks"]] == ["T-1", "T-2", "T-3"]
     panel = c.get(f"/api/tickets/{epic['key']}/stage").json()["docs"]
     assert {d["key"]: d["state"] for d in panel["docs"]} == {"analysis": "khop", "breakdown": "khop", "spec.T-1": "khop", "spec.T-2": "khop", "spec.T-3": "khop"}
 
-    body = {"approved": True, "drop": ["T-3"], "flows": {"T-1": "task-spec", "T-2": "task-spec"}, "assign": {"T-1": people["Minh"].id}}
+    body = {"approved": True, "drop": ["T-3"], "flows": {"T-1": "task-spec", "T-2": "task-spec"}}
     assert c.post(f"/api/interactions/{card_id}/answer", json=body, headers=HEADERS).status_code == 200
     panel = c.get(f"/api/tickets/{epic['key']}/stage").json()["docs"]
     kids = panel["children"]
-    assert [(k["title"], k["template"], k["assigned"]) for k in kids] == [("Nâng hạn mức lên 9", "task-spec", ["Minh"]), ("Lý do từ chối", "task-spec", [])]
+    assert [(k["title"], k["template"]) for k in kids] == [("Nâng hạn mức lên 9", "task-spec"), ("Lý do từ chối", "task-spec")]
     assert kids[0]["docs"] == [{"key": "spec", "state": "khop", "label": "khớp"}]
     child = c.get(f"/api/tickets/{kids[0]['key']}/stage").json()["docs"]
     assert child["parent"]["key"] == epic["key"] and child["is_epic"] is False

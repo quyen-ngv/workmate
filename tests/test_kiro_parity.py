@@ -11,10 +11,10 @@ from pathlib import Path
 
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.org import PermissionMode
-from actoroffice.runtimes.kiro_acp import KiroAcpRuntime
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.org import PermissionMode
+from mimions.runtimes.kiro_acp import KiroAcpRuntime
 
 from .seed import seed_db
 
@@ -46,10 +46,10 @@ async def test_a_stage_run_on_kiro_matches_claude(office: Office) -> None:
     await office.scheduler.wait_idle(timeout=60)
 
     log = json.loads((workspace / "agent_log.json").read_text(encoding="utf-8"))
-    assert log["first_prompt"].startswith("<office_instructions>\nYou are Copilot, AI Engineer of team Billing.")
+    assert log["first_prompt"].startswith("<office_instructions>\nYou are Mimions, AI Engineer of team Billing.")
     assert "stage_complete" in log["tools"] and "ask_human" in log["tools"] and "db_query" in log["tools"]
     comments = await office.tickets.comments(ticket.id, limit=50)
-    assert any(c.body == "đã xong" and c.author_id == "Copilot" for c in comments)
+    assert any(c.body == "đã xong" and c.author_id == "Mimions" for c in comments)
 
     run = (await office.runs.for_ticket(ticket.id))[0]
     kinds = [(a["kind"], a["status"]) for a in await office.runs.activities(run.id)]

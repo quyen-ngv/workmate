@@ -5,9 +5,9 @@ from __future__ import annotations
 
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.domain.errors import OfficeError
-from actoroffice.domain.work import TicketStatus
+from mimions.app import Office
+from mimions.domain.errors import OfficeError
+from mimions.domain.work import TicketStatus
 
 from .seed import IDENT, git
 from .test_docflow import analysis, breakdown, design, designed, office, put, runtime, setup, spec  # noqa: F401  (fixtures)

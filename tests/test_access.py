@@ -7,17 +7,17 @@ from collections.abc import AsyncIterator
 import httpx
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.core.http import ssl_context
-from actoroffice.domain.errors import PolicyDenied
-from actoroffice.domain.run import TurnResult, TurnStatus
-from actoroffice.domain.work import InteractionKind
-from actoroffice.runtimes.base import GateDecision
-from actoroffice.services.access import save_secret
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.core.http import ssl_context
+from mimions.domain.errors import PolicyDenied
+from mimions.domain.run import TurnResult, TurnStatus
+from mimions.domain.work import InteractionKind
+from mimions.runtimes.base import GateDecision
+from mimions.services.access import save_secret
 
 from .fakes import FakeRuntime, TurnCtx
-from .seed import seed_db
+from .seed import person, seed_db
 
 TOKEN = "Bearer s3cr3t-payments-token"
 
@@ -40,10 +40,8 @@ async def office(tmp_path, runtime) -> AsyncIterator[Office]:
 @pytest.fixture
 async def team(office: Office):
     team = await office.teams.create_team("Billing")
-    minh = await office.teams.create_user("Minh")
-    lan = await office.teams.create_user("Lan")
-    await office.teams.add_member(team.id, minh.id, ["dev"])
-    await office.teams.add_member(team.id, lan.id, ["ba"])
+    minh = person("Minh")
+    lan = person("Lan")
     return team, minh, lan
 
 
@@ -78,7 +76,7 @@ async def test_grant_opens_a_credentialed_proxy_that_enforces_the_level(office: 
         listing = await ctx.office("access_list", {})
         assert "payments-api" in listing and "not granted" in listing
         out = await ctx.office("env_access", {"resource": "payments-api", "level": "read", "reason": "đọc trạng thái thanh toán cho test AC-2"})
-        assert "Minh" in out
+        assert "sent to the team" in out
         dump = await ctx.gate.before_tool("Bash", {"command": "printenv"}, None)
         assert dump.decision == GateDecision.DENY
         return TurnResult(status=TurnStatus.COMPLETED, session_id=f"s-{ctx.spec.run_id}")
@@ -91,10 +89,9 @@ async def test_grant_opens_a_credentialed_proxy_that_enforces_the_level(office: 
     await office.stages.start(ticket.id, template="code", by="user", team_id=t.id, owner_user_id=lan.id)
     await office.scheduler.wait_idle(timeout=20)
     item = next(i for i in await office.interactions.pending(ticket_id=ticket.id) if i.kind == InteractionKind.ENV_ACCESS)
-    assert item.payload["approver_names"] == ["Minh"] and (await office.stages.status(ticket.id))["status"] == "needs_you"
-    with pytest.raises(PolicyDenied):
-        await office.answer(item.id, {"approved": True}, by=lan.id)  # a BA cannot grant environment access
-    await office.answer(item.id, {"approved": True}, by=minh.id)
+    assert "approver_names" not in item.payload and (await office.stages.status(ticket.id))["status"] == "needs_you"
+    await office.answer(item.id, {"approved": True}, by=lan.id)  # anyone may grant it; the grant records who
+    assert (await office.interactions.get(item.id)).resolved_by == "Lan"
     await office.scheduler.wait_idle(timeout=20)
 
     url = envs[0]["AO_PAYMENTS_API_URL"]
@@ -122,7 +119,7 @@ async def test_access_asked_in_the_plan_is_approved_with_the_plan(office: Office
     await office.access.add_resource("orders-api", "http", team_id=t.id, config={"base_url": "https://orders.dev.acme.vn"})
     ticket = await office.tickets.create("Kế hoạch", description="x")
     await office.db.execute("UPDATE tickets SET team_id = ?, stage = 'plan', stage_template = 'code', owner_user_id = ? WHERE id = ?", (t.id, lan.id, ticket.id))
-    await office.tickets.put_document(ticket.id, "requirements", "AC-1: Given a When b Then c", author="Copilot", base_revision=None)
+    await office.tickets.put_document(ticket.id, "requirements", "AC-1: Given a When b Then c", author="Mimions", base_revision=None)
     plan = "## Phương án A\nx\n## Phương án B\ny\nAC-1 → test_ac1\n## Truy cập\norders-api read"
 
     async def planning(ctx: TurnCtx) -> TurnResult:
@@ -141,3 +138,13 @@ async def test_access_asked_in_the_plan_is_approved_with_the_plan(office: Office
     active = await office.access.active(ticket.id)
     assert [r.name for _g, r in active] == ["orders-api"]
     await office.scheduler.wait_idle(timeout=20)
+
+
+async def test_the_ai_of_an_older_name_is_renamed_with_its_chat_not_hired_again(office: Office) -> None:
+    office.settings.ai_name = "Copilot"
+    old = await office.ensure_ai()
+    chat = await office.chat.dm(old.id)
+    office.settings.ai_name = "Mimions"
+    ai = await office.ensure_ai()
+    assert ai.id == old.id and ai.name == "Mimions" and [a.name for a in await office.org.list_actors()] == ["Mimions"]
+    assert (await office.chat.get(chat.id)).title == "Mimions" and await office.org.find_actor("Copilot") is None

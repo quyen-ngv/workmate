@@ -8,7 +8,7 @@ import httpx
 import pytest
 import yaml
 
-from actoroffice.web import team_api
+from mimions.web import team_api
 
 from .seed import copy_repo, seed_db
 from .test_telegram import GROUP, FakeBot
@@ -27,7 +27,7 @@ def fake(request: httpx.Request) -> httpx.Response:
 @pytest.fixture(autouse=True)
 def no_machine_token(monkeypatch, tmp_path):
     """This machine's own Telegram token (env or a .env in the repo) must not leak into the test."""
-    from actoroffice.channels.telegram import ENV_KEYS
+    from mimions.channels.telegram import ENV_KEYS
 
     for key in ENV_KEYS:
         monkeypatch.delenv(key, raising=False)
@@ -42,7 +42,7 @@ def mocked(monkeypatch):
 def test_setup_status_and_ai_model(client, tmp_path):  # noqa: F811
     login(client)
     s = client.get("/api/setup").json()
-    assert s["projects"] == [] and s["people"] == 0
+    assert s["projects"] == [] and "people" not in s
     assert s["connections"] == {"telegram": {"configured": False, "running": False, "bound": False, "bot": None, "env_override": None}}
     assert s["integrations"] == [], "outside systems come from the connections"
     assert client.post("/api/setup/ai", json={"model": "opus"}, headers=HEADERS).json()["model"] == "opus"
@@ -55,7 +55,7 @@ def test_project_from_the_web_with_commands_and_conventions(client, tmp_path):  
     repo = copy_repo(tmp_path / "billing")  # an empty commit on main
     (repo / "AGENTS.md").write_text("Luôn chạy test trước khi commit.", encoding="utf-8")
     assert client.post("/api/setup/project", json={"name": "x", "path": str(tmp_path)}, headers=HEADERS).status_code == 422  # not a git repo
-    team = client.post("/api/teams", json={"name": "Billing"}, headers=HEADERS).json()
+    team = client.get("/api/team").json()["teams"][0]
     r = client.post(
         "/api/setup/project",
         json={"name": "billing", "path": str(repo), "team_id": team["id"], "repo_url": "acme/billing", "test": "py -m pytest -q", "build": "", "lint": ""},
@@ -81,16 +81,6 @@ def test_project_from_the_web_with_commands_and_conventions(client, tmp_path):  
 
 def test_connections_are_verified_and_secrets_never_returned(client, tmp_path, mocked):  # noqa: F811
     login(client)
-    # the forms from before connections are gone: 410, pointing to Kết nối, and nothing is saved
-    for path, body in (
-        ("/api/setup/jira", {"base_url": "https://acme.atlassian.net", "email": "lan@acme.vn", "token": "s3cret-jira"}),
-        ("/api/setup/bitbucket", {"email": "lan@acme.vn", "token": "s3cret-bb", "workspace": "acme"}),
-        ("/api/setup/jira", {}),
-    ):
-        gone = client.post(path, json=body, headers=HEADERS)
-        assert gone.status_code == 410 and "Kết nối" in gone.json()["detail"] and "connections add" in gone.json()["detail"]
-    assert not (tmp_path / "home" / "secrets").exists() or not list((tmp_path / "home" / "secrets").glob("*.json"))
-
     # a connection made on the Kết nối page is what the setup page lists
     saved = client.post(
         "/api/connections",
@@ -118,8 +108,8 @@ def test_launchers_exist():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    assert "actoroffice serve" in (root / "run.bat").read_text(encoding="ascii")
-    assert "actoroffice serve" in (root / "run.sh").read_text(encoding="ascii")
+    assert "mimions serve" in (root / "run.bat").read_text(encoding="ascii")
+    assert "mimions serve" in (root / "run.sh").read_text(encoding="ascii")
 
 
 def test_telegram_can_be_turned_off_and_env_tokens_are_flagged(client, tmp_path, mocked, monkeypatch):  # noqa: F811
@@ -141,10 +131,10 @@ def bound(tmp_path):
 
     from fastapi.testclient import TestClient
 
-    from actoroffice.app import Office
-    from actoroffice.channels.telegram import TelegramBridge
-    from actoroffice.config import Settings
-    from actoroffice.web.server import create_app
+    from mimions.app import Office
+    from mimions.channels.telegram import TelegramBridge
+    from mimions.config import Settings
+    from mimions.web.server import create_app
 
     from .fakes import FakeRuntime
     from .test_web import TOKEN

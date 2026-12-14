@@ -1,5 +1,5 @@
 """A throwaway office that shows the Doc Core pages with sample data, on its own port and its own data folder (never
-~/.actoroffice). No AI runs: the scheduler is not started.
+~/.mimions). No AI runs: the scheduler is not started.
 
     uv run python scripts/doc_ui_demo.py [--port 8766]
 
@@ -17,14 +17,15 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import uvicorn
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.ids import utcnow
-from actoroffice.domain.work import ProjectAccess
-from actoroffice.web.server import create_app
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.ids import utcnow
+from mimions.domain.work import ProjectAccess
+from mimions.web.server import create_app
 
 TOKEN = "doc-ui-demo-token-0123456789abcdef"
 LOG = "\n## {n}. Change log\n| Phiên bản | Ngày | Thay đổi | Người |\n|---|---|---|---|\n| 1 | 2026-11-13 | Bản đầu | Lan |\n"
@@ -235,17 +236,14 @@ async def seed(office: Office, root: Path) -> None:
     await office.install_default_positions(skills=False)
     team = await office.teams.create_team("Pay")
     people = {}
-    for name, role in (("Lan", "ba"), ("Minh", "dev"), ("Hùng", "lead")):
-        people[name] = await office.teams.create_user(name)
-        await office.teams.add_member(team.id, people[name].id, [role])
+    for name in ("Lan", "Minh", "Hùng"):
+        people[name] = SimpleNamespace(id=name, name=name)  # a person is a name
     project = await office.projects.create("Shop", path=str(make_repo(root)), access=ProjectAccess.READ_ONLY)
     await office.projects.configure(project.id, team_id=team.id)
 
     async def task(epic, title: str, assigned: bool):
         child = await office.tickets.create(title, description=f"_Task của epic {epic.key}._", project_id=project.id, parent_id=epic.id)
         await put(office, child, "spec", spec(epic.key, "T-1"), approve=True)
-        if assigned:
-            await office.teams.set_participant(child.id, people["Minh"].id, ["dev"])
         child = await office.stages.start(child.id, template="task-spec", by="user", team_id=team.id, owner_user_id=people["Lan"].id)
         await put(office, child, "design", design(child.key, epic.key))
         return await office.tickets.get(child.id)
@@ -297,7 +295,7 @@ async def seed(office: Office, root: Path) -> None:
     await office.codeintel.ensure(await office.codeintel.repos(team_id=team.id))
     await office.knowledge.note(kind="decision", title="Hạn mức là hằng số trong code", content="Chưa ai cần đổi lúc chạy.", by="Copilot", team_id=team.id)
     await office.docrepo.sync(full=True)  # every document as a file in <data_dir>/docs, committed
-    from actoroffice.domain.work import InteractionKind
+    from mimions.domain.work import InteractionKind
 
     ai = await office.ensure_ai()
     await office.tickets.add_comment(first.id, "Nhớ giữ tên hằng số MAX_PER_DAY, đừng đổi tên.", author_kind="steer", author_id="user")

@@ -7,12 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from actoroffice.codeintel import extractors, parse, services
-from actoroffice.codeintel.index import IndexOptions, chunks_of, classify, index_repo
-from actoroffice.codeintel.query import CodeQuery
-from actoroffice.codeintel.store import IndexStore
-from actoroffice.codeintel.sync import FolderSource, local_source, mirror
-from actoroffice.ports.intel import RepoFacts
+from mimions.codeintel import extractors, parse, services
+from mimions.codeintel.index import IndexOptions, chunks_of, classify, index_repo
+from mimions.codeintel.query import CodeQuery
+from mimions.codeintel.store import IndexStore
+from mimions.codeintel.sync import FolderSource, local_source, mirror
+from mimions.ports.intel import RepoFacts
 
 from .seed import IDENT, build_repo, git
 
@@ -232,7 +232,7 @@ def test_mirror_of_a_remote_repository(tmp_path: Path, store: IndexStore) -> Non
 
 
 def test_broken_repository_is_recorded_not_raised(tmp_path: Path, store: IndexStore) -> None:
-    from actoroffice.codeintel.sync import GitSource
+    from mimions.codeintel.sync import GitSource
 
     state = index_repo(store, "gone", GitSource(tmp_path / "nowhere"))
     assert state.state == "error" and state.error
@@ -488,11 +488,11 @@ def test_focus_keeps_the_neighbourhood(three: list[str], store: IndexStore) -> N
 
 
 def test_codeintel_and_ports_do_not_import_the_office() -> None:
-    root = Path(__file__).parent.parent / "src" / "actoroffice"
-    allowed = {"ports": ("actoroffice.ports",), "codeintel": ("actoroffice.ports", "actoroffice.codeintel")}
+    root = Path(__file__).parent.parent / "src" / "mimions"
+    allowed = {"ports": ("mimions.ports",), "codeintel": ("mimions.ports", "mimions.codeintel")}
     for package, ok in allowed.items():
         for file in (root / package).rglob("*.py"):
             for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
                 names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""] if isinstance(node, ast.ImportFrom) and node.level == 0 else []
                 for name in names:
-                    assert not name.startswith("actoroffice") or name.startswith(ok), f"{file.name} imports {name}"
+                    assert not name.startswith("mimions") or name.startswith(ok), f"{file.name} imports {name}"

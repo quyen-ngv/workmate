@@ -14,11 +14,11 @@ from typing import Any, ClassVar
 
 from pydantic import BaseModel
 
-from actoroffice.adapters import registry
-from actoroffice.app import Office
-from actoroffice.ports.code import PrComment, PullRequest, RepoRef
-from actoroffice.ports.connection import Capability, ConnectionSpec, ConnectorError, Health
-from actoroffice.ports.docs import Issue, Page, PageRef
+from mimions.adapters import registry
+from mimions.app import Office
+from mimions.ports.code import PrComment, PullRequest, RepoRef
+from mimions.ports.connection import Capability, ConnectionSpec, ConnectorError, Health
+from mimions.ports.docs import Issue, Page, PageRef
 
 
 class Config(BaseModel):

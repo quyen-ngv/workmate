@@ -17,12 +17,12 @@ import psutil
 import pytest
 import yaml
 
-from actoroffice.adapters import registry
-from actoroffice.adapters.generic.common import Recognizer, content_version, fill, pick
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.ports.connection import Capability, ConnectionSpec, ConnectorError, Scope
-from actoroffice.ports.docs import DocRef
+from mimions.adapters import registry
+from mimions.adapters.generic.common import Recognizer, content_version, fill, pick
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.ports.connection import Capability, ConnectionSpec, ConnectorError, Scope
+from mimions.ports.docs import DocRef
 
 from .fakes import FakeRuntime
 from .seed import seed_db
@@ -95,7 +95,7 @@ def test_registry_lists_the_generic_adapters_and_describes_their_config() -> Non
         assert set(cls.secret_fields) <= set(cls.optional_secret_fields), "which secret is needed depends on the config, so none is required up front"
 
 
-ADAPTERS = Path(__file__).resolve().parents[1] / "src" / "actoroffice" / "adapters"
+ADAPTERS = Path(__file__).resolve().parents[1] / "src" / "mimions" / "adapters"
 
 
 @pytest.mark.parametrize("module", ["__init__", "common", "http", "mcp", "command"])
@@ -109,8 +109,8 @@ def test_generic_adapters_import_only_ports_adapters_and_declared_libraries(modu
             names.append(node.module or "")
     for name in names:
         top = name.split(".")[0]
-        if top == "actoroffice":
-            assert name.startswith(("actoroffice.ports", "actoroffice.adapters", "actoroffice.proctree")), f"{module} imports {name}"  # proctree: the one kill_tree
+        if top == "mimions":
+            assert name.startswith(("mimions.ports", "mimions.adapters", "mimions.proctree")), f"{module} imports {name}"  # proctree: the one kill_tree
         else:
             assert top in sys.stdlib_module_names or top in {"httpx", "pydantic", "psutil", "mcp"}, f"{module} imports {name}"
 

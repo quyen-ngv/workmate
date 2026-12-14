@@ -1,4 +1,4 @@
-"""Team copilot: one AI engineer, people with roles, a ticket going through stages with human gates."""
+"""Team copilot: one AI engineer, people (anyone may approve), a ticket going through stages with human gates."""
 
 from __future__ import annotations
 
@@ -10,17 +10,16 @@ from pathlib import Path
 
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.errors import PolicyDenied
-from actoroffice.domain.ids import new_id
-from actoroffice.domain.run import TurnResult, TurnStatus, Usage
-from actoroffice.domain.work import InteractionKind, InteractionStatus, Project, ProjectAccess, Ticket, TicketStatus
-from actoroffice.runtimes.base import GateDecision
-from actoroffice.tools.proposal_tools import propose_tickets
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.ids import new_id
+from mimions.domain.run import TurnResult, TurnStatus, Usage
+from mimions.domain.work import InteractionKind, InteractionStatus, Project, ProjectAccess, Ticket, TicketStatus
+from mimions.runtimes.base import GateDecision
+from mimions.tools.proposal_tools import propose_tickets
 
 from .fakes import FakeRuntime, TurnCtx
-from .seed import seed_db
+from .seed import person, seed_db
 
 S = TicketStatus
 
@@ -66,29 +65,22 @@ async def office(tmp_path, runtime) -> AsyncIterator[Office]:
 @pytest.fixture
 async def people(office: Office):
     team = await office.teams.create_team("Billing", jira_project_key="bil")
-    lan = await office.teams.create_user("Lan", telegram_id=111)
-    minh = await office.teams.create_user("Minh", telegram_id=222)
-    hoa = await office.teams.create_user("Hoa", telegram_id=333)
-    await office.teams.add_member(team.id, lan.id, ["ba"])
-    await office.teams.add_member(team.id, minh.id, ["dev"])
-    await office.teams.add_member(team.id, hoa.id, ["qe"])
-    return team, lan, minh, hoa
+    return team, person("Lan"), person("Minh"), person("Hoa")  # nobody is registered: a person is a name
 
 
 async def pending(office: Office, kind: InteractionKind, ticket_id: int):
     return [i for i in await office.interactions.pending(ticket_id=ticket_id) if i.kind == kind]
 
 
-async def test_code_ticket_goes_through_stages_with_role_gates(office: Office, runtime: FakeRuntime, people) -> None:
+async def test_code_ticket_goes_through_stages_with_gates_anyone_passes(office: Office, runtime: FakeRuntime, people) -> None:
     team, lan, minh, hoa = people
     ticket = await office.tickets.create("Hoàn tiền trong 30 ngày", description="Khách muốn hoàn tiền.")
 
     # understand #1: the AI asks the BA a multiple-choice question, then ends its turn
     async def ask(ctx: TurnCtx) -> TurnResult:
         assert "Current stage: understand" in ctx.spec.system_prompt
-        assert "Lan: BA" in ctx.spec.system_prompt
-        out = await ctx.office("ask_human", {"roles": ["ba"], "question": "Đơn VIP có giới hạn 30 ngày không?", "options": ["Có", "Không"], "recommended": "Có"})
-        assert "Lan" in out
+        out = await ctx.office("ask_human", {"question": "Đơn VIP có giới hạn 30 ngày không?", "options": ["Có", "Không"], "recommended": "Có"})
+        assert "sent to the team" in out
         return done(ctx)
 
     # understand #2: requirements + dossier, then finish the stage → BA gate
@@ -99,7 +91,7 @@ async def test_code_ticket_goes_through_stages_with_role_gates(office: Office, r
         assert "dossier" in out  # the dossier is a required output: the check fails first
         await ctx.office("dossier_update", {"section": "context", "body": "Khách cần hoàn tiền", "sources": ["msg:1"]})
         out = await ctx.office("stage_complete", {"summary": "Requirement có 2 AC"})
-        assert "Lan" in out and "gate" in out
+        assert "gate" in out
         return done(ctx)
 
     runtime.scripts += [ask, write_requirements]
@@ -109,20 +101,16 @@ async def test_code_ticket_goes_through_stages_with_role_gates(office: Office, r
     t = await office.tickets.get(ticket.id)
     assert t.status == S.IN_REVIEW and t.stage == "understand"
     status = await office.stages.status(t, viewer=lan.id)
-    assert status["status"] == "needs_you" and status["who"] == ["Lan"] and status["needs_viewer"]
-    assert not (await office.stages.status(t, viewer=minh.id))["needs_viewer"]
+    assert status["status"] == "needs_you" and status["who"] == ["mọi người"] and status["needs_viewer"]
+    assert (await office.stages.status(t, viewer=minh.id))["needs_viewer"], "anyone may answer"
 
     question = (await pending(office, InteractionKind.QUESTION, ticket.id))[0]
-    with pytest.raises(PolicyDenied):
-        await office.answer(question.id, {"answer": "Có"}, by=minh.id)  # a Dev cannot answer a BA question
     await office.answer(question.id, {"answer": "Có"}, by=lan.id)
     await office.scheduler.wait_idle(timeout=20)
 
     gate = (await pending(office, InteractionKind.APPROVE_STAGE, ticket.id))[0]
-    assert gate.payload["approver_names"] == ["Lan"] and gate.payload["stage"] == "understand"
+    assert gate.payload["stage"] == "understand" and "approver_names" not in gate.payload and "roles" not in gate.payload
     assert {c["id"] for c in gate.payload["checks"]} == {"outputs", "ac_testable", "sources_read"}  # SI-39
-    with pytest.raises(PolicyDenied):
-        await office.answer(gate.id, {"approved": True}, by=hoa.id)
 
     # plan: a fresh session; the first plan has no options → checks fail; then a good plan → Dev gate
     async def plan(ctx: TurnCtx) -> TurnResult:
@@ -133,13 +121,15 @@ async def test_code_ticket_goes_through_stages_with_role_gates(office: Office, r
         assert "plan_has_options" in out and "plan_has_ac_map" in out
         await ctx.office("doc_put", {"key": "plan", "body": PLAN_GOOD, "base_revision": 1})
         out = await ctx.office("stage_complete", {"summary": "2 phương án, khuyến nghị A"})
-        assert "Minh" in out
+        assert "gate" in out
         return done(ctx)
 
     runtime.scripts.append(plan)
-    await office.answer(gate.id, {"approved": True}, by=lan.id)
+    await office.answer(gate.id, {"approved": True}, by=lan.id)  # Lan asked for the ticket and approves it herself
     await office.scheduler.wait_idle(timeout=20)
     assert (await office.tickets.get_document(ticket.id, "requirements")).approved_revision == 1
+    passed = await office.interactions.get(gate.id)
+    assert passed.resolved_by == "Lan" and passed.response["by_name"] == "Lan" and passed.response["at"]
 
     # the Dev sends the plan back: same stage, attempt 2, the note reaches the AI
     async def replan(ctx: TurnCtx) -> TurnResult:
@@ -150,7 +140,6 @@ async def test_code_ticket_goes_through_stages_with_role_gates(office: Office, r
 
     runtime.scripts.append(replan)
     plan_gate = (await pending(office, InteractionKind.APPROVE_STAGE, ticket.id))[0]
-    assert plan_gate.payload["approver_names"] == ["Minh"]
     await office.answer(plan_gate.id, {"approved": False, "note": "Dùng phương án B"}, by=minh.id)
     await office.scheduler.wait_idle(timeout=20)
 
@@ -218,41 +207,12 @@ async def test_code_ticket_goes_through_stages_with_role_gates(office: Office, r
     assert len({spec.resume_session_id for spec in runtime.specs if spec.resume_session_id}) <= 1
 
 
-async def test_ac8_merge_gate_lists_review_acs(office: Office, runtime: FakeRuntime, people) -> None:
-    from actoroffice.domain.stage import GatePolicy
-    from actoroffice.domain.team import TeamSettings
-
-    team = await office.teams.create_team("Merge nội bộ", settings=TeamSettings(gates={"merge": GatePolicy(roles=["dev"], fallback="owner", external=False)}))
-    ticket = await office.tickets.create("Hoàn tiền", description="x")
-    await office.db.execute(
-        "UPDATE tickets SET stage = 'pr', stage_template = 'code', team_id = ?, pr_url = 'https://bitbucket.org/acme/billing/pull-requests/7' WHERE id = ?",
-        (team.id, ticket.id),
-    )
-    requirements = REQUIREMENTS + "- AC-3 [review]: Given README, When đọc, Then có mục hoàn tiền.\n  Cách kiểm: đọc diff\n"
-    await office.tickets.put_document(ticket.id, "requirements", requirements, author="Copilot", base_revision=None)
-    await office.tickets.put_document(ticket.id, "handoff", "| AC-3 | đã đọc diff README |\n", author="Copilot", base_revision=None)
-    outcomes: list[str] = []
-
-    async def open_pr(ctx: TurnCtx) -> TurnResult:
-        outcomes.append(await ctx.office("stage_complete", {"summary": "PR #7"}))
-        return done(ctx)
-
-    runtime.scripts.append(open_pr)
-    await office.tickets.assign(ticket.id, (await office.ensure_ai()).id, by="user")
-    await office.scheduler.wait_idle(timeout=20)
-    assert "gate 'merge'" in outcomes[0] and "external" not in outcomes[0]
-    [gate] = await pending(office, InteractionKind.APPROVE_STAGE, ticket.id)
-    assert gate.payload["review_acs"] == [
-        {"id": "AC-3", "title": "AC-3 [review]: Given README, When đọc, Then có mục hoàn tiền.", "how": "đọc diff", "done": "| AC-3 | đã đọc diff README |"}
-    ]
-
-
 async def test_ai_cannot_mark_a_staged_ticket_done(office: Office, runtime: FakeRuntime, people) -> None:
     team, lan, *_ = people
     ticket = await office.tickets.create("Báo cáo", description="x")
 
     async def cheat(ctx: TurnCtx) -> TurnResult:
-        from actoroffice.tools.registry import ToolError
+        from mimions.tools.registry import ToolError
 
         with pytest.raises(ToolError):
             await ctx.office("ticket_set_status", {"status": "done", "comment": "xong"})
@@ -283,7 +243,7 @@ async def test_steer_interrupts_a_running_stage_and_pause_holds_wakes(office: Of
     assert seen == ["deny"]
 
     await office.stages.pause(ticket.id, by=lan.id)
-    await office.wakes.enqueue((await office.ensure_ai()).id, __import__("actoroffice.domain.run", fromlist=["WakeSource"]).WakeSource.MANUAL, ticket_id=ticket.id)
+    await office.wakes.enqueue((await office.ensure_ai()).id, __import__("mimions.domain.run", fromlist=["WakeSource"]).WakeSource.MANUAL, ticket_id=ticket.id)
     before = len(runtime.specs)
     await office.scheduler.tick()
     assert len(runtime.specs) == before  # paused: nothing starts
@@ -321,25 +281,12 @@ async def test_activity_lines_have_a_sequence(office: Office, runtime: FakeRunti
     assert "a/b/RefundService.java" in next(a for a in acts if a["kind"] == "read")["title"]
 
 
-async def test_question_for_a_role_and_people_lookup(office: Office, people) -> None:
-    team, lan, minh, hoa = people
+async def test_anyone_answers_a_question(office: Office, people) -> None:
+    _team, _lan, minh, _hoa = people
     ticket = await office.tickets.create("X", description="x")
-    await office.db.execute("UPDATE tickets SET team_id = ?, owner_user_id = ? WHERE id = ?", (team.id, lan.id, ticket.id))
-    t = await office.tickets.get(ticket.id)
-    assert await office.teams.roles_for(minh.id, t) == {"dev"}
-    assert await office.teams.roles_for(lan.id, t) == {"ba", "owner"}
-    assert "dev" in await office.teams.roles_for("user", t)  # the local owner is admin
-    await office.teams.set_participant(ticket.id, hoa.id, ["dev"])  # this ticket's own roles win over the team's
-    from actoroffice.domain.stage import GatePolicy
-
-    approvers = await office.teams.approvers(t, GatePolicy(roles=["dev"]))
-    assert [u.name for u in approvers] == ["Hoa"]
-    assert (await office.teams.user_by_telegram(222)).name == "Minh"
-    item = await office.interactions.create(InteractionKind.QUESTION, {"question": "?", "roles": ["qe"]}, ticket_id=ticket.id)
-    with pytest.raises(PolicyDenied):
-        await office.answer(item.id, {"answer": "a"}, by=minh.id)
-    resolved = await office.answer(item.id, {"answer": "a"}, by=hoa.id)
-    assert resolved.status == InteractionStatus.ANSWERED and resolved.response["answered_by"] == "Hoa"
+    item = await office.interactions.create(InteractionKind.QUESTION, {"question": "?"}, ticket_id=ticket.id)
+    resolved = await office.answer(item.id, {"answer": "a"}, by=minh.id)
+    assert resolved.status == InteractionStatus.ANSWERED and resolved.response["answered_by"] == "Minh" and resolved.resolved_by == "Minh"
 
 
 # ---- SI-31: one ticket at a time per project ------------------------------------------------------------
@@ -372,7 +319,7 @@ async def close(office: Office, ticket: Ticket, to: TicketStatus) -> None:
         ai = await office.ensure_ai()
         run_id = new_id("run")
         await office.tickets.checkout(ticket.id, ai.id, run_id)
-        await office.tickets.transition(ticket.id, S.DONE, by="Copilot", run_id=run_id)
+        await office.tickets.transition(ticket.id, S.DONE, by="Mimions", run_id=run_id)
     else:
         await office.tickets.transition(ticket.id, to, by="user")
 

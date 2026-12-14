@@ -9,20 +9,20 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.ids import new_id
-from actoroffice.domain.org import Actor
-from actoroffice.domain.run import Run, RunKind, TurnResult, TurnStatus, Usage, WakeRequest, WakeSource
-from actoroffice.domain.sources import parse_refs
-from actoroffice.domain.stage import StageRun, default_templates
-from actoroffice.domain.work import Ticket
-from actoroffice.engine import prompt_pack
-from actoroffice.ports.connection import ConnectionSpec
-from actoroffice.tools.office_tools import ticket_create
-from actoroffice.tools.registry import ToolCtx, ToolError
-from actoroffice.tools.stage_tools import source_skip
-from actoroffice.web.server import create_app
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.ids import new_id
+from mimions.domain.org import Actor
+from mimions.domain.run import Run, RunKind, TurnResult, TurnStatus, Usage, WakeRequest, WakeSource
+from mimions.domain.sources import parse_refs
+from mimions.domain.stage import StageRun, default_templates
+from mimions.domain.work import Ticket
+from mimions.engine import prompt_pack
+from mimions.ports.connection import ConnectionSpec
+from mimions.tools.office_tools import ticket_create
+from mimions.tools.registry import ToolCtx, ToolError
+from mimions.tools.stage_tools import source_skip
+from mimions.web.server import create_app
 
 from .fake_adapters import FakeTracker, connect, install, uninstall
 from .fakes import FakeRuntime, TurnCtx
@@ -85,14 +85,13 @@ def stage_prompt(ticket: Ticket, srcs: list[dict[str, Any]], template: str = "co
     stage = tpl.stage(stage_id)
     assert stage is not None
     return prompt_pack.build(
-        actor=Actor(id="copilot", position_id="ai-engineer", name="Copilot"),
+        actor=Actor(id="copilot", position_id="ai-engineer", name="Mimions"),
         ticket=ticket,
         template=tpl,
         stage=stage,
         stage_run=StageRun(id=1, ticket_id=ticket.id, stage=stage_id, attempt=1, started_at=""),
         language="Vietnamese",
         team_name=None,
-        people=[],
         project_line="",
         dossier="",
         guidelines=[],
@@ -276,7 +275,7 @@ async def test_ac5_source_skip_needs_reason(office: Office) -> None:
 async def test_ac6_quick_scope_runs_sources_read(office: Office) -> None:
     assert "sources_read" in default_templates()["quick"].stage("scope").checks
     ticket = await staged(office, "Sửa nhỏ", "Lỗi ở src/a.py:12", template="quick")
-    await office.tickets.put_document(ticket.id, "plan", "AC-1: Given x When y Then z", author="Copilot", base_revision=None)
+    await office.tickets.put_document(ticket.id, "plan", "AC-1: Given x When y Then z", author="Mimions", base_revision=None)
     ctx = await ctx_for(office, ticket.id)
     result = await office.stages.complete(ticket.id, run_id=ctx.run_id, summary="xong", workspace=None)
     checks = {c["id"]: c for c in (await office.stages.runs(ticket.id))[-1].checks}

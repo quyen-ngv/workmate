@@ -6,16 +6,16 @@ from typing import Any
 
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.channels import tg_format as fmt
-from actoroffice.channels.telegram import TelegramBridge, TelegramError
-from actoroffice.channels.tg_menu import Wizard
-from actoroffice.channels.tg_progress import Progress
-from actoroffice.config import Settings
-from actoroffice.domain.work import InteractionKind, ProjectAccess
+from mimions.app import Office
+from mimions.channels import tg_format as fmt
+from mimions.channels.telegram import TelegramBridge, TelegramError
+from mimions.channels.tg_menu import Wizard
+from mimions.channels.tg_progress import Progress
+from mimions.config import Settings
+from mimions.domain.work import InteractionKind
 
 from .fakes import FakeRuntime
-from .seed import seed_db
+from .seed import install_positions, seed_db
 
 GROUP = -100123
 
@@ -62,7 +62,7 @@ async def office(tmp_path) -> AsyncIterator[Office]:
     o = Office(Settings(data_dir=tmp_path / "home", approval_wait_s=0.05), runtime=FakeRuntime(scripts=[]))
     seed_db(o.settings.db_path)
     await o.open()
-    await o.install_default_positions(skills=False)
+    await install_positions(o)
     await o.start_notifier()
     yield o
     await o.close()
@@ -115,19 +115,19 @@ async def bind(office: Office, bot: FakeBot) -> None:
 # ---- binding and topics ---------------------------------------------------------------------------
 
 
-async def test_first_forum_group_binds_and_gets_a_topic_per_actor(office, bot):
-    await hire(office, "ba", "Hoa")
-    await hire(office, "dev", "Minh")
+async def test_first_forum_group_binds_and_sync_makes_the_missing_topics(office, bot):
+    hoa = await hire(office, "ba", "Hoa")
     private = tg_message("hello")
     private["message"]["chat"] = {"id": 7, "type": "private"}
     await office.telegram.handle_update(private)
     assert office.telegram.chat_id is None  # a private chat never binds the office
     await bind(office, bot)
-    names = [p["name"] for p in bot.sent("createForumTopic")]
-    assert any(n.startswith("💬 Hoa · ") for n in names) and any(n.startswith("💬 Minh · ") for n in names)
     assert any("Đã kết nối" in p["text"] for p in bot.sent())
+    assert not bot.sent("createForumTopic")  # no topic per actor any more
+    await office.chat.create_group("Họp AO-1", [hoa.id], created_by="Bạn")
     await office.telegram.handle_update(tg_message("/sync"))
-    assert len(bot.sent("createForumTopic")) == 2  # idempotent
+    await office.telegram.handle_update(tg_message("/sync"))
+    assert [p["name"] for p in bot.sent("createForumTopic")] == ["👥 Họp AO-1"]  # idempotent
 
 
 async def test_other_groups_are_ignored_once_bound(office, bot):
@@ -187,6 +187,7 @@ async def test_ac5_unbound_bot_stays_silent(office, bot):
     await bind(office, bot)
     dm = await office.chat.dm(hoa.id)
     thread = await office.telegram.topic_for(dm.id)
+    await asyncio.sleep(0.1)  # the conversation event of the new DM is handled before the switch
     await office.telegram.unbind()
     before = len(bot.calls)
     for chat in (GROUP, NEW_GROUP):
@@ -211,7 +212,7 @@ async def test_ac6_start_in_new_group_binds_it_and_recreates_topics(office, bot)
     topics = [p for m, p in calls if m == "createForumTopic"]
     assert all(p["chat_id"] == NEW_GROUP for p in topics)
     names = [p["name"] for p in topics]
-    assert any(n.startswith("💬 Hoa · ") for n in names) and any(n == f"👥 {group.title}" for n in names)
+    assert any(n == f"👥 {group.title}" for n in names)
     dm = await office.chat.dm(hoa.id)
     thread = await office.telegram.topic_for(dm.id)
     await office.chat.post_actor(dm.id, hoa, "tin ở group mới", wake=False)
@@ -382,7 +383,7 @@ async def test_a_question_is_answered_by_replying_to_its_card(office, bot):
     thread = await office.telegram.topic_for(dm.id)
     await office.telegram.handle_update(tg_message("7h30 nhé", thread, reply_to=row["message_id"]))
     answered = await office.interactions.get(item.id)
-    assert answered.status.value == "answered" and answered.response == {"answer": "7h30 nhé"}
+    assert answered.status.value == "answered" and answered.response == {"answer": "7h30 nhé", "answered_by": "Telegram 1"}
     assert all(m.body != "7h30 nhé" for m in await office.chat.messages(dm.id))  # an answer, not a chat message
 
 
@@ -441,7 +442,7 @@ def test_split_keeps_pieces_under_the_limit():
 async def test_bot_api_retries_rate_limits_and_never_leaks_the_token(monkeypatch):
     import httpx
 
-    from actoroffice.channels.telegram import BotApi, TelegramError
+    from mimions.channels.telegram import BotApi, TelegramError
 
     token = "123456789:" + "A" * 35
     seen: list[str] = []
@@ -468,9 +469,9 @@ async def _no_sleep(_seconds: float) -> None:
 
 
 def test_token_comes_from_env_secrets_file_or_dotenv(tmp_path, monkeypatch):
-    from actoroffice.channels.telegram import load_token
+    from mimions.channels.telegram import load_token
 
-    for key in ("ACTOROFFICE_TELEGRAM_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM"):
+    for key in ("MIMIONS_TELEGRAM_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.chdir(tmp_path)
     settings = Settings(data_dir=tmp_path / "home")
@@ -482,21 +483,3 @@ def test_token_comes_from_env_secrets_file_or_dotenv(tmp_path, monkeypatch):
     assert load_token(settings) == "222:from-secrets"
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "333:from-env")
     assert load_token(settings) == "333:from-env"
-
-
-async def test_projects_menu_opens_topics_for_each_actor_in_that_project(office, bot):
-    await hire(office, "ba", "Hoa")
-    await bind(office, bot)
-    project = await office.projects.create("GoRoute", path=None, access=ProjectAccess.READ_ONLY)
-    group = await office.chat.create_group("Nhóm GoRoute", [(await office.org.find_actor("Hoa")).id], created_by="Bạn", project_id=project.id)
-    await office.telegram.handle_update(tg_message("/projects"))
-    menu = [p for p in bot.sent() if p.get("reply_markup")][-1]
-    choices = {b["text"]: b["callback_data"] for row in menu["reply_markup"]["inline_keyboard"] for b in row}
-    assert "📁 GoRoute" in choices and any("(mặc định)" in t for t in choices)
-    await office.telegram.handle_update({"update_id": 5, "callback_query": {"id": "cb", "data": choices["📁 GoRoute"], "message": {"chat": {"id": GROUP}}}})
-    names = [p["name"] for p in bot.sent("createForumTopic")]
-    assert any(n.startswith("💬 Hoa · ") and n.endswith(" · GoRoute") for n in names)
-    assert "👥 Nhóm GoRoute · GoRoute" in names
-    assert "Đã mở dự án GoRoute" in bot.sent("answerCallbackQuery")[-1]["text"]
-    dm = await office.chat.dm((await office.org.find_actor("Hoa")).id, project.id)
-    assert dm.project_id == project.id and await office.telegram.topic_for(group.id)

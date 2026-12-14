@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from actoroffice.domain.org import Position, PositionPolicy
-from actoroffice.security.policy import Decision, PolicyEngine, ToolCallContext
-from actoroffice.security.redact import MASK, Redactor
+from mimions.domain.org import Position, PositionPolicy
+from mimions.security.policy import Decision, PolicyEngine, ToolCallContext
+from mimions.security.redact import MASK, Redactor
 
 
 @pytest.fixture
@@ -108,7 +108,7 @@ def test_redactor_masks_known_and_pattern_secrets():
 
 
 def test_shell_file_write_detection_cases():
-    from actoroffice.security.policy import SHELL_FILE_WRITE as R
+    from mimions.security.policy import SHELL_FILE_WRITE as R
 
     deny = [
         "cat > a.py <<EOF",

@@ -3,10 +3,9 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from actoroffice.domain.knowledge import SkillRef, SkillScope
-from actoroffice.domain.work import ProjectAccess
+from mimions.domain.knowledge import SkillRef, SkillScope
 
-from .test_telegram import GROUP, FakeBot, bind, bot, hire, office, tg_message, until  # noqa: F401  (fixtures)
+from .test_telegram import GROUP, FakeBot, bind, bot, hire, office, tg_message  # noqa: F401  (fixtures)
 
 
 def keyboard(bot: FakeBot) -> dict[str, str]:
@@ -49,50 +48,14 @@ def last_text(bot: FakeBot) -> str:
 # ---- create things --------------------------------------------------------------------------------
 
 
-async def test_new_ticket_form_asks_project_assignee_title_and_description(office, bot):
-    hoa = await hire(office, "ba", "Hoa")
-    await bind(office, bot)
-    project = await office.projects.create("GoRoute", path=None, access=ProjectAccess.READ_ONLY)
-    await say(office, "/new_ticket")
-    await press(office, bot, "GoRoute")
-    await press(office, bot, "Hoa")
-    await say(office, "Báo cáo doanh thu tuần")
-    assert office.telegram.menus.wizards[None].expects == "description"
-    await press(office, bot, "Bỏ qua")
-    [ticket] = await office.tickets.list()
-    assert (ticket.title, ticket.assignee_actor_id, ticket.project_id, ticket.description) == ("Báo cáo doanh thu tuần", hoa.id, project.id, "")
-    assert f"Đã tạo <b>{ticket.key}</b>" in last_text(bot) and None not in office.telegram.menus.wizards
-
-
-async def test_new_group_form_toggles_members_then_asks_the_name(office, bot):
-    hoa, minh = await hire(office, "ba", "Hoa"), await hire(office, "dev", "Minh")
-    await hire(office, "qa", "Thu")
-    await bind(office, bot)
-    await say(office, "/new_group")
-    await press(office, bot, "Hoa")
-    await press(office, bot, "Minh")
-    await press(office, bot, "Xong (2")
-    await say(office, "Nhóm báo cáo")
-    groups = [c for c in await office.chat.list() if c["kind"] == "group"]
-    assert [g["title"] for g in groups] == ["Nhóm báo cáo"]
-    assert {m["id"] for m in groups[0]["members"] if m["kind"] == "actor"} == {hoa.id, minh.id}
-    assert "👥 Nhóm báo cáo" in [p["name"] for p in bot.sent("createForumTopic")]
-
-
-async def test_new_project_and_hire_forms(office, bot):
+async def test_new_project_form(office, bot):
     await bind(office, bot)
     await say(office, "/new_project")
     await say(office, "Kho dữ liệu")
     await press(office, bot, "Chỉ đọc")
     await press(office, bot, "Bỏ qua")
     assert "Kho dữ liệu" in [p.name for p in await office.projects.list()]
-    await say(office, "/hire")
-    await press(office, bot, "Business Analyst")
-    await say(office, "Hai Hoa")  # must be one word
-    assert office.telegram.menus.wizards[None].expects == "name"
-    await say(office, "Hoa")
-    assert (await office.org.find_actor("Hoa")) is not None
-    assert any(p["name"].startswith("💬 Hoa · ") for p in bot.sent("createForumTopic"))
+    assert None not in office.telegram.menus.wizards
 
 
 async def test_cancel_stops_a_form_and_text_goes_back_to_the_chat(office, bot):
@@ -100,19 +63,24 @@ async def test_cancel_stops_a_form_and_text_goes_back_to_the_chat(office, bot):
     await bind(office, bot)
     dm = await office.chat.dm(hoa.id)
     thread = await office.telegram.topic_for(dm.id)
-    await say(office, "/new_ticket", thread)
-    await press(office, bot, "Hoa", thread)
+    await say(office, "/new_project", thread)
     await say(office, "/cancel", thread)
     await say(office, "chào em", thread)
-    assert not await office.tickets.list()
+    assert "chào em" not in [p.name for p in await office.projects.list()]
     assert (await office.chat.messages(dm.id))[-1].body == "chào em"
+
+
+async def test_anyone_in_the_group_may_use_the_menus(office, bot):
+    await bind(office, bot)  # nobody is registered: the sender is a Telegram name
+    await say(office, "/new_project")
+    assert "đăng ký" not in last_text(bot) and None in office.telegram.menus.wizards
 
 
 # ---- tickets ----------------------------------------------------------------------------------------
 
 
-async def test_ticket_detail_documents_comment_reassign_and_cancel(office, bot):
-    hoa, minh = await hire(office, "ba", "Hoa"), await hire(office, "dev", "Minh")
+async def test_ticket_detail_documents_comment_and_cancel(office, bot):
+    hoa = await hire(office, "ba", "Hoa")
     await bind(office, bot)
     ticket = await office.tickets.create("Nghỉ phép", description="**Mục tiêu**: xin nghỉ", assignee_actor_id=hoa.id)
     await office.tickets.put_document(ticket.id, "requirements", "# Yêu cầu\n- US-1", author="Hoa", base_revision=None)
@@ -125,9 +93,6 @@ async def test_ticket_detail_documents_comment_reassign_and_cancel(office, bot):
     await press(office, bot, "Bình luận")  # the ticket's buttons are still the latest keyboard
     await say(office, "Thêm loại nghỉ cưới")
     assert any(c.body == "Thêm loại nghỉ cưới" and c.author_kind == "user" for c in await office.tickets.comments(ticket.id))
-    await press(office, bot, "Giao lại")
-    await press(office, bot, "Minh")
-    assert (await office.tickets.get(ticket.key)).assignee_actor_id == minh.id
     await press(office, bot, "Huỷ ticket")
     assert (await office.tickets.get(ticket.key)).status.value != "cancelled"  # asks first
     await press(office, bot, "Huỷ ticket này")
@@ -146,7 +111,7 @@ async def test_requirement_change_from_telegram_reaches_the_tree(office, bot):
     assert "Đã ghi nhận thay đổi" in last_text(bot)
 
 
-# ---- automations, team, skills, inbox, usage ---------------------------------------------------------
+# ---- automations, skills, inbox, usage ---------------------------------------------------------
 
 
 async def test_automation_menu_runs_and_toggles(office, bot):
@@ -169,17 +134,8 @@ async def test_automation_menu_runs_and_toggles(office, bot):
     assert (await office.automations.get(auto.id)).status.value == "enabled"
 
 
-async def test_team_skills_inbox_and_usage(office, bot):
-    hoa = await hire(office, "ba", "Hoa")
+async def test_skills_inbox_and_usage(office, bot):
     await bind(office, bot)
-    await office.memory.add(hoa, "Anh thích báo cáo ngắn", created_by="user")
-    await say(office, "/team")
-    await press(office, bot, "Hoa")
-    assert "1 memory" in last_text(bot) and any(t == "💬 Mở chat" for t in keyboard(bot))
-    await press(office, bot, "Memory")
-    assert "Anh thích báo cáo ngắn" in last_text(bot)
-    await press(office, bot, "Tạm dừng")
-    assert (await office.org.get_actor(hoa.id)).status.value == "paused"
     await office.skills.save(SkillRef(scope=SkillScope.SHARED, name="viet-bao-cao"), "Cách viết báo cáo", "1. Mở đầu bằng kết luận", author="user")
     await say(office, "/skills")
     await press(office, bot, "viet-bao-cao")
@@ -189,19 +145,4 @@ async def test_team_skills_inbox_and_usage(office, bot):
     await say(office, "/usage")
     assert "Hôm nay" in last_text(bot) and "7 ngày" in last_text(bot)
     await say(office, "/menu")
-    assert "🎫 Tạo ticket" in keyboard(bot)
-
-
-async def test_rename_and_suggested_name_from_telegram(office, bot):
-    hoa = await hire(office, "ba", "Hoa")
-    await bind(office, bot)
-    await say(office, "/team")
-    await press(office, bot, "Hoa")
-    await press(office, bot, "Đổi tên")
-    await say(office, "Olivia")
-    assert (await office.org.get_actor(hoa.id)).name == "Olivia"
-    await until(lambda: any("💬 Olivia" in p["name"] for p in bot.sent("editForumTopic")))  # the DM topic follows
-    await say(office, "/hire")
-    await press(office, bot, "Developer")
-    await press(office, bot, "Dùng tên Emma")
-    assert await office.org.find_actor("Emma") is not None
+    assert "📋 Ticket đang mở" in keyboard(bot) and "/task" in last_text(bot)

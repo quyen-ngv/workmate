@@ -7,16 +7,15 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.errors import PolicyDenied
-from actoroffice.domain.run import TurnResult, TurnStatus
-from actoroffice.domain.work import ProjectAccess
-from actoroffice.runtimes.base import GateDecision
-from actoroffice.services.rules import gate_rules_hit, policy_denial
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.run import TurnResult, TurnStatus
+from mimions.domain.work import ProjectAccess
+from mimions.runtimes.base import GateDecision
+from mimions.services.rules import gate_rules_hit, policy_denial
 
 from .fakes import FakeRuntime, TurnCtx
-from .seed import seed_db
+from .seed import person, seed_db
 
 
 @pytest.fixture
@@ -38,12 +37,9 @@ async def office(tmp_path, runtime) -> AsyncIterator[Office]:
 async def setup(office: Office):
     a = await office.teams.create_team("Billing")
     b = await office.teams.create_team("Search")
-    lead = await office.teams.create_user("Tuấn")
-    ba = await office.teams.create_user("Lan")
-    other_lead = await office.teams.create_user("Khoa")
-    await office.teams.add_member(a.id, lead.id, ["lead", "dev"])
-    await office.teams.add_member(a.id, ba.id, ["ba"])
-    await office.teams.add_member(b.id, other_lead.id, ["lead"])
+    lead = person("Tuấn")
+    ba = person("Lan")
+    other_lead = person("Khoa")
     return a, b, lead, ba, other_lead
 
 
@@ -53,16 +49,12 @@ async def ticket_in(office: Office, team_id: str, title: str = "x"):
     return await office.tickets.get(t.id)
 
 
-async def test_scope_owner_approves_and_rules_stay_inside_their_team(office: Office, setup) -> None:
+async def test_anyone_approves_and_rules_stay_inside_their_team(office: Office, setup) -> None:
     a, b, lead, ba, other_lead = setup
-    draft = await office.rules.propose(
-        title="Test Java", body="Dùng JUnit 5 + AssertJ", kind="guideline", scope=f"team:{a.id}", stage="build", by=ba.id, activate=True
-    )
-    assert draft.status.value == "draft"  # a BA cannot activate a team rule
-    with pytest.raises(PolicyDenied):
-        await office.rules.approve(draft.id, by=other_lead.id)  # the lead of another team cannot either
-    active = await office.rules.approve(draft.id, by=lead.id)
-    assert active.status.value == "active" and active.version == 2
+    draft = await office.rules.propose(title="Test Java", body="Dùng JUnit 5 + AssertJ", kind="guideline", scope=f"team:{a.id}", stage="build", by=ba.id)
+    assert draft.status.value == "draft"
+    active = await office.rules.approve(draft.id, by=ba.id)  # its own author may approve it; who did is kept
+    assert active.status.value == "active" and active.version == 2 and active.approved_by == "Lan"
 
     ta, tb = await ticket_in(office, a.id), await ticket_in(office, b.id)
     in_a = await office.rules.compile(ticket=ta, project=None, stage="build")
@@ -76,9 +68,9 @@ async def test_scope_owner_approves_and_rules_stay_inside_their_team(office: Off
     assert files and "JUnit 5" in files[0].read_text(encoding="utf-8") and "status: active" in files[0].read_text(encoding="utf-8")
     assert [v["version"] for v in await office.rules.versions(draft.id)] == [1, 2]
 
-    # an edit by someone who cannot approve sends it back to draft
-    edited = await office.rules.update(draft.id, by=ba.id, body="Dùng JUnit 5")
-    assert edited.status.value == "draft"
+    # an edit keeps the rule in force: anyone could approve it anyway
+    edited = await office.rules.update(draft.id, by=other_lead.id, body="Dùng JUnit 5")
+    assert edited.status.value == "active" and edited.version == 3
 
 
 async def test_narrow_scope_wins_and_ai_proposals_are_drafts(office: Office, setup) -> None:
@@ -87,21 +79,18 @@ async def test_narrow_scope_wins_and_ai_proposals_are_drafts(office: Office, set
     team_rule = await office.rules.propose(title="Test framework", body="JUnit 5", kind="guideline", scope=f"team:{a.id}", by="user", activate=True)
     compiled = await office.rules.compile(ticket=await ticket_in(office, a.id), project=None, stage="build")
     assert [r.id for r in compiled.guidelines] == [team_rule.id]
-    ai = await office.rules.propose(title="Log JSON", body="log có traceId", kind="guideline", scope="global", by="Copilot", activate=True, ai=True)
+    ai = await office.rules.propose(title="Log JSON", body="log có traceId", kind="guideline", scope="global", by="Mimions", activate=True, ai=True)
     assert ai.status.value == "draft"
     assert [r.id for r in await office.rules.search("traceId", active_only=False)] == [ai.id]
 
 
-async def test_policies_need_an_admin_and_the_gate_enforces_them(office: Office, setup, runtime: FakeRuntime) -> None:
+async def test_the_gate_enforces_policies(office: Office, setup, runtime: FakeRuntime) -> None:
     a, _b, lead, ba, _ = setup
-    with pytest.raises(PolicyDenied):
-        rule = await office.rules.propose(
-            title="Không force push", body="Không bao giờ ghi đè lịch sử", kind="policy", scope=f"team:{a.id}",
-            spec={"deny_patterns": [r"git push .*--force", r"--no-verify"], "deny_hosts": ["*.prod.acme.vn"]}, by=lead.id,
-        )
-        await office.rules.approve(rule.id, by=lead.id)
-    policy = await office.rules.get("R-1")
-    await office.rules.approve(policy.id, by="user")
+    policy = await office.rules.propose(
+        title="Không force push", body="Không bao giờ ghi đè lịch sử", kind="policy", scope=f"team:{a.id}",
+        spec={"deny_patterns": [r"git push .*--force", r"--no-verify"], "deny_hosts": ["*.prod.acme.vn"]}, by=lead.id,
+    )
+    await office.rules.approve(policy.id, by=lead.id)
     policies = [await office.rules.get(policy.id)]
     assert policy_denial(policies, "Bash", {"command": "git push origin t/x --force"}) is not None
     assert policy_denial(policies, "WebFetch", {"url": "https://api.prod.acme.vn/v1/orders"}) is not None
@@ -171,8 +160,8 @@ async def test_repo_conventions_import_and_gate_rules(office: Office, setup, tmp
 
 
 def test_chains_of_allowed_commands_need_no_approval(tmp_path) -> None:
-    from actoroffice.domain.org import Position, PositionPolicy
-    from actoroffice.security.policy import Decision, PolicyEngine, ToolCallContext
+    from mimions.domain.org import Position, PositionPolicy
+    from mimions.security.policy import Decision, PolicyEngine, ToolCallContext
 
     position = Position(id="p", name="engineer", title="E", policy=PositionPolicy(bash_allow=["git add *", "git commit *", "py -m pytest*", "tail *"]))
     ctx = ToolCallContext(position=position, workspace=tmp_path)

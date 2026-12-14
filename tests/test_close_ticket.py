@@ -7,13 +7,13 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.run import TurnResult, TurnStatus
-from actoroffice.domain.work import InteractionKind, InteractionStatus, TicketStatus
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.run import TurnResult, TurnStatus
+from mimions.domain.work import InteractionKind, InteractionStatus, TicketStatus
 
 from .fakes import FakeRuntime, TurnCtx
-from .seed import seed_db
+from .seed import person, seed_db
 from .test_stages import REQUIREMENTS
 
 
@@ -39,8 +39,7 @@ async def office(tmp_path, runtime) -> AsyncIterator[Office]:
 async def waiting_for_card(office: Office, runtime: FakeRuntime) -> int:
     """A ticket whose understand stage finished and waits for its gate card, with a comment wake held back."""
     team = await office.teams.create_team("Billing", jira_project_key="bil")
-    lan = await office.teams.create_user("Lan", telegram_id=111)
-    await office.teams.add_member(team.id, lan.id, ["ba"])
+    lan = person("Lan")
     ticket = await office.tickets.create("Export CSV", description="x")
 
     async def understand(ctx: TurnCtx) -> TurnResult:

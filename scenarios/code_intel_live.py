@@ -16,14 +16,14 @@ import time
 from pathlib import Path
 from typing import Any
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.run import TurnStatus
-from actoroffice.domain.work import ProjectAccess
-from actoroffice.runtimes.base import GateDecision, GateResult, TurnSpec
-from actoroffice.runtimes.kiro_acp import KiroAcpRuntime
-from actoroffice.tools.code_tools import CODE_TOOLS
-from actoroffice.tools.registry import BoundTool, ToolCtx
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.run import TurnStatus
+from mimions.domain.work import ProjectAccess
+from mimions.runtimes.base import GateDecision, GateResult, TurnSpec
+from mimions.runtimes.kiro_acp import KiroAcpRuntime
+from mimions.tools.code_tools import CODE_TOOLS
+from mimions.tools.registry import BoundTool, ToolCtx
 
 QUESTION = (
     "Trong repo này hàm `sync_tx` làm gì, và những hàm nào gọi nó (trực tiếp)? "
@@ -75,7 +75,7 @@ async def main() -> int:
     await office.open()
     failures: list[str] = []
     try:
-        project = await office.projects.create("actor-office", path=args.repo, access=ProjectAccess.READ_ONLY)
+        project = await office.projects.create("mimions", path=args.repo, access=ProjectAccess.READ_ONLY)
         ticket = await office.tickets.create("Thử code intelligence", project_id=project.id)
         ctx = ToolCtx(office, None, None, "run_live", ticket_id=ticket.id)  # type: ignore[arg-type]
 
@@ -95,13 +95,13 @@ async def main() -> int:
 
         checks = [
             ("code_search", {"query": "sync_tx", "limit": 3}, "def sync_tx"),
-            ("code_symbol", {"name": "SourceService.refresh"}, "Nguồn: actor-office:src/actoroffice/services/sources.py:"),
-            ("code_refs", {"symbol": "sync_tx", "direction": "callers"}, "actoroffice.services.tickets.TicketService"),
-            ("code_outline", {"path": "src/actoroffice/domain/stage.py"}, "[class] class StageTemplate"),
-            ("code_read", {"path": "src/actoroffice/domain/stage.py", "start": 17, "end": 21}, "class GatePolicy"),
+            ("code_symbol", {"name": "SourceService.refresh"}, "Nguồn: mimions:src/mimions/services/sources.py:"),
+            ("code_refs", {"symbol": "sync_tx", "direction": "callers"}, "mimions.services.tickets.TicketService"),
+            ("code_outline", {"path": "src/mimions/domain/stage.py"}, "[class] class StageTemplate"),
+            ("code_read", {"path": "src/mimions/domain/stage.py", "start": 17, "end": 21}, "class GatePolicy"),
             ("code_impact", {"targets": ["parse_refs"]}, "sync_tx"),
             ("code_pack", {"question": "gate approval roles fallback owner", "budget": 2500}, "Gói đọc ~"),
-            ("service_map", {}, "Service (1): actor-office"),
+            ("service_map", {}, "Service (1): mimions"),
         ]
         for i, (name, call_args, expect) in enumerate(checks, start=2):
             started = time.monotonic()
@@ -112,8 +112,8 @@ async def main() -> int:
             if not ok:
                 failures.append(name)
 
-        whole = len((Path(args.repo) / "src/actoroffice/domain/stage.py").read_text(encoding="utf-8")) // 4
-        outline = len(await tool("code_outline")({"path": "src/actoroffice/domain/stage.py"}, ctx)) // 4
+        whole = len((Path(args.repo) / "src/mimions/domain/stage.py").read_text(encoding="utf-8")) // 4
+        outline = len(await tool("code_outline")({"path": "src/mimions/domain/stage.py"}, ctx)) // 4
         say(f"\n== Đọc khung thay cho cả file: stage.py ~{whole} token → khung ~{outline} token ({outline * 100 // whole}%)")
 
         if args.kiro:

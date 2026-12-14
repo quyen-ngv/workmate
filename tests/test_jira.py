@@ -7,14 +7,14 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.work import InteractionKind
-from actoroffice.ports.docs import Issue
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.work import InteractionKind
+from mimions.ports.docs import Issue
 
 from .fake_adapters import FakeTracker, connect, install, uninstall
 from .fakes import FakeRuntime
-from .seed import seed_db
+from .seed import person, seed_db
 
 
 @pytest.fixture
@@ -31,8 +31,8 @@ async def office(tmp_path) -> AsyncIterator[Office]:
 
 async def approve_requirements(office: Office, ticket_id: int, by: str) -> None:
     ticket = await office.tickets.get(ticket_id)
-    await office.tickets.put_document(ticket.id, "requirements", "AC-1: Given x When y Then z", author="Copilot", base_revision=None)
-    await office.tickets.put_document(ticket.id, "dossier", "# Dossier", author="Copilot", base_revision=None)
+    await office.tickets.put_document(ticket.id, "requirements", "AC-1: Given x When y Then z", author="Mimions", base_revision=None)
+    await office.tickets.put_document(ticket.id, "dossier", "# Dossier", author="Mimions", base_revision=None)
     stage = await office.stages.stage_def(ticket)
     gate = await office.stages._open_gate(ticket, stage, "requirement", "xong", [], run_id=None)
     await office.answer(gate.id, {"approved": True}, by=by)
@@ -41,8 +41,7 @@ async def approve_requirements(office: Office, ticket_id: int, by: str) -> None:
 async def test_labelled_issues_become_staged_tickets_and_changes_are_mirrored(office: Office) -> None:
     await connect(office, "fake_tracker", write=True)
     team = await office.teams.create_team("Billing", jira_project_key="BIL")
-    lan = await office.teams.create_user("Lan", roles=[], email="lan@acme.vn")
-    await office.teams.add_member(team.id, lan.id, ["ba"])
+    lan = person("Lan")
     FakeTracker.add("BIL-7", "Hoàn tiền 30 ngày", "Khách muốn hoàn tiền.\n\nTrong 30 ngày.", ["ai"])
     FakeTracker.add("BIL-8", "So sánh cổng thanh toán", "plain text desc", ["ai", "ai-research"])
 
@@ -67,14 +66,13 @@ async def test_labelled_issues_become_staged_tickets_and_changes_are_mirrored(of
     assert [i for i in await office.interactions.pending(ticket_id=t7.id) if i.kind == InteractionKind.APPROVE_STAGE] == []
 
 
-async def test_the_owner_is_found_by_name_when_the_tracker_hides_the_email(office: Office) -> None:
+async def test_the_owner_is_the_reporter_name_or_else_the_email(office: Office) -> None:
     await connect(office, "fake_tracker")
     await office.teams.create_team("Billing", jira_project_key="BIL")
-    lan = await office.teams.create_user("Lan", roles=[], email="lan@acme.vn")
     FakeTracker.add("BIL-1", "Có tên", "x", ["ai"], reporter_email="", reporter_name="lan")
     FakeTracker.add("BIL-2", "Người lạ", "x", ["ai"], reporter_email="ai@khac.vn", reporter_name="Ai đó")
     one, two = [await office.tickets.get(key) for key in await office.jira.sync()]
-    assert one.owner_user_id == lan.id and two.owner_user_id is None
+    assert one.owner_user_id == "lan" and two.owner_user_id == "Ai đó"
 
 
 async def test_nothing_is_mirrored_without_a_tracker_and_a_connection_added_later_starts_it(office: Office) -> None:
@@ -110,9 +108,8 @@ async def test_each_team_is_mirrored_through_its_nearest_tracker(office: Office)
 
 async def test_a_read_only_tracker_mirrors_but_posts_nothing_back(office: Office) -> None:
     await connect(office, "fake_tracker")  # read-only
-    team = await office.teams.create_team("Billing", jira_project_key="BIL")
-    lan = await office.teams.create_user("Lan", roles=[], email="lan@acme.vn")
-    await office.teams.add_member(team.id, lan.id, ["ba"])
+    await office.teams.create_team("Billing", jira_project_key="BIL")
+    lan = person("Lan")
     FakeTracker.add("BIL-7", "Hoàn tiền", "x", ["ai"])
     (key,) = await office.jira.sync()
     ticket = await office.tickets.get(key)
@@ -124,9 +121,8 @@ async def test_a_read_only_tracker_mirrors_but_posts_nothing_back(office: Office
 async def test_a_description_that_only_changed_its_markup_is_not_a_requirement_change(office: Office) -> None:
     """An office that mirrored with the old client stored plain text; the adapter gives markdown."""
     await connect(office, "fake_tracker", write=True)
-    team = await office.teams.create_team("Billing", jira_project_key="BIL")
-    lan = await office.teams.create_user("Lan", roles=[], email="lan@acme.vn")
-    await office.teams.add_member(team.id, lan.id, ["ba"])
+    await office.teams.create_team("Billing", jira_project_key="BIL")
+    lan = person("Lan")
     FakeTracker.add("BIL-7", "Hoàn tiền", "Luật:\n- VIP 60 ngày\n- khác 30", ["ai"])
     (key,) = await office.jira.sync()
     ticket = await office.tickets.get(key)
@@ -143,7 +139,7 @@ async def test_jira_cloud_asks_for_the_reporter_and_fills_it() -> None:
 
     import httpx
 
-    from actoroffice.adapters.atlassian.jira_cloud import JiraCloud, JiraCloudConfig
+    from mimions.adapters.atlassian.jira_cloud import JiraCloud, JiraCloudConfig
 
     asked: list[list[str]] = []
 

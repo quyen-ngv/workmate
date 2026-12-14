@@ -6,19 +6,18 @@ from typing import Any
 
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.channels import tg_format as fmt
-from actoroffice.domain.errors import PolicyDenied
-from actoroffice.domain.ids import new_id
-from actoroffice.domain.run import Run, RunKind
-from actoroffice.domain.stage import StageRun, default_templates
-from actoroffice.domain.work import Interaction, InteractionKind, InteractionStatus, TicketStatus
-from actoroffice.engine import prompt_pack
-from actoroffice.engine.executor import TICKET_TOOLS
-from actoroffice.services.proposals import parse_drop
-from actoroffice.tools.chat_tools import CHAT_TOOLS
-from actoroffice.tools.proposal_tools import propose_tickets
-from actoroffice.tools.registry import ToolCtx, ToolError
+from mimions.app import Office
+from mimions.channels import tg_format as fmt
+from mimions.domain.ids import new_id
+from mimions.domain.run import Run, RunKind
+from mimions.domain.stage import StageRun, default_templates
+from mimions.domain.work import Interaction, InteractionKind, InteractionStatus, TicketStatus
+from mimions.engine import prompt_pack
+from mimions.engine.executor import TICKET_TOOLS
+from mimions.services.proposals import parse_drop
+from mimions.tools.chat_tools import CHAT_TOOLS
+from mimions.tools.proposal_tools import propose_tickets
+from mimions.tools.registry import ToolCtx, ToolError
 
 from .test_telegram import GROUP, bind, bot, office, tg_message, until  # noqa: F401  (fixtures)
 
@@ -151,7 +150,7 @@ async def test_ac4_run_now_dependent_blocked_then_unblocked(office: Office) -> N
     await office.db.execute("DELETE FROM wake_requests WHERE ticket_id = ?", (t2.id,))
     run_id = new_id("run")
     await office.tickets.checkout(t1.id, ai.id, run_id)
-    await office.tickets.transition(t1.id, S.DONE, by="Copilot", run_id=run_id)
+    await office.tickets.transition(t1.id, S.DONE, by="Mimions", run_id=run_id)
     assert (await office.tickets.get(t2.id)).status == S.TODO
     assert await office.wakes.pending_for(ai.id, t2.id) is not None
 
@@ -194,7 +193,7 @@ async def test_ac7_drop_all_from_ticket_comments_on_source(office: Office) -> No
 
 
 async def test_ac3_failed_start_leaves_ticket_in_backlog(office: Office, monkeypatch) -> None:
-    from actoroffice.services.stages import StageError
+    from mimions.services.stages import StageError
 
     async def broken(*_a: Any, **_k: Any) -> Any:
         raise StageError("không có mẫu")
@@ -240,39 +239,16 @@ async def test_ac9_failed_item_still_records_created_and_audit(office: Office, m
     assert any("Đã tạo 2 ticket" in m.body for m in await office.chat.messages(dm))
 
 
-# ---- AC-8, AC-9: who approves, audit ---------------------------------------------------------------------
+# ---- AC-8, AC-9: anyone approves, audit ---------------------------------------------------------------------
 
 
-async def test_ac8_dev_cannot_approve(office: Office) -> None:
+async def test_ac8_anyone_approves_and_is_recorded(office: Office) -> None:
     team = await office.teams.create_team("Billing")
-    dev = await office.teams.create_user("Minh", telegram_id=222)
-    lead = await office.teams.create_user("Lan", telegram_id=111)
-    await office.teams.add_member(team.id, dev.id, ["dev"])
-    await office.teams.add_member(team.id, lead.id, ["lead"])
     card, _source = await propose_from_ticket(office, team_id=team.id)
     before = await count_tickets(office)
-    with pytest.raises(PolicyDenied) as err:
-        await office.answer(card.id, {"approved": True}, by=dev.id)
-    assert err.value.code == 403
-    with pytest.raises(PolicyDenied):
-        await office.answer(card.id, {"approved": False}, by=dev.id)
-    assert (await office.interactions.get(card.id)).status == InteractionStatus.PENDING
-    assert await count_tickets(office) == before
-    await office.answer(card.id, {"approved": True}, by=lead.id)
+    await office.answer(card.id, {"approved": True}, by="Minh")  # never registered
     assert await count_tickets(office) == before + 3
-
-
-async def test_ac8_chat_card_needs_owner_or_lead_in_some_team(office: Office) -> None:
-    team = await office.teams.create_team("Billing")
-    dev = await office.teams.create_user("Minh")
-    lead = await office.teams.create_user("Lan")
-    await office.teams.add_member(team.id, dev.id, ["dev"])
-    await office.teams.add_member(team.id, lead.id, ["lead"])
-    card, _dm = await propose_from_chat(office)
-    with pytest.raises(PolicyDenied):
-        await office.answer(card.id, {"approved": True}, by=dev.id)
-    assert (await office.interactions.get(card.id)).status == InteractionStatus.PENDING
-    await office.answer(card.id, {"approved": False}, by=lead.id)  # A-1: a lead of any team decides a chat card
+    assert (await office.interactions.get(card.id)).resolved_by == "Minh"
 
 
 async def audit(office: Office) -> list[dict[str, Any]]:
@@ -287,7 +263,7 @@ async def test_ac9_audit_propose_approve_drop(office: Office) -> None:
     await office.answer(card.id, {"approved": True, "drop": [3]}, by="user")
     keys = (await office.interactions.get(card.id)).response["created"]
     proposed, approved = await audit(office)
-    assert proposed == {"outcome": "proposed", "target": card.id, "by": "Copilot", "source": source.key, "count": 3}
+    assert proposed == {"outcome": "proposed", "target": card.id, "by": "Mimions", "source": source.key, "count": 3}
     assert approved == {"outcome": "approved", "target": card.id, "by": "user", "created": keys, "dropped": [3]}
     card2, _dm = await propose_from_chat(office)
     await office.answer(card2.id, {"approved": False}, by="user")
@@ -303,7 +279,7 @@ def test_ac12_tg_card_fits_and_buttons() -> None:
         {"n": n, "title": f"Việc số {n} " + "x" * 200, "why": "lý do " * 60, "workflow": "code", "run_now": n == 1, "depends_on": [n - 1] if n > 1 else []}
         for n in range(1, 21)
     ]
-    item = {"id": "ix_1", "kind": "propose_tickets", "payload": {"items": items, "proposed_by": "Copilot", "source_ticket": "SI-9"}}
+    item = {"id": "ix_1", "kind": "propose_tickets", "payload": {"items": items, "proposed_by": "Mimions", "source_ticket": "SI-9"}}
     text, rows = fmt.card(item)
     assert len(text) < fmt.LIMIT
     assert "1. <b>Việc số 1" in text and "chạy ngay" in text and "backlog" in text and "sau 1" in text
@@ -339,22 +315,21 @@ async def test_ac12_tg_reply_drop_numbers(office: Office, bot) -> None:
 
 
 def _produce_prompt(template_name: str) -> str:
-    from actoroffice.domain.org import Actor
-    from actoroffice.domain.run import WakeRequest, WakeSource
-    from actoroffice.domain.work import Ticket
+    from mimions.domain.org import Actor
+    from mimions.domain.run import WakeRequest, WakeSource
+    from mimions.domain.work import Ticket
 
     template = default_templates()[template_name]
     stage = template.stage("produce")
     assert stage is not None
     return prompt_pack.build(
-        actor=Actor(id="copilot", position_id="ai-engineer", name="Copilot"),
+        actor=Actor(id="copilot", position_id="ai-engineer", name="Mimions"),
         ticket=Ticket(id=1, key="SI-24", title="t"),
         template=template,
         stage=stage,
         stage_run=StageRun(id=1, ticket_id=1, stage="produce", attempt=1, started_at=""),
         language="Vietnamese",
         team_name=None,
-        people=[],
         project_line="",
         dossier="",
         guidelines=[],

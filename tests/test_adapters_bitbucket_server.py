@@ -13,15 +13,17 @@ from typing import Any
 import httpx
 import pytest
 
-from actoroffice.adapters import registry
-from actoroffice.adapters.bitbucket_server import BitbucketServer, BitbucketServerConfig
-from actoroffice.ports.code import ChangedFile, CloneAuth, RepoRef
-from actoroffice.ports.connection import Capability, ConnectionSpec, ConnectorError, Scope
-from actoroffice.services.atlassian import ConnectedCodeHost, parse_pr
-from actoroffice.services.webhooks import _same_repo
+from mimions.adapters import registry
+from mimions.adapters.bitbucket_server import BitbucketServer, BitbucketServerConfig
+from mimions.ports.code import ChangedFile, CloneAuth, RepoRef
+from mimions.ports.connection import Capability, ConnectionSpec, ConnectorError
+from mimions.services.atlassian import ConnectedCodeHost, parse_pr
+from mimions.services.codeintel import Repo
+from mimions.services.webhooks import _same_repo
 
 from .test_codeintel import PY_REPO
 from .test_docweb import web  # noqa: F401  (fixture)
+from .test_web import HEADERS
 
 BASE = "https://gits.acme.test"
 REST = "/rest/api/1.0"
@@ -701,7 +703,7 @@ def test_the_office_indexes_a_repository_through_the_api_when_cloning_is_off(web
         async def go():
             spec = ConnectionSpec(id="tcbs", use="bitbucket_server", scope=f"team:{team.id}", config={"base_url": BASE, "projects": ["SHOP"], "clone": False})
             await office.connections.save(spec, secret={"token": TOKEN})
-            repo = await office.codeintel.remote_repo("SHOP/shop", Scope(team_id=team.id))
+            repo = Repo("tcbs/shop/shop", None, team.id, None, "main", RepoRef(connection="tcbs", slug="SHOP/shop"))
             state = await office.codeintel.index(repo)
             hits = office.codeintel.query.search("LimitService", [repo.slug])
             piece = await office.codeintel.read(repo, "src/shop/limits.py", lines=(3, 3))
@@ -710,14 +712,14 @@ def test_the_office_indexes_a_repository_through_the_api_when_cloning_is_off(web
             server.branches["main"] = "c2"
             server.requests.clear()
             again = await office.codeintel.index(repo)
-            return repo, state, hits, piece, first, again, [r.slug for r in await office.codeintel.all_repos()]
+            return state, hits, piece, first, again
 
-        repo, state, hits, piece, first, again, swept = c.portal.call(go)
+        state, hits, piece, first, again = c.portal.call(go)
         assert state.state == "ready" and state.indexed_commit == "c1" and state.files >= 4 and hits and hits[0].path == "src/shop/limits.py"
         assert "MAX_PER_DAY = 5" in piece["text"] and piece["commit"] == "c1"
         assert again.state == "ready" and again.indexed_commit == "c2"
         assert [p.rpartition("/raw/")[2] for p in server.paths("/raw/")] == ["src/shop/limits.py"], "only the file that changed is read again"
-        assert first > 1 and repo.slug == "tcbs/shop/shop" and repo.slug in swept
+        assert first > 1
         assert not (office.settings.data_dir / "repos").exists(), "nothing was cloned"
     finally:
         registry.unregister("bitbucket_server")
@@ -732,7 +734,7 @@ def test_a_signed_push_from_bitbucket_server_brings_the_project_index_up_to_date
         await office.projects.configure(project.id, repo_url="https://gits.tcbs.com.vn/projects/SHOP/repos/shop/browse")
 
     c.portal.call(connect)
-    assert c.get(f"/api/map?team={team.id}").status_code == 200  # indexed once
+    assert c.post(f"/api/index/refresh?team={team.id}", headers=HEADERS).status_code == 200  # indexed once
     body = json.dumps({"eventKey": "repo:refs_changed", "repository": repository("SHOP", "shop"), "changes": [change("refs/heads/main", "a" * 40)]}).encode()
     headers = {"X-Event-Key": "repo:refs_changed", "X-Hub-Signature": signed(body), "Content-Type": "application/json", "Host": "office.acme.test"}
     answer = c.post("/hooks/tcbs", content=body, headers=headers)

@@ -12,16 +12,16 @@ from types import SimpleNamespace
 
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.dossier import parse_dossier, render_dossier
-from actoroffice.domain.stage import default_templates
-from actoroffice.domain.work import Project, ProjectAccess, Ticket
-from actoroffice.services.checks import CheckResult
-from actoroffice.tools.stage_tools import dossier_update
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.dossier import parse_dossier, render_dossier
+from mimions.domain.stage import default_templates
+from mimions.domain.work import Project, ProjectAccess, Ticket
+from mimions.services.checks import CheckResult
+from mimions.tools.stage_tools import dossier_update
 
 from .fakes import FakeRuntime
-from .seed import seed_db
+from .seed import install_positions, seed_db
 from .test_prompt_pack import _prompt
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
@@ -36,7 +36,7 @@ async def office(tmp_path) -> AsyncIterator[Office]:
     o = Office(Settings(data_dir=tmp_path / "home", approval_wait_s=0.05), runtime=FakeRuntime(scripts=[]))
     seed_db(o.settings.db_path)
     await o.open()
-    await o.install_default_positions(skills=False)
+    await install_positions(o)
     yield o
     await o.close()
 
@@ -226,7 +226,7 @@ def test_ac7_main_synced_first_in_build() -> None:
 
 async def test_ac8_comment_and_dossier_line(office: Office, tmp_path: Path) -> None:
     ticket, _project, repo, ws = await at_build(office, tmp_path)
-    await office.tickets.put_document(ticket.id, "dossier", render_dossier({"tests": "pytest tests/test_leave.py"}), author="Copilot", base_revision=None)
+    await office.tickets.put_document(ticket.id, "dossier", render_dossier({"tests": "pytest tests/test_leave.py"}), author="Mimions", base_revision=None)
     main_tip = commit(repo, {"holiday.py": "y = 2\n"}, "holiday on main")
 
     result = await synced(office, ticket, ws)
@@ -259,7 +259,7 @@ async def test_ac10_dossier_update_keeps_line(office: Office, tmp_path: Path) ->
     ticket, _project, repo, ws = await at_build(office, tmp_path)
     tip = commit(repo, {"holiday.py": "y = 2\n"}, "holiday on main")
     assert (await synced(office, ticket, ws)).status == "passed"
-    ctx = SimpleNamespace(office=office, ticket_id=ticket.id, actor=SimpleNamespace(name="Copilot"))
+    ctx = SimpleNamespace(office=office, ticket_id=ticket.id, actor=SimpleNamespace(name="Mimions"))
 
     await dossier_update({"section": "tests", "body": "12 test mới, ruff sạch", "sources": ["tests/test_leave.py"]}, ctx)  # type: ignore[arg-type]
 

@@ -1,4 +1,4 @@
-"""Team mode on Telegram: people are recognised by Telegram id, cards check roles, tickets get their own topic."""
+"""Team mode on Telegram: nobody registers, anyone in the group acts under their Telegram name, tickets get their own topic."""
 
 from __future__ import annotations
 
@@ -8,22 +8,23 @@ from typing import Any
 
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.channels.telegram import TelegramBridge
-from actoroffice.config import Settings
-from actoroffice.domain.work import InteractionKind
+from mimions.app import Office
+from mimions.channels.telegram import TelegramBridge
+from mimions.config import Settings
+from mimions.domain.work import InteractionKind
 
 from .fakes import FakeRuntime
 from .seed import seed_db
 from .test_telegram import GROUP, FakeBot
 
 LAN, MINH, STRANGER = 111, 222, 999
+NAMES = {LAN: {"first_name": "Lan"}, MINH: {"first_name": "Minh", "last_name": "Trần"}, STRANGER: {"username": "bao_ngo"}}
 
 
 def msg(text: str, sender: int, thread: int | None = None, *, reply_to: dict[str, Any] | None = None) -> dict[str, Any]:
     m: dict[str, Any] = {
         "message_id": 9000 + sender,
-        "from": {"id": sender, "is_bot": False, "first_name": str(sender)},
+        "from": {"id": sender, "is_bot": False, **NAMES.get(sender, {"first_name": str(sender)})},
         "chat": {"id": GROUP, "type": "supergroup", "is_forum": True},
         "text": text,
     }
@@ -37,7 +38,7 @@ def msg(text: str, sender: int, thread: int | None = None, *, reply_to: dict[str
 def press(data: str, sender: int, thread: int | None = None) -> dict[str, Any]:
     return {
         "update_id": 2,
-        "callback_query": {"id": f"cb{sender}", "data": data, "from": {"id": sender}, "message": {"chat": {"id": GROUP}, "message_thread_id": thread}},
+        "callback_query": {"id": f"cb{sender}", "data": data, "from": {"id": sender, **NAMES.get(sender, {})}, "message": {"chat": {"id": GROUP}, "message_thread_id": thread}},
     }
 
 
@@ -70,39 +71,38 @@ def answers(bot: FakeBot) -> list[str]:
     return [p.get("text", "") for p in bot.sent("answerCallbackQuery")]
 
 
-async def test_people_register_and_cards_check_roles(office: Office, bot: FakeBot) -> None:
-    team = await office.teams.create_team("Billing")
+async def test_anyone_in_the_group_answers_under_their_telegram_name(office: Office, bot: FakeBot) -> None:
     tg = office.telegram
-    await tg.handle_update(msg("/adduser Lan ba", LAN))  # the first person registers themself and becomes admin
-    lan = await office.teams.user_by_telegram(LAN)
-    assert lan and set(lan.default_roles) == {"ba", "admin"}
-    assert [m.user.name for m in await office.teams.members(team.id)] == ["Lan"]
-    await tg.handle_update(msg("/adduser Minh dev", LAN, reply_to={"message_id": 5, "from": {"id": MINH, "is_bot": False}}))
-    assert (await office.teams.user_by_telegram(MINH)).name == "Minh"
-
-    # a stranger is told how to join and cannot press buttons
-    await tg.handle_update(msg("xin chào", STRANGER, 5))
-    assert any("chưa được đăng ký" in p["text"] for p in bot.sent())
-
     ticket = await office.tickets.create("Hoàn tiền", description="x")
-    await office.db.execute("UPDATE tickets SET team_id = ?, stage = 'understand', stage_template = 'code' WHERE id = ?", (team.id, ticket.id))
+    await office.db.execute("UPDATE tickets SET stage = 'understand', stage_template = 'code' WHERE id = ?", (ticket.id,))
     item = await office.interactions.create(
-        InteractionKind.QUESTION, {"question": "VIP?", "options": ["Có", "Không"], "recommended": "Có", "roles": ["ba"], "roles_label": "BA", "asked_by": "Copilot"}, ticket_id=ticket.id
+        InteractionKind.QUESTION, {"question": "VIP?", "options": ["Có", "Không"], "recommended": "Có", "asked_by": "Mimions"}, ticket_id=ticket.id
     )
-    await tg.handle_update(press(f"i:{item.id}:o0", STRANGER))
-    await tg.handle_update(press(f"i:{item.id}:o0", MINH))
-    assert (await office.interactions.get(item.id)).status.value == "pending"
-    assert any("BA" in a for a in answers(bot))
-    await tg.handle_update(press(f"i:{item.id}:o0", LAN))
+    await tg.handle_update(press(f"i:{item.id}:o0", STRANGER))  # never registered: their @username is their name
     resolved = await office.interactions.get(item.id)
-    assert resolved.status.value == "answered" and resolved.response == {"answer": "Có", "answered_by": "Lan"}
+    assert resolved.status.value == "answered" and resolved.response == {"answer": "Có", "answered_by": "@bao_ngo"}
+    assert resolved.resolved_by == "@bao_ngo"
+    assert not any("đăng ký" in p.get("text", "") for p in bot.sent()), "nobody is asked to register"
+
+
+async def test_a_gate_approved_on_telegram_keeps_the_display_name(office: Office, bot: FakeBot) -> None:
+    tg = office.telegram
+    await tg.handle_update(msg("/task research So sánh 3 cổng thanh toán", LAN))
+    ticket = (await office.tickets.list(limit=1))[0]
+    assert ticket.owner_user_id == "Lan", "who asked is their Telegram name"
+    await office.tickets.put_document(ticket.id, "requirements", "AC-1: Given a When b Then c", author="Mimions", base_revision=None)
+    await office.tickets.put_document(ticket.id, "dossier", "# Dossier", author="Mimions", base_revision=None)
+    stage = await office.stages.stage_def(await office.tickets.get(ticket.id))
+    gate = await office.stages._open_gate(await office.tickets.get(ticket.id), stage, "requirement", "xong", [], run_id=None)
+
+    await tg.handle_update(press(f"i:{gate.id}:y", MINH))
+    resolved = await office.interactions.get(gate.id)
+    assert resolved.status.value == "answered" and resolved.response["approved"] is True
+    assert resolved.resolved_by == "Minh Trần" and resolved.response["by_name"] == "Minh Trần" and resolved.response["at"]
 
 
 async def test_task_command_opens_a_ticket_topic_and_gate_reply_sends_it_back(office: Office, bot: FakeBot) -> None:
-    team = await office.teams.create_team("Billing")
     tg = office.telegram
-    await tg.handle_update(msg("/adduser Lan ba", LAN))
-    await office.teams.add_member(team.id, (await office.teams.user_by_telegram(LAN)).id, ["ba", "owner"])
     await tg.handle_update(msg("/task research So sánh 3 cổng thanh toán", LAN))
     ticket = (await office.tickets.list(limit=1))[0]
     assert ticket.stage == "understand" and ticket.stage_template == "research" and ticket.owner_user_id
@@ -120,8 +120,8 @@ async def test_task_command_opens_a_ticket_topic_and_gate_reply_sends_it_back(of
     assert any("Giai đoạn" in p["text"] and ticket.key in p["text"] for p in bot.sent())
 
     # a gate card; a plain reply is a remark on the ticket, "trả lại: …" sends the stage back with the note
-    await office.tickets.put_document(ticket.id, "requirements", "AC-1: Given a When b Then c", author="Copilot", base_revision=None)
-    await office.tickets.put_document(ticket.id, "dossier", "# Dossier", author="Copilot", base_revision=None)
+    await office.tickets.put_document(ticket.id, "requirements", "AC-1: Given a When b Then c", author="Mimions", base_revision=None)
+    await office.tickets.put_document(ticket.id, "dossier", "# Dossier", author="Mimions", base_revision=None)
     stage = await office.stages.stage_def(await office.tickets.get(ticket.id))
     gate = await office.stages._open_gate(await office.tickets.get(ticket.id), stage, "requirement", "xong", [], run_id=None)
     card = None
@@ -131,7 +131,7 @@ async def test_task_command_opens_a_ticket_topic_and_gate_reply_sends_it_back(of
             break
         await asyncio.sleep(0.02)
     assert card, "the gate card was posted in the ticket topic"
-    card_text = next(p["text"] for p in bot.sent() if "cần Lan duyệt" in p["text"])
+    card_text = next(p["text"] for p in bot.sent() if "cần duyệt" in p["text"])
     assert "Reply tin này để hỏi hoặc góp ý (không trả lại)" in card_text and "requirements bản 1" in card_text
 
     await tg.handle_update(msg("AC-1 có tính phí quốc tế không?", LAN, thread, reply_to={"message_id": card["message_id"]}))
@@ -149,15 +149,12 @@ async def test_task_command_opens_a_ticket_topic_and_gate_reply_sends_it_back(of
 
 
 async def test_reject_button_asks_for_the_reason_first(office: Office, bot: FakeBot) -> None:
-    team = await office.teams.create_team("Billing")
     tg = office.telegram
-    await tg.handle_update(msg("/adduser Lan ba", LAN))
-    await office.teams.add_member(team.id, (await office.teams.user_by_telegram(LAN)).id, ["ba", "owner"])
     await tg.handle_update(msg("/task research So sánh 3 cổng thanh toán", LAN))
     ticket = (await office.tickets.list(limit=1))[0]
     thread = await tg.topic_for(ticket.origin_conversation_id)
-    await office.tickets.put_document(ticket.id, "requirements", "AC-1: Given a When b Then c", author="Copilot", base_revision=None)
-    await office.tickets.put_document(ticket.id, "dossier", "# Dossier", author="Copilot", base_revision=None)
+    await office.tickets.put_document(ticket.id, "requirements", "AC-1: Given a When b Then c", author="Mimions", base_revision=None)
+    await office.tickets.put_document(ticket.id, "dossier", "# Dossier", author="Mimions", base_revision=None)
     stage = await office.stages.stage_def(await office.tickets.get(ticket.id))
     gate = await office.stages._open_gate(await office.tickets.get(ticket.id), stage, "requirement", "xong", [], run_id=None)
 

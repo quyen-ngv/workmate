@@ -1,4 +1,4 @@
-"""`actoroffice connections …` and the network part of `actoroffice doctor`, with adapters that reach nothing."""
+"""`mimions connections …` and the network part of `mimions doctor`, with adapters that reach nothing."""
 
 from __future__ import annotations
 
@@ -12,16 +12,17 @@ import httpx
 import pytest
 from pydantic import BaseModel, Field
 
-from actoroffice import cli_connections
-from actoroffice.__main__ import build_parser
-from actoroffice.adapters import registry
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.work import ProjectAccess
-from actoroffice.ports.code import CloneAuth, RepoRef
-from actoroffice.ports.connection import Capability, ConnectionSpec, Health
-from actoroffice.services import doctor
+from mimions import cli_connections, cli_team
+from mimions.__main__ import build_parser
+from mimions.adapters import registry
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.work import ProjectAccess
+from mimions.ports.code import CloneAuth, RepoRef
+from mimions.ports.connection import Capability, ConnectionSpec, Health
+from mimions.services import doctor
 
+from .fake_adapters import connect, install, uninstall
 from .seed import seed_db
 
 TOKEN = "s3cr3t-token-9f2c"
@@ -131,13 +132,13 @@ async def test_cli_refuses_what_is_wrong_and_takes_no_secret_from_argv(office: O
             parser.parse_args(["connections", "add", "x", "--use", "cli_host", flag, TOKEN])
     capsys.readouterr()
     for argv, said in (
-        (("add", "x"), "Cách dùng: actoroffice connections add"),
+        (("add", "x"), "Cách dùng: mimions connections add"),
         (("add", "x", "--use", "cli_host", "--config", "{not json"), "--config phải là JSON"),
         (("add", "x", "--use", "nothing_like_this"), "không có adapter tên"),
         (("add", "Bad Id", "--use", "cli_host"), "id của kết nối"),
         (("test", "missing"), "Không có kết nối 'missing'"),
         (("remove", "missing"), "Không có kết nối 'missing'"),
-        (("test",), "Cách dùng: actoroffice connections test <id>"),
+        (("test",), "Cách dùng: mimions connections test <id>"),
     ):
         with pytest.raises(SystemExit) as stopped:
             await cli_connections.cmd_connections(office, args(*argv))
@@ -218,7 +219,7 @@ async def test_doctor_names_a_certificate_error_and_goes_on(office: Office, monk
 
 
 async def test_doctor_survives_a_check_that_raises_and_says_which_trust(office: Office, tmp_path, monkeypatch) -> None:
-    from actoroffice.core import http as office_http
+    from mimions.core import http as office_http
 
     await office.connections.save(ConnectionSpec(id="git-main", use="cli_host"), secret={"token": TOKEN})
 
@@ -248,3 +249,26 @@ async def test_doctor_checks_the_ai_cli(office: Office) -> None:
     assert "✓ AI CLI (kiro-cli): có ở /opt/kiro-cli, đã đăng nhập" in await report(office, "ok", run=run)
     assert "✗ AI CLI (kiro-cli): có ở /opt/kiro-cli nhưng chưa đăng nhập. Chạy `kiro-cli login`" in await report(office, "ok", run=run)
     assert calls == [["/opt/kiro-cli", "whoami"]] * 2
+
+
+async def test_jira_sync_from_the_cli_needs_a_tracker_connection(tmp_path, capsys) -> None:
+    from mimions.domain.errors import OfficeError
+
+    from .fake_adapters import FakeTracker
+
+    office = Office(Settings(data_dir=tmp_path / "home"))
+    seed_db(office.settings.db_path)
+    await office.open()
+    install()
+    try:
+        args = build_parser().parse_args(["jira", "sync"])
+        with pytest.raises(OfficeError, match="Chưa có kết nối Jira nào"):
+            await cli_team.cmd_jira(office, args)
+        await connect(office, "fake_tracker")
+        await office.teams.create_team("Billing", jira_project_key="BIL")
+        FakeTracker.add("BIL-7", "Hoàn tiền", "x", ["ai"])
+        await cli_team.cmd_jira(office, args)
+        assert "Đã đồng bộ: 1 ticket mới" in capsys.readouterr().out
+    finally:
+        uninstall()
+        await office.close()

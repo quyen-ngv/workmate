@@ -6,13 +6,13 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.errors import NotFound, OfficeError
-from actoroffice.domain.knowledge import MemoryKind, MemoryScope, SkillRef, SkillScope
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.errors import NotFound, OfficeError
+from mimions.domain.knowledge import MemoryKind, MemoryScope, SkillRef, SkillScope
 
 from .fakes import FakeRuntime, TurnCtx
-from .seed import seed_db
+from .seed import install_positions, seed_db
 
 
 @pytest.fixture
@@ -25,7 +25,7 @@ async def office(tmp_path, runtime) -> AsyncIterator[Office]:
     o = Office(Settings(data_dir=tmp_path / "home", approval_wait_s=0.05), runtime=runtime)
     seed_db(o.settings.db_path)
     await o.open()
-    await o.install_default_positions(skills=False)
+    await install_positions(o)
     await o.start_notifier()
     yield o
     await o.close()
@@ -92,8 +92,8 @@ async def _noop() -> None:
 
 
 async def test_memory_from_chat_is_announced_in_that_chat(office, runtime, tmp_path):
-    from actoroffice.domain.run import TurnResult, TurnStatus
-    from actoroffice.domain.work import ProjectAccess
+    from mimions.domain.run import TurnResult, TurnStatus
+    from mimions.domain.work import ProjectAccess
 
     folder = tmp_path / "goroute"
     folder.mkdir()
@@ -169,8 +169,8 @@ async def test_actor_creates_own_skill_via_tool(office, runtime):
 
 
 async def test_memory_compaction_merges_and_keeps_pinned(office, runtime):
-    from actoroffice.domain.run import TurnResult, TurnStatus
-    from actoroffice.engine.compaction import compact_memories
+    from mimions.domain.run import TurnResult, TurnStatus
+    from mimions.engine.compaction import compact_memories
 
     minh = await hire(office, "dev", "Minh")
     ids = []

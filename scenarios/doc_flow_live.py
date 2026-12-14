@@ -13,10 +13,11 @@ import shutil
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.work import InteractionKind, ProjectAccess
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.work import InteractionKind, ProjectAccess
 
 TITLE = "Cho phép mỗi team chọn giai đoạn nào bắt buộc đọc nguồn"
 DESCRIPTION = (
@@ -39,9 +40,8 @@ async def main(home: Path, repo: Path, model: str, minutes: float) -> int:
     failures: list[str] = []
     try:
         team = await office.teams.create_team("Office")
-        lan = await office.teams.create_user("Lan")
-        await office.teams.add_member(team.id, lan.id, ["ba"])
-        project = await office.projects.create("actor-office", path=str(repo), access=ProjectAccess.READ_ONLY)
+        lan = SimpleNamespace(id="Lan", name="Lan")  # a person is a name
+        project = await office.projects.create("mimions", path=str(repo), access=ProjectAccess.READ_ONLY)
         await office.projects.configure(project.id, team_id=team.id)
         epic = await office.tickets.create(TITLE, description=DESCRIPTION, project_id=project.id)
         epic = await office.stages.start(epic.id, template="epic", by="user", team_id=team.id, owner_user_id=lan.id)

@@ -12,8 +12,9 @@ import shutil
 import subprocess
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
-from actoroffice.store import Database
+from mimions.store import Database
 
 IDENT = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
 
@@ -102,3 +103,20 @@ def copy_repo(dest: Path, files: dict[str, str] | None = None, message: str = "i
     """Copy of the template repo with `files` committed: same as `build_repo(dest, files, message)`, without git calls."""
     shutil.copytree(template_repo(files, message), dest)
     return dest
+
+
+async def install_positions(office) -> None:
+    """The positions the multi-actor engine tests hire into (tests/positions/*.yaml; the product ships only the engineer)."""
+    from mimions.app import position_template
+    from mimions.domain.ids import new_id
+    from mimions.domain.org import Position
+
+    for item in sorted((Path(__file__).parent / "positions").glob("*.yaml")):
+        data = position_template(item.read_text(encoding="utf-8"))
+        if await office.org.find_position(data["name"]) is None:
+            await office.org.create_position(Position(id=new_id("pos"), **data))
+
+
+def person(name: str) -> SimpleNamespace:
+    """Someone who acts in a test: nobody is registered any more, a person is just their name (`id` == `name`)."""
+    return SimpleNamespace(id=name, name=name)

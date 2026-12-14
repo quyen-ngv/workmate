@@ -7,15 +7,15 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
-from actoroffice.app import Office
-from actoroffice.domain.ids import new_id
-from actoroffice.domain.org import Actor
-from actoroffice.domain.run import Run, RunKind, WakeRequest, WakeSource
-from actoroffice.domain.stage import StageRun, default_templates
-from actoroffice.engine import prompt_pack
-from actoroffice.services import doccontext
-from actoroffice.services.doccontext import DocContext, glossary, is_name, numbers_of
-from actoroffice.services.docflow import pack_templates
+from mimions.app import Office
+from mimions.domain.ids import new_id
+from mimions.domain.org import Actor
+from mimions.domain.run import Run, RunKind, WakeRequest, WakeSource
+from mimions.domain.stage import StageRun, default_templates
+from mimions.engine import prompt_pack
+from mimions.services import doccontext
+from mimions.services.doccontext import DocContext, glossary, is_name, numbers_of
+from mimions.services.docflow import pack_templates
 
 from .test_docflow import analysis, breakdown, design, designed, office, put, runtime, setup, spec  # noqa: F401  (fixtures)
 
@@ -82,7 +82,6 @@ async def test_the_context_block_says_where_the_ticket_sits_and_what_is_settled(
     sibling = await office.tickets.create("Lý do từ chối", project_id=epic.project_id, parent_id=epic.id)
     await office.db.execute("UPDATE tickets SET stage_template = 'task-spec', stage = 'design', team_id = ? WHERE id = ?", (team.id, sibling.id))
     sibling = await office.tickets.get(sibling.id)
-    await office.teams.set_participant(sibling.id, minh.id, ["dev"])
     await put(office, sibling, "spec", spec(epic.key, "T-2"))
     await put(office, sibling, "design", design(sibling.key, epic.key))
     await office.docs.check(sibling)  # pins what its design cites
@@ -99,7 +98,7 @@ async def test_the_context_block_says_where_the_ticket_sits_and_what_is_settled(
     assert "## This ticket's `spec` rev 1 (approved), in full: you do not need to doc_get it again" in block and "AC-1.2 (từ chối)" in block
     assert f"- Parent: {epic.key} — Nâng hạn mức hoàn tiền" in block and "- This ticket is item T-1 of that breakdown." in block
     assert "breakdown says: Sau T-1 mới làm được T-2." in block
-    assert f"{sibling.key} · Lý do từ chối" in block and "assigned to Minh" in block and "`design` rev 1 (not approved)" in block
+    assert f"{sibling.key} · Lý do từ chối" in block and "`design` rev 1 (not approved)" in block
     assert f'## Outline of {epic.key} `analysis` rev 1 (approved): headings and items only; the text is in doc_get(ticket="{epic.key}", key="analysis")' in block
     assert "- Hiện trạng: F-1 Hạn mức hiện là 5 lần mỗi ngày" in block and "REQ-1 Hạn mức hoàn tiền mỗi ngày là 9" in block
     assert "## Điều đã chốt" in block and f"- {epic.key}/Q-1: Khách VIP có hạn mức riêng không? → Không, dùng chung." in block
@@ -211,8 +210,8 @@ async def test_a_design_names_what_depends_on_the_code_it_changes(office: Office
 
 def build(stage, ticket, *, template, context: str = "", redo: str = "", reasons: list[dict] | None = None) -> prompt_pack.StagePrompt:
     return prompt_pack.build(
-        actor=Actor(id="copilot", position_id="ai-engineer", name="Copilot"), ticket=ticket, template=template, stage=stage,
-        stage_run=StageRun(id=1, ticket_id=ticket.id, stage=stage.id, attempt=2, started_at=""), language="Vietnamese", team_name=None, people=[],
+        actor=Actor(id="copilot", position_id="ai-engineer", name="Mimions"), ticket=ticket, template=template, stage=stage,
+        stage_run=StageRun(id=1, ticket_id=ticket.id, stage=stage.id, attempt=2, started_at=""), language="Vietnamese", team_name=None,
         project_line="", dossier="", guidelines=[], memories=[], skills=[],
         wake=WakeRequest(id=1, actor_id="copilot", source=WakeSource.MANUAL, payload={"reasons": reasons or []}), resumed=False, answered=[],
         new_comments=[], changes=[], context=context, redo=redo,

@@ -15,7 +15,7 @@ wheels/
 .cov/
 
 # Local data and secrets
-.actoroffice/
+.mimions/
 .env
 *.pem
 *.db

@@ -12,16 +12,16 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.org import Position, PositionPolicy
-from actoroffice.domain.run import TurnResult, TurnStatus
-from actoroffice.domain.team import McpServer, TeamSettings, check_mcp_name, validation_text
-from actoroffice.runtimes.base import GateDecision
-from actoroffice.runtimes.kiro_acp import _mcp_tool_name, acp_mcp_entry
-from actoroffice.security.policy import Decision, PolicyEngine, ToolCallContext
-from actoroffice.services.mcp_servers import McpServerError
-from actoroffice.web.server import create_app
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.org import Position, PositionPolicy
+from mimions.domain.run import TurnResult, TurnStatus
+from mimions.domain.team import McpServer, TeamSettings, check_mcp_name, validation_text
+from mimions.runtimes.base import GateDecision
+from mimions.runtimes.kiro_acp import _mcp_tool_name, acp_mcp_entry
+from mimions.security.policy import Decision, PolicyEngine, ToolCallContext
+from mimions.services.mcp_servers import McpServerError
+from mimions.web.server import create_app
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import seed_db
@@ -343,7 +343,7 @@ def office_client(tmp_path):
 
 def test_api_round_trip(office_client) -> None:
     office, c = office_client
-    team = c.post("/api/teams", json={"name": "Billing"}, headers=HEADERS).json()["id"]
+    team = c.get("/api/team").json()["teams"][0]["id"]
     base = f"/api/teams/{team}/mcp"
     first = c.get(base).json()
     assert first["servers"] == [] and first["default_allowed_tools"] == ["get_*", "list_*", "search_*", "read_*", "find_*"]
@@ -353,9 +353,9 @@ def test_api_round_trip(office_client) -> None:
     [server] = r.json()["servers"]
     assert server["name"] == "bitbucket" and server["state"] == "on" and server["secret_env"] == {"BITBUCKET_TOKEN": True}
     assert server["allowed_tools"] == ["get_*", "list_*"]
-    for path in (base, "/api/people"):
+    for path in (base, "/api/team"):
         assert SECRET not in c.get(path).text
-    assert c.get("/api/people").json()["teams"][0]["settings"]["mcp_servers"]["bitbucket"]["secret_env"] == {"BITBUCKET_TOKEN": True}
+    assert c.get("/api/team").json()["teams"][0]["settings"]["mcp_servers"]["bitbucket"]["secret_env"] == {"BITBUCKET_TOKEN": True}
 
     # what GET shows can be sent back; an empty secret keeps the stored one
     edited = {**server, "allowed_tools": ["get_*"], "secrets": {"BITBUCKET_TOKEN": ""}}
@@ -380,7 +380,7 @@ def test_api_round_trip(office_client) -> None:
 
 def test_api_test_endpoint_lists_the_tools_of_a_real_stdio_server(office_client, tmp_path: Path) -> None:
     office, c = office_client
-    team = c.post("/api/teams", json={"name": "Billing"}, headers=HEADERS).json()["id"]
+    team = c.get("/api/team").json()["teams"][0]["id"]
     base = f"/api/teams/{team}/mcp"
     script = tmp_path / "fake_mcp_server.py"
     script.write_text(FAKE_MCP_SERVER, encoding="utf-8")

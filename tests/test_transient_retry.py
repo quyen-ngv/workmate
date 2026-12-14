@@ -8,12 +8,12 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.run import RunStatus, TurnResult, TurnStatus, Usage
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.run import RunStatus, TurnResult, TurnStatus, Usage
 
 from .fakes import FakeRuntime, TurnCtx
-from .seed import seed_db
+from .seed import install_positions, person, seed_db
 
 INIT_TIMEOUT = "Exception: Control request timeout: initialize"
 
@@ -50,8 +50,7 @@ async def office(tmp_path, runtime, delays) -> AsyncIterator[Office]:
 
 async def run_ticket(office: Office) -> tuple[int, list]:
     team = await office.teams.create_team("Billing", jira_project_key="bil")
-    lan = await office.teams.create_user("Lan", telegram_id=111)
-    await office.teams.add_member(team.id, lan.id, ["ba"])
+    lan = person("Lan")
     ticket = await office.tickets.create("Export CSV", description="x")
     await office.stages.start(ticket.key, template="quick", by="user", team_id=team.id, owner_user_id=lan.id)
     await office.scheduler.wait_idle(timeout=20)
@@ -159,7 +158,7 @@ async def test_si29_ac5_chat_startup_error_once_then_replies(office: Office, run
     async def answer(ctx: TurnCtx) -> TurnResult:
         return TurnResult(status=TurnStatus.COMPLETED, session_id=f"s-{ctx.spec.run_id}", text="Chào bạn.")
 
-    await office.install_default_positions(skills=False)
+    await install_positions(office)
     pos = await office.org.find_position("writer")
     lan = await office.org.hire(pos.id, "Lan")
     runtime.scripts += [startup_error, answer]

@@ -15,10 +15,11 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
-from actoroffice.app import Office
-from actoroffice.config import Settings
-from actoroffice.domain.work import InteractionKind, ProjectAccess, TicketStatus
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.work import InteractionKind, ProjectAccess, TicketStatus
 
 REFUND = '''"""Refund rules of the shop."""
 
@@ -74,8 +75,7 @@ async def play_people(office: Office, ticket_id: int, lan: str, minh: str) -> st
     for item in await office.interactions.pending(ticket_id=ticket_id):
         p = item.payload
         if item.kind == InteractionKind.QUESTION:
-            roles = p.get("roles") or ["ba"]
-            who = minh if set(roles) & {"dev", "lead", "qe"} and "ba" not in roles else lan
+            who = lan
             ticket = await office.tickets.get(ticket_id)
             if ticket.stage == "pr":
                 answer = "Mình đã push và mở PR: https://bitbucket.org/acme/shop/pull-requests/1 — bạn link vào ticket nhé."
@@ -111,10 +111,8 @@ async def main(home: Path, model: str, minutes: float) -> int:
     await office.start()
     try:
         team = await office.teams.create_team("Shop")
-        lan = await office.teams.create_user("Lan")
-        minh = await office.teams.create_user("Minh")
-        await office.teams.add_member(team.id, lan.id, ["ba"])
-        await office.teams.add_member(team.id, minh.id, ["dev", "lead"])
+        lan = SimpleNamespace(id="Lan", name="Lan")  # a person is a name
+        minh = SimpleNamespace(id="Minh", name="Minh")  # a person is a name
         project = await office.projects.create("shop", path=str(repo), access=ProjectAccess.WORKTREE)
         await office.projects.configure(project.id, team_id=team.id, profile={"test": [sys.executable, "-m", "pytest", "-q"]})
         await office.rules.import_conventions(project, by="user")

@@ -1,7 +1,7 @@
 [project]
-name = "actoroffice"
+name = "mimions"
 version = "0.1.0"
-description = "A chat-first office of AI actors (BA, DEV, QA, writers, collectors…) that work through tickets and turn repetitive work into code."
+description = "Mimions: one AI engineer working with your team through tickets, stages and approval gates (web + Telegram)."
 readme = "README.md"
 authors = [
     { name = "lux", email = "luxofons@gmail.com" }
@@ -21,7 +21,7 @@ dependencies = [
 ]
 
 [project.scripts]
-actoroffice = "actoroffice.__main__:main"
+mimions = "mimions.__main__:main"
 
 [project.optional-dependencies]
 ui = [
@@ -35,10 +35,6 @@ intel = [
     "tree-sitter-java>=0.23",
     "tree-sitter-javascript>=0.23",
     "tree-sitter-typescript>=0.23",
-]
-# The `oracle_schema` adapter: python-oracledb in thin mode (no Oracle client). Without it the adapter says what to install.
-oracle = [
-    "oracledb>=2.5",
 ]
 
 [build-system]
@@ -71,7 +67,7 @@ tmp_path_retention_policy = "failed"
 
 [tool.coverage.run]
 # Only when asked (`--cov`, see README "Coverage"); xdist workers' data is combined by pytest-cov.
-source = ["actoroffice"]
+source = ["mimions"]
 
 [tool.ruff]
 line-length = 200

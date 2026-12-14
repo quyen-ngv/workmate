@@ -8,11 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from actoroffice.app import Office
-from actoroffice.domain.errors import OfficeError
-from actoroffice.domain.work import TicketStatus
-from actoroffice.services import docflow
-from actoroffice.services.docflow import DocProfile
+from mimions.app import Office
+from mimions.domain.errors import OfficeError
+from mimions.domain.work import TicketStatus
+from mimions.services import docflow
+from mimions.services.docflow import DocProfile
 
 from .test_docflow import design, office, put, runtime, setup, spec  # noqa: F401  (fixtures)
 from .test_docpack import STRICT, write_pack
@@ -77,12 +77,12 @@ async def test_a_team_follows_its_own_pack(office: Office, setup, tmp_path: Path
     child = await task_with_orphan(office, epic, team.id)
     await office.docs.save_profile(f"team:{team.id}", {"pack": "acme"})
     assert office.docs.pack_of(child).name == "acme" and await orphan(office, child) == ["error"]
-    assert (await office.teams.gate_policy(child, "design")).roles == ["architect"], "gates come from the team's pack"
+    assert (await office.teams.gate_policy(child, "design")).show == ["trace_table"], "gates come from the team's pack"
     outsider = await office.tickets.create("x")
     elsewhere = await office.teams.create_team("Khác")
     await office.db.execute("UPDATE tickets SET team_id = ? WHERE id = ?", (elsewhere.id, outsider.id))
     outsider = await office.tickets.get(outsider.id)
-    assert (await office.teams.gate_policy(outsider, "design")).roles == ["lead"] and office.docs.pack.name == "default"
+    assert "baseline" in (await office.teams.gate_policy(outsider, "design")).show and office.docs.pack.name == "default"
     view = await office.docs.profile_view(f"team:{team.id}")
     assert view["pack"]["name"] == "acme" and "acme" in view["packs"] and {"id": "R-NO-ORPHAN", "type": "traces_to", "severity": "error"} in view["rules"]
 
@@ -129,8 +129,8 @@ async def test_an_edited_pack_is_used_without_a_restart_and_a_broken_edit_is_not
 
     edit(STRICT.replace("version: 2", "version: 3"))
     assert office.docs.pack_of(ticket).version == 3, "the next check reads the edited pack"
-    edit(STRICT.replace("version: 2", "version: 4").replace("roles: [architect]", "roles: [cto]"))
-    assert office.docs.pack_of(ticket).version == 3, "an edit that names a role that does not exist is not taken"
+    edit(STRICT.replace("version: 2", "version: 4").replace("each: design.C,", "each: design.ZQ,"))
+    assert office.docs.pack_of(ticket).version == 3, "an edit that is not valid is not taken"
     edit(STRICT.replace("version: 2", "version: 5"))
     assert office.docs.pack_of(ticket).version == 5
 

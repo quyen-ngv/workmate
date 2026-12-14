@@ -2,7 +2,7 @@
 stages with activity, a gate card and a question.
 
     uv run py scenarios/team_demo.py --home F:/_ao_demo
-    ACTOROFFICE_HOME=F:/_ao_demo uv run actoroffice serve --no-browser   # then open /team
+    MIMIONS_HOME=F:/_ao_demo uv run mimions serve --no-browser   # then open /team
 """
 
 from __future__ import annotations
@@ -10,12 +10,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 
-from actoroffice.app import Office
-from actoroffice.config import load_settings, write_default_config
-from actoroffice.domain.ids import new_id
-from actoroffice.domain.run import Run, RunKind, RunStatus, Usage
-from actoroffice.domain.work import InteractionKind
+from mimions.app import Office
+from mimions.config import load_settings, write_default_config
+from mimions.domain.ids import new_id
+from mimions.domain.run import Run, RunKind, RunStatus, Usage
+from mimions.domain.work import InteractionKind
 
 
 async def main(home: Path) -> None:
@@ -26,12 +27,7 @@ async def main(home: Path) -> None:
     try:
         ai = await office.ensure_ai()
         team = await office.teams.create_team("Billing", jira_project_key="BIL", confluence_space="BIL")
-        lan = await office.teams.create_user("Lan", telegram_id=111, email="lan@acme.vn")
-        minh = await office.teams.create_user("Minh", telegram_id=222)
-        hoa = await office.teams.create_user("Hoa", telegram_id=333)
-        await office.teams.add_member(team.id, lan.id, ["ba"])
-        await office.teams.add_member(team.id, minh.id, ["dev", "lead"])
-        await office.teams.add_member(team.id, hoa.id, ["qe"])
+        lan = SimpleNamespace(id="Lan", name="Lan")  # a person is a name
         await office.rules.propose(title="Test Java", body="Dùng JUnit 5 + AssertJ; tên test chứa AC id.", kind="guideline", scope=f"team:{team.id}", stage="build", by="user", activate=True)
         await office.rules.propose(title="Không force push", body="Không ghi đè lịch sử", kind="policy", scope="global", spec={"deny_patterns": ["git push .*--force", "--no-verify"]}, by="user", activate=True)
         await office.knowledge.note(kind="fact", title="Hạn hoàn tiền", content="Đơn thường 30 ngày, VIP 60 ngày", by="Copilot", team_id=team.id, sources=["Lan, AO-1"])
@@ -75,7 +71,7 @@ async def main(home: Path) -> None:
         await office.tickets.put_document(t2.id, "requirements", "## AC\n- AC-1: Given ngày D, When kế toán tải báo cáo, Then có đủ giao dịch D.", author="Copilot", base_revision=None)
         await office.tickets.put_document(t2.id, "dossier", "# Dossier\n## Bối cảnh\nKế toán đối soát thủ công.", author="Copilot", base_revision=None)
         stage = await office.stages.stage_def(await office.tickets.get(t2.id))
-        from actoroffice.services.checks import CheckResult
+        from mimions.services.checks import CheckResult
 
         await office.stages._open_gate(
             await office.tickets.get(t2.id), stage, "requirement", "1 AC, phạm vi: giao dịch đã chốt trong ngày.",
@@ -90,13 +86,13 @@ async def main(home: Path) -> None:
         await office.interactions.create(
             InteractionKind.QUESTION,
             {"question": "Giới hạn tính theo tài khoản hay theo số điện thoại?", "options": ["Tài khoản", "Số điện thoại", "Cả hai"], "recommended": "Tài khoản",
-             "roles": ["ba"], "roles_label": "BA", "approver_names": ["Lan"], "approver_ids": [lan.id], "asked_by": "Copilot", "ticket": t3.key,
+             "asked_by": "Copilot", "ticket": t3.key,
              "context": "ReturnService.java:88 đang đếm theo customer_id"},
             actor_id=ai.id, ticket_id=t3.id,
         )
         await office.db.execute("UPDATE tickets SET status = 'in_review' WHERE id = ?", (t3.id,))
         await office.runs.finish(run_id, RunStatus.RUNNING)  # keep it "running" for the demo board
-        print(f"Demo office ready at {home}. Run: ACTOROFFICE_HOME={home} uv run actoroffice serve --no-browser, then open /team")
+        print(f"Demo office ready at {home}. Run: MIMIONS_HOME={home} uv run mimions serve --no-browser, then open /team")
     finally:
         await office.close()
 

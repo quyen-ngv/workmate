@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -73,3 +74,38 @@ async def test_quiet_transcripts_no_session_refers_to_are_pruned(store: DbSessio
     await db.execute("UPDATE session_entries SET created_at = '2026-01-01T00:00:00+00:00' WHERE session_id IN ('kept', 'old')")
     assert await store.prune() == 1
     assert await store.has("kept") and await store.has("fresh") and not await store.has("old")
+
+
+async def _age(store: DbSessionStore, session_id: str, at: str = "2026-01-01T00:00:00+00:00", *, subpath: str | None = None) -> None:
+    sql, args = "UPDATE session_entries SET created_at = ? WHERE session_id = ?", [at, session_id]
+    if subpath is not None:
+        sql, args = sql + " AND subpath = ?", [*args, subpath]
+    await store.db.execute(sql, tuple(args))
+
+
+async def test_pruning_an_old_session_drops_its_subagent_transcripts_too(store: DbSessionStore) -> None:
+    main = {"project_key": "p", "session_id": "old"}
+    sub = {**main, "subpath": "subagents/agent-1"}
+    await store.append(main, [{"type": "user", "uuid": "m1"}])
+    await store.append(sub, [{"type": "user", "uuid": "a1"}])
+    await _age(store, "old")
+    assert await store.prune() == 2
+    assert await store.load(main) is None and await store.load(sub) is None and await store.list_subkeys(main) == []
+
+
+async def test_a_fresh_subagent_line_keeps_the_whole_old_session(store: DbSessionStore) -> None:
+    main = {"project_key": "p", "session_id": "busy"}
+    sub = {**main, "subpath": "subagents/agent-1"}
+    await store.append(main, [{"type": "user", "uuid": "m1"}])
+    await store.append(sub, [{"type": "user", "uuid": "a1"}])
+    await _age(store, "busy", subpath="")
+    assert await store.prune() == 0
+    assert await store.load(main) == [{"type": "user", "uuid": "m1"}] and await store.load(sub) == [{"type": "user", "uuid": "a1"}]
+
+
+async def test_prune_threshold_follows_older_than_days_and_an_empty_database_returns_zero(store: DbSessionStore) -> None:
+    assert await store.prune() == 0
+    await store.append({"project_key": "p", "session_id": "s"}, [{"type": "user", "uuid": "u1"}])
+    await _age(store, "s", (datetime.now(UTC) - timedelta(days=3)).isoformat())
+    assert await store.prune(older_than_days=5) == 0 and await store.has("s")
+    assert await store.prune(older_than_days=2) == 1 and not await store.has("s")

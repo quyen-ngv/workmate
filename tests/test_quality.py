@@ -1355,3 +1355,89 @@ def test_ac10_telegram_card_lists_review_acs() -> None:
     long, _ = card({"id": 1, "kind": "approve_stage", "payload": {**payload, "summary": "x " * 1000, "checks": checks, "review": review, "review_acs": many}})
     assert len(long) <= LIMIT
     assert "check_0" in long and "<b>F1</b>" in long and "<b>AC-1</b>" in long and "AC khác (xem trên web)" in long
+
+
+SELF2_TICKETS: dict[Path, tuple[int, Path]] = {}
+
+
+async def self2_testable(office: Office, tmp_path: Path, requirements: str) -> CheckResult:
+    """Run ac_testable on `requirements`; a second call in the same test reuses the ticket and swaps the document."""
+    if tmp_path in SELF2_TICKETS:
+        ticket_id, repo = SELF2_TICKETS[tmp_path]
+        await set_doc(office, ticket_id, "requirements", requirements)
+    else:
+        ticket_id, repo = SELF2_TICKETS[tmp_path] = await review_build(office, tmp_path, requirements=requirements)
+    result, _ = await run_checks(office, ticket_id, repo, "ac_testable")
+    return result
+
+
+async def test_self2_ac1_vague_word_fails_and_names_ac_and_term(office: Office, tmp_path: Path) -> None:
+    result = await self2_testable(office, tmp_path, "- AC-1: Given trang When mở Then trang hiện nhanh\n")
+    assert result.status == "failed" and "AC-1" in result.summary and '"nhanh"' in result.summary
+    assert result.summary.startswith("AC có từ mơ hồ, hãy thay bằng số đo hoặc kết quả quan sát được: AC-1")
+    assert result.data["vague"] == {"AC-1": ["nhanh"]}
+
+
+async def test_self2_ac2_quoted_words_are_not_vague(office: Office, tmp_path: Path) -> None:
+    from mimions.services.checks import vague_terms
+
+    for quoted in ('"Sửa nhanh"', "“Sửa nhanh”", "`fast`"):
+        assert vague_terms(f"Then nút {quoted} bị ẩn") == []
+        result = await self2_testable(office, tmp_path, f"- AC-1: Given a When b Then nút {quoted} bị ẩn\n")
+        assert result.status == "passed"
+    assert vague_terms('Then nút "Sửa nhanh" hiện nhanh') == ["nhanh"]
+    assert vague_terms('Then nút "Sửa nhanh hiện') == ["nhanh"]  # an unclosed quote hides nothing
+
+
+async def test_self2_ac3_clean_ac_keeps_old_summary(office: Office, tmp_path: Path) -> None:
+    result = await self2_testable(office, tmp_path, "- AC-1: Given a When b Then danh sách hiện trong vòng 2 giây\n")
+    assert result.status == "passed" and result.summary == "1 AC đều kiểm thử được"
+    assert "vague" not in result.data
+
+
+async def test_self2_ac4_summary_lists_both_problems(office: Office, tmp_path: Path) -> None:
+    result = await self2_testable(office, tmp_path, "- AC-1: Given a Then hiện v.v.\n")
+    assert result.status == "failed"
+    assert result.summary == 'AC chưa ở dạng Given/When/Then: AC-1; AC có từ mơ hồ, hãy thay bằng số đo hoặc kết quả quan sát được: AC-1 ("v.v.")'
+
+
+@pytest.mark.parametrize("text", ["Then hệ thống ghi log vào nhánh chính", "breakfast", "steadfastly", "minimalism", "fetch the page"])
+def test_self2_ac5_no_match_inside_longer_words(text: str) -> None:
+    from mimions.services.checks import vague_terms
+
+    assert vague_terms(text) == []
+
+
+def test_self2_ac5_catches_dotted_terms() -> None:
+    from mimions.services.checks import vague_terms
+
+    assert vague_terms("Then hiện A, B v.v.") == ["v.v."]
+    assert vague_terms("Then hiện A, B etc.") == ["etc."]
+    assert vague_terms("Then hiện TODO và ???") == ["todo", "???"]
+
+
+def test_self2_ac6_case_repeats_and_order() -> None:
+    from mimions.services.checks import vague_terms
+
+    assert vague_terms("") == []
+    assert vague_terms("Nhanh, FAST và User-Friendly") == ["nhanh", "fast", "user-friendly"]
+    assert vague_terms("nhanh nhanh thân thiện nhanh") == ["nhanh", "thân thiện"]
+
+
+def test_self2_ac7_multiword_across_newline() -> None:
+    from mimions.services.checks import vague_terms
+
+    assert vague_terms("Then gửi mail nếu\ncó thể") == ["nếu có thể"]
+    assert vague_terms("as far\n  as possible") == ["as far as possible"]
+
+
+async def test_self2_ac8_only_dirty_ac_named_and_review_ac_counts(office: Office, tmp_path: Path) -> None:
+    dirty = "- AC-1: Given a When b Then c\n- AC-2: Given a When b Then hiện thân thiện\n- AC-3: Given a When b Then d\n"
+    result = await self2_testable(office, tmp_path, dirty)
+    assert result.status == "failed" and result.data["vague"] == {"AC-2": ["thân thiện"]}
+    assert "AC-1" not in result.summary and "AC-3" not in result.summary
+    review = "- AC-1: Given a When b Then c\n- AC-2 [review]: Given a When b Then c\n  Cách kiểm: đọc, nếu có thể\n"
+    result = await self2_testable(office, tmp_path, review)
+    assert result.status == "failed" and result.data["vague"] == {"AC-2": ["nếu có thể"]}
+    result = await self2_testable(office, tmp_path, "chưa có gì nhanh\n")
+    assert result.status == "failed" and "chưa có acceptance criteria" in result.summary

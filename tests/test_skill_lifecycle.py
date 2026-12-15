@@ -186,12 +186,34 @@ async def test_ac6_only_unpinned_actor_skills_are_archived(office, clock):
     }
 
 
-async def test_ac6_a_skill_the_office_wrote_in_actor_scope_is_never_archived(office, clock):
-    await setup(office)
-    ref = aref("by-office")
-    await office.skills.save(ref, "d", "b", author="office")
-    clock.advance(100)
+async def test_ac4_days_are_whole_days_rounded_down(office, clock):
+    minh, pos, _ = await setup(office)
+    await write(office)
+    clock.advance(14.9)
+    [skill] = office.skills.for_actor(minh, pos)
+    assert skill.state == "active" and skill.idle_days == 14
+    clock.advance(15.9 - 14.9 + 15)  # 30.9 days
     assert await office.skills.curate() == []
+    clock.advance(0.2)  # 31.1 days
+    assert len(await office.skills.curate()) == 1
+
+
+async def test_ac14_a_pin_made_by_another_process_is_seen_by_the_next_curate(office, clock):
+    await setup(office)
+    ref = await write(office)
+    clock.advance(40)
+    await office.db.execute("UPDATE skill_usage SET pinned=1 WHERE name=?", (ref.name,))  # what the CLI process does
+    assert await office.skills.curate() == []
+
+
+async def test_ac5_when_the_usage_write_fails_the_skill_stays_where_it_was(office, clock):
+    minh, pos, _ = await setup(office)
+    await write(office)
+    clock.advance(40)
+    await office.db.execute("CREATE TRIGGER no_archive BEFORE UPDATE ON skill_usage BEGIN SELECT RAISE(ABORT, 'locked'); END")
+    assert await office.skills.curate() == []
+    assert (office.skills.root / "actors/Minh/release/SKILL.md").exists()
+    assert [s.ref.name for s in office.skills.for_actor(minh, pos)] == ["release"]
 
 
 async def test_ac7_archive_days_zero_archives_nothing_but_skill_is_stale(office, clock):

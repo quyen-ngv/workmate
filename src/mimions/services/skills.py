@@ -108,6 +108,22 @@ class SkillService:
         except Exception:
             log.warning("could not record skill usage for %s", "/".join(ref_key), exc_info=True)
 
+    async def _relocate(self, sql: str, params: tuple, *, drop: tuple[str, str, str] | None = None) -> bool:
+        """Change a row's address in one transaction (optionally dropping another row first) and rebuild the cache.
+        False when the database fails: the caller then moves nothing."""
+        if self.db is None:
+            return False
+        try:
+            async with self.db.tx() as tx:
+                if drop:
+                    await tx.execute("DELETE FROM skill_usage WHERE scope=? AND owner=? AND name=?", drop)
+                await tx.execute(sql, params)
+        except Exception:
+            log.warning("could not update skill usage", exc_info=True)
+            return False
+        await self.load()
+        return True
+
     def _iso(self) -> str:
         return self.now().isoformat(timespec="seconds")
 
@@ -142,8 +158,9 @@ class SkillService:
         row = self.usage(ref)
         return self._last_used(row).date().isoformat() if row else ""
 
-    def _idle_days(self, row: dict[str, Any]) -> float:
-        return (self.now() - self._last_used(row)).total_seconds() / 86400
+    def _idle_days(self, row: dict[str, Any]) -> int:
+        """Whole days since the last use (rounded down): 14 days and 23 hours is still 14 (BR-4)."""
+        return max(0, (self.now() - self._last_used(row)).days)
 
     def _annotate(self, ref: SkillRef, created_by: str) -> dict[str, Any]:
         """Lifecycle fields of a skill. Only a skill an actor wrote, not pinned, can be stale."""
@@ -153,10 +170,10 @@ class SkillService:
         if not row:
             return {}
         out: dict[str, Any] = {"pinned": bool(row["pinned"]), "view_count": row["view_count"]}
-        if row["pinned"] or created_by == "office":
+        if row["pinned"]:
             return out
         idle = self._idle_days(row)
-        out["idle_days"] = int(idle)
+        out["idle_days"] = idle
         if self.stale_days > 0 and idle > self.stale_days:
             out["state"] = "stale"
         return out
@@ -273,6 +290,7 @@ class SkillService:
     async def curate(self) -> list[SkillRef]:
         """Archive the actor skills idle longer than `archive_days`. Idempotent; never deletes anything."""
         done: list[SkillRef] = []
+        await self.load()  # the CLI pins and restores from another process: judge by what the database says now
         for skill in self.list(SkillScope.ACTOR):
             ref = skill.ref
             row = self.usage(ref)
@@ -283,7 +301,7 @@ class SkillService:
                     "INSERT OR IGNORE INTO skill_usage(scope, owner, name, created_at) VALUES(?,?,?,?)", (*self._key(ref), now), self._key(ref)
                 )
                 continue
-            if row["pinned"] or skill.created_by == "office" or not self._is_due(row):
+            if row["pinned"] or not self._is_due(row):
                 continue
             try:
                 if await self._archive(skill, row):
@@ -308,14 +326,21 @@ class SkillService:
                     leaf = f"{ref.name}-{self.now().strftime('%Y%m%d')}-{n}"
                     n += 1
             base.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(src), str(base / leaf))
             old = self._key(ref)
-            await self._write(
+            # the database first: when it fails nothing has moved, so the skill never ends up in neither place
+            if not await self._relocate(
                 "UPDATE skill_usage SET scope='archived', name=?, orig_name=?, archived_at=? WHERE scope=? AND owner=? AND name=?",
                 (leaf, ref.name, self._iso(), *old),
-                ("archived", ref.owner, leaf),
-            )
-            self._usage.pop(old, None)
+            ):
+                return False
+            try:
+                shutil.move(str(src), str(base / leaf))
+            except OSError:
+                await self._relocate(
+                    "UPDATE skill_usage SET scope='actor', name=?, orig_name=NULL, archived_at=NULL WHERE scope='archived' AND owner=? AND name=?",
+                    (ref.name, ref.owner, leaf),
+                )
+                raise
             await self._commit(f"office: archive skill actors/{ref.owner}/{ref.name} ({idle} ngày không dùng)", "office")
         self.bus.publish("skill.archived", ref=ref.model_dump(), idle_days=idle, path=f"{ARCHIVE}/actors/{ref.owner}/{leaf}")
         return True
@@ -325,6 +350,7 @@ class SkillService:
 
     async def restore(self, ref: SkillRef, *, author: str = "office") -> Skill:
         """Move an archived skill back. Refuses (422) when a skill now uses the name; nothing is overwritten."""
+        await self.load()
         rows = [
             (key, r) for key, r in self._usage.items() if key[0] == "archived" and key[1] == ref.owner and r["orig_name"] == ref.name
         ]
@@ -339,17 +365,21 @@ class SkillService:
             if not (src / "SKILL.md").exists():
                 raise NotFound(f"Thư mục lưu trữ của '{ref.name}' không còn")
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(src), str(dest))
-            if self.db is not None:
-                await self.db.execute("DELETE FROM skill_usage WHERE scope=? AND owner=? AND name=?", self._key(ref))
-                self._usage.pop(self._key(ref), None)
-            await self._write(
+            if not await self._relocate(
                 "UPDATE skill_usage SET scope='actor', name=?, orig_name=NULL, archived_at=NULL, last_viewed_at=? "
                 "WHERE scope='archived' AND owner=? AND name=?",
                 (ref.name, self._iso(), owner, leaf),
-                self._key(ref),
-            )
-            self._usage.pop(("archived", owner, leaf), None)
+                drop=self._key(ref),  # a leftover row of the name (its folder is gone) must not block the move back
+            ):
+                raise SkillError("Không ghi được số đo skill, chưa khôi phục. Thử lại sau")
+            try:
+                shutil.move(str(src), str(dest))
+            except OSError:
+                await self._relocate(
+                    "UPDATE skill_usage SET scope='archived', name=?, orig_name=?, archived_at=? WHERE scope='actor' AND owner=? AND name=?",
+                    (leaf, ref.name, row["archived_at"], owner, ref.name),
+                )
+                raise
             await self._commit(f"{author}: restore skill actors/{owner}/{ref.name}", author)
         self.bus.publish("skill.restored", ref=ref.model_dump(), by=author)
         return self._load(ref)

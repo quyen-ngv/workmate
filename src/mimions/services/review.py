@@ -118,7 +118,7 @@ class _ReadOnlyGate:
                 return GateResult(GateDecision.DENY, "Stay inside the workspace.")
         return GateResult(GateDecision.ALLOW)
 
-    async def after_tool(self, tool: str, args: dict[str, Any], result: Any) -> None:
+    async def after_tool(self, tool: str, args: dict[str, Any], result: Any) -> str | None:
         return None
 
 

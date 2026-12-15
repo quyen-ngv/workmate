@@ -332,6 +332,23 @@ def check_profile(profile: dict[str, Any]) -> None:
         for key, seconds in timeouts.items():
             if isinstance(seconds, bool) or not isinstance(seconds, int | float) or seconds <= 0:
                 raise ProfileError(f"Timeout của '{key}' phải là số giây lớn hơn 0")
+    scopes = [profile]
+    if isinstance(profile.get("os"), dict):
+        scopes += [v for v in profile["os"].values() if isinstance(v, dict)]
+    for scope in scopes:
+        _check_on_edit(scope)
+
+
+def _check_on_edit(scope: dict[str, Any]) -> None:
+    on_edit = scope.get("on_edit")
+    if on_edit is not None:
+        if not (isinstance(on_edit, list) and on_edit and all(isinstance(v, str) for v in on_edit)):
+            raise ProfileError('profile.on_edit phải là một lệnh dạng danh sách chuỗi, vd. ["uv", "run", "ruff", "check", "{file}"]')
+        if not any("{file}" in part for part in on_edit):
+            raise ProfileError("profile.on_edit cần {file} trong một tham số: đó là chỗ đường dẫn file vừa sửa được điền vào")
+    files = scope.get("on_edit_files")
+    if files is not None and not (isinstance(files, list) and all(isinstance(v, str) for v in files)):
+        raise ProfileError('profile.on_edit_files phải là danh sách glob dạng chuỗi, vd. ["src/**/*.py"]')
 
 
 class ProfileError(OfficeError):
@@ -340,7 +357,7 @@ class ProfileError(OfficeError):
 
 # The profile keys that hold commands the office (or the AI, without asking) runs; `os.<platform>` may override each.
 # Other keys (ports, logs, env, timeouts, ui …) are settings, never commands.
-COMMAND_KEYS = ("setup", "build", "test", "lint", "run")
+COMMAND_KEYS = ("setup", "build", "test", "lint", "run", "on_edit")
 
 
 def command_list(profile: dict[str, Any], key: str) -> list[list[str]]:

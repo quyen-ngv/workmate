@@ -220,7 +220,7 @@ class _ReadOnlyGate:
             return GateResult(GateDecision.ALLOW)
         return GateResult(GateDecision.DENY, "The cross-checker can only read (code_* tools, Read, Grep, Glob).")
 
-    async def after_tool(self, tool: str, args: dict[str, Any], result: Any) -> None:
+    async def after_tool(self, tool: str, args: dict[str, Any], result: Any) -> str | None:
         return None
 
 

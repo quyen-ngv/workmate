@@ -24,7 +24,7 @@ from mimions.domain.work import Interaction, InteractionKind, Priority, ProjectA
 from mimions.engine.executor import Executor
 from mimions.engine.reaper import reap_orphans
 from mimions.engine.scheduler import Scheduler
-from mimions.engine.timers import run_timers
+from mimions.engine.timers import run_skill_curator, run_timers
 from mimions.engine.workspace import WorkspaceManager
 from mimions.runtimes.base import AgentRuntime
 from mimions.runtimes.claude_sdk import ClaudeSdkRuntime
@@ -103,7 +103,13 @@ class Office:
         self.chat = ChatService(self.db, self.bus, self.org, self.wakes, max_unattended=settings.max_unattended_agent_messages)
         self.projects = ProjectService(self.db, self.bus, forbidden=[settings.data_dir, *self.policy.protected])
         self.memory = MemoryService(self.db, self.bus, self.redact)
-        self.skills = SkillService(settings.data_dir / "skills", self.bus)
+        self.skills = SkillService(
+            settings.data_dir / "skills",
+            self.bus,
+            self.db,
+            stale_days=settings.skill_stale_days,
+            archive_days=settings.skill_archive_days,
+        )
         self.automations = AutomationService(self, settings.data_dir / "automations")
         self.merges = MergeService(self)
         self.workspaces = WorkspaceManager(settings.workspaces_dir)
@@ -154,6 +160,7 @@ class Office:
         self.tickets.default_team = self.teams.default_team_id  # one team: a ticket that names none is its
         await self.teams.adopt_orphans()
         await self.docs.load_profiles()
+        await self.skills.load()
 
     async def start(self, *, schedule: bool = True) -> None:
         """Open the store, recover orphaned runs, mirror events into chat and start scheduling."""
@@ -175,6 +182,7 @@ class Office:
             self._tasks.append(asyncio.create_task(self.jira.run_forever(), name="jira"))
             self._tasks.append(asyncio.create_task(self.prs.run_forever(), name="pull-requests"))
             self._tasks.append(asyncio.create_task(self.access.run_forever(), name="access-expiry"))
+            self._tasks.append(asyncio.create_task(run_skill_curator(self), name="skills-curate"))
             if self.settings.doc_sweep_s > 0:
                 self._tasks.append(asyncio.create_task(self.docs.run_forever(self.settings.doc_sweep_s), name="doc-sweep"))
             if self.settings.index_sweep_s > 0:

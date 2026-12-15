@@ -123,4 +123,10 @@ async def run_on_edit(
         return note_for(office, argv, relative, output) if code != 0 else None
     except Exception:  # a check of ours must never break the AI's turn
         log.warning("on_edit failed for %s", tool, exc_info=True)
+        try:
+            file = edited_file(tool, args)
+            relative = relative_in(workspace, file) if file else None
+            await office.runs.event(run_id, "hook", {"name": "on_edit", "file": relative or file or "", "exit": 127, "ms": 0, "warning": "lỗi nội bộ khi chạy hook"})
+        except Exception:
+            log.debug("could not record the on_edit warning", exc_info=True)
         return None

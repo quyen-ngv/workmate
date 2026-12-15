@@ -191,6 +191,8 @@ async def test_ac4_an_error_inside_the_hook_never_leaves_after_tool(office, tmp_
 
     monkeypatch.setattr(on_edit, "run_argv", boom)
     assert await gate.after_tool("Edit", {"file_path": "a.py"}, "ok") is None
+    [event] = await hooks_of(office, gate)
+    assert event["payload"]["warning"] and event["payload"]["file"] == "a.py"
 
 
 # ---- AC-5 ---------------------------------------------------------------------------------------------------

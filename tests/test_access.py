@@ -120,7 +120,7 @@ async def test_access_asked_in_the_plan_is_approved_with_the_plan(office: Office
     ticket = await office.tickets.create("Kế hoạch", description="x")
     await office.db.execute("UPDATE tickets SET team_id = ?, stage = 'plan', stage_template = 'code', owner_user_id = ? WHERE id = ?", (t.id, lan.id, ticket.id))
     await office.tickets.put_document(ticket.id, "requirements", "AC-1: Given a When b Then c", author="Mimions", base_revision=None)
-    plan = "## Phương án A\nx\n## Phương án B\ny\nAC-1 → test_ac1\n## Truy cập\norders-api read"
+    plan = "## Phương án A\nx\n## Phương án B\ny\nAC-1 → test_ac1\n| TC-1 | AC-1 | hợp lệ | a |\n| TC-2 | AC-1 | lỗi | b |\n## Truy cập\norders-api read"
 
     async def planning(ctx: TurnCtx) -> TurnResult:
         out = await ctx.office("env_access", {"resource": "orders-api", "level": "read", "reason": "contract test với orders-api dev"})

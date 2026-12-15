@@ -125,7 +125,7 @@ def _code() -> StageTemplate:
         name="code",
         stages=[
             StageDef(id="understand", outputs=["requirements", "dossier"], checks=["outputs", "ac_testable", "sources_read"], gate="requirement"),
-            StageDef(id="plan", outputs=["plan"], checks=["outputs", "plan_has_ac_map", "plan_has_options"], gate="plan"),
+            StageDef(id="plan", outputs=["plan"], checks=["outputs", "plan_has_ac_map", "test_design", "plan_has_options"], gate="plan"),
             StageDef(
                 id="build",
                 outputs=["handoff"],

@@ -1448,3 +1448,129 @@ async def test_self2_ac8_only_dirty_ac_named_and_review_ac_counts(office: Office
     assert result.status == "failed" and result.data["vague"] == {"AC-2": ["nếu có thể"]}
     result = await self2_testable(office, tmp_path, "chưa có gì nhanh\n")
     assert result.status == "failed" and "chưa có acceptance criteria" in result.summary
+
+
+# --- test_design: each AC not tagged [review] needs a valid case and a boundary/error/table/state case ---
+
+DESIGN_REQUIREMENTS = "- AC-1: Given a When b Then c\n- AC-2: Given d When e Then f\n- AC-3 [review]: Given g When h Then i\n  Cách kiểm: đọc\n"
+DESIGN_TABLE = (
+    "| TC | AC | Loại | Nội dung |\n"
+    "| TC-1 | AC-1 | hợp lệ | a |\n| TC-2 | AC-1 | biên | b |\n| TC-3 | AC-2 | hợp lệ | c |\n| TC-4 | AC-2 | lỗi | d |\n"
+)
+
+
+async def designs(office: Office, tmp_path: Path, *plans: str, requirements: str = DESIGN_REQUIREMENTS) -> list[CheckResult]:
+    """test_design on one ticket whose plan is replaced by each of `plans` in turn."""
+    ticket_id, repo = await review_build(office, tmp_path, requirements=requirements)
+    results = []
+    for plan in plans:
+        await set_doc(office, ticket_id, "plan", plan)
+        results.append((await run_checks(office, ticket_id, repo, "test_design"))[0])
+    return results
+
+
+async def design(office: Office, tmp_path: Path, plan: str, requirements: str = DESIGN_REQUIREMENTS) -> CheckResult:
+    return (await designs(office, tmp_path, plan, requirements=requirements))[0]
+
+
+async def test_ac1_test_design_table_passes_with_counts(office: Office, tmp_path: Path) -> None:
+    result = await design(office, tmp_path, DESIGN_TABLE)
+    assert result.status == "passed" and result.summary == "4 ca kiểm cho 2 AC: 2 hợp lệ, 1 biên, 1 lỗi"
+    assert result.data["missing"] == [] and result.data["counts"] == {"hợp lệ": 2, "biên": 1, "lỗi": 1}
+
+
+async def test_ac1_test_design_extra_columns_and_bold_kind(office: Office, tmp_path: Path) -> None:
+    plan = "|TC-1|  AC-1 |  **Hợp lệ** | x | y | z |\n| TC-2 | AC-1 | **Biên** | x |\n| TC-3 | AC-2 | hợp lệ |\n| TC-4 | AC-2 | LỖI |\n"
+    result = await design(office, tmp_path, plan)
+    assert result.status == "passed" and result.data["counts"] == {"hợp lệ": 2, "biên": 1, "lỗi": 1}
+
+
+async def test_ac2_test_design_bullets_count_like_the_table(office: Office, tmp_path: Path) -> None:
+    plan = "- TC-1 (AC-1) [hợp lệ] a\n- TC-2 (AC-1) [biên] b\n- TC-3 (AC-2) [hợp lệ] c\n- TC-4 (AC-2) [lỗi] d\n"
+    table, bullets = await designs(office, tmp_path, DESIGN_TABLE, plan)
+    assert bullets.status == "passed" and bullets.summary == table.summary
+
+
+async def test_ac3_test_design_only_valid_cases_fails_with_fix_hint(office: Office, tmp_path: Path) -> None:
+    result = await design(office, tmp_path, DESIGN_TABLE.replace("| TC-4 | AC-2 | lỗi | d |\n", ""))
+    assert result.status == "failed" and result.data["missing"] == ["AC-2"]
+    assert "AC-2 chỉ có ca hợp lệ (thêm ca biên/lỗi, hoặc ghi 'AC-2: không có ca biên/lỗi: <lý do>')" in result.summary
+
+
+async def test_ac4_test_design_error_case_without_valid_case_fails(office: Office, tmp_path: Path) -> None:
+    result = await design(office, tmp_path, DESIGN_TABLE.replace("| TC-3 | AC-2 | hợp lệ | c |\n", ""))
+    assert result.status == "failed" and "AC-2 chưa có ca hợp lệ" in result.summary
+
+
+async def test_ac5_test_design_ac_without_any_case_fails(office: Office, tmp_path: Path) -> None:
+    result = await design(office, tmp_path, "| TC-1 | AC-1 | hợp lệ | a |\n| TC-2 | AC-1 | biên | b |\n")
+    assert result.status == "failed" and "AC-2 chưa có ca kiểm nào" in result.summary and result.data["missing"] == ["AC-2"]
+
+
+async def test_ac6_test_design_exemption_with_reason_passes_and_shows_reason(office: Office, tmp_path: Path) -> None:
+    plan = DESIGN_TABLE.replace("| TC-4 | AC-2 | lỗi | d |\n", "") + "- **AC-2: không có ca biên/lỗi: chỉ đổi nhãn nút**\n"
+    result = await design(office, tmp_path, plan)
+    assert result.status == "passed" and "AC-2" not in result.data["missing"] and "chỉ đổi nhãn nút" in result.summary
+
+
+async def test_ac7_test_design_empty_reason_or_no_valid_case_is_not_exempt(office: Office, tmp_path: Path) -> None:
+    only_valid = DESIGN_TABLE.replace("| TC-4 | AC-2 | lỗi | d |\n", "")
+    no_valid = DESIGN_TABLE.replace("| TC-3 | AC-2 | hợp lệ | c |\n", "") + "AC-2: không có ca biên/lỗi: nhãn nút\n"
+    for result in await designs(office, tmp_path, only_valid + "AC-2: không có ca biên/lỗi:\n", no_valid):
+        assert result.status == "failed" and result.data["missing"] == ["AC-2"]
+
+
+async def test_ac8_test_design_review_ac_needs_no_case(office: Office, tmp_path: Path) -> None:
+    result = await design(office, tmp_path, DESIGN_TABLE)
+    assert result.status == "passed" and "AC-3" not in result.data["missing"]
+
+
+async def test_ac9_test_design_skips_without_numbered_or_testable_ac(office: Office, tmp_path: Path) -> None:
+    assert (await design(office, tmp_path, DESIGN_TABLE, requirements="Không có tiêu chí nào\n")).status == "skipped"
+
+
+async def test_ac9_test_design_skips_when_every_ac_is_review(office: Office, tmp_path: Path) -> None:
+    only_review = "- AC-1 [review]: Given a When b Then c\n  Cách kiểm: đọc\n"
+    assert (await design(office, tmp_path, "", requirements=only_review)).status == "skipped"
+
+
+async def test_ac10_test_design_empty_plan_lists_every_ac_in_order(office: Office, tmp_path: Path) -> None:
+    result = await design(office, tmp_path, "")
+    assert result.status == "failed" and result.data["missing"] == ["AC-1", "AC-2"]
+
+
+async def test_ac11_test_design_duplicate_id_fails_but_prose_mention_does_not(office: Office, tmp_path: Path) -> None:
+    dup, prose = await designs(office, tmp_path, DESIGN_TABLE + "| TC-2 | AC-2 | biên | trùng |\n", DESIGN_TABLE + "Xem thêm TC-2 ở trên.\n")
+    assert dup.status == "failed" and dup.data["duplicates"] == ["TC-2"] and "TC-2" in dup.summary
+    result = prose
+    assert result.status == "passed" and result.data["duplicates"] == []
+
+
+def test_ac12_test_cases_respects_number_boundaries_and_labels() -> None:
+    from mimions.services.checks import test_cases as read_cases
+
+    plan = "| TC-1 | AC-11 | **Biên** | x |\n| TC-10 | AC-1 | LỖI | y |\n"
+    assert read_cases(plan) == [{"id": "TC-1", "ac": "AC-11", "kind": "biên"}, {"id": "TC-10", "ac": "AC-1", "kind": "lỗi"}]
+
+
+async def test_ac13_test_design_unreadable_lines_are_reported_not_counted(office: Office, tmp_path: Path) -> None:
+    plan = DESIGN_TABLE.replace("| TC-4 | AC-2 | lỗi | d |\n", "") + "- TC-5 kiểm đơn quá hạn\n| TC-6 | AC-2 | thường | x |\n"
+    result = await design(office, tmp_path, plan)
+    assert result.status == "failed" and result.data["unmapped"] == ["TC-5"] and result.data["unclassified"] == ["TC-6"]
+    assert "TC-5" in result.summary and "TC-6" in result.summary and len(result.data["cases"]) == 3
+
+
+async def test_ac13_test_design_unknown_ac_is_ignored_and_listed(office: Office, tmp_path: Path) -> None:
+    result = await design(office, tmp_path, DESIGN_TABLE + "| TC-9 | AC-9 | lỗi | x |\n")
+    assert result.status == "passed" and result.data["unknown_ac"] == ["AC-9"]
+
+
+def test_ac14_code_plan_stage_has_test_design_and_prompt_names_five_kinds() -> None:
+    from mimions.domain.stage import default_templates
+    from mimions.engine.prompt_pack import STAGE_INSTRUCTIONS
+
+    code = default_templates()
+    assert code["code"].stage("plan").checks == ["outputs", "plan_has_ac_map", "test_design", "plan_has_options"]
+    assert all("test_design" not in s.checks for s in code["quick"].stages)
+    for kind in ("hợp lệ", "biên", "lỗi", "bảng", "trạng thái"):
+        assert f"`{kind}`" in STAGE_INSTRUCTIONS["plan"]

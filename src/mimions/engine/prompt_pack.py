@@ -117,7 +117,13 @@ Goal: a plan a Dev can choose from and approve.
   1. Options: at least "Phương án A" and "Phương án B" with trade-offs, and which one you recommend and why.
   2. Files/modules to change and why. 3. Risks (schema, public API, other teams' services).
   4. Test plan: a table mapping every AC-n to the tests that prove it (unit / integration / e2e). An AC tagged
-     [review] is mapped to how it will be checked by review instead of a test.
+     [review] is mapped to how it will be checked by review instead of a test. Also list the test cases, one line
+     each: `| TC-n | AC-n | kind | content |` (or `- TC-n (AC-n) [kind] content`). Kind is exactly one of: `hợp lệ`
+     (a valid partition), `biên` (boundary value and its neighbour), `lỗi` (invalid partition / rejected input),
+     `bảng` (one rule of a decision table), `trạng thái` (one state transition, valid or not). Every AC not tagged
+     [review] needs at least one `hợp lệ` case and one case of another kind, or a line
+     `AC-n: không có ca biên/lỗi: <reason>` (reason not empty; it still needs a `hợp lệ` case). TC ids are unique.
+     Hints: ordered values → `biên`; several conditions combined → `bảng`; a life cycle → `trạng thái`.
   5. Access needs: environments, databases, services the build needs (or "none").
 - stage_complete: a Dev chooses and approves (they may edit the plan first: always follow the approved revision).""",
     "scope": """\

@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import fnmatch
+import json
 import logging
 import os
 import re
@@ -45,6 +46,21 @@ AC_RE = re.compile(r"\bAC[-\s]?(\d+)\b", re.IGNORECASE)
 GIVEN = re.compile(r"\b(given|cho|giả sử)\b", re.IGNORECASE)
 WHEN = re.compile(r"\b(when|khi)\b", re.IGNORECASE)
 THEN = re.compile(r"\b(then|thì)\b", re.IGNORECASE)
+# Words an AC must not use because no test can decide them (ISO/IEC/IEEE 29148 "requirements smells": subjective
+# language, loopholes, placeholders). Kept short on purpose: a longer list reports too many false alarms.
+VAGUE_TERMS = (
+    "fast", "scalable", "secure", "intuitive", "robust", "user friendly", "user-friendly", "easy to use", "cost effective",
+    "significant", "minimal", "almost always", "as far as possible", "if possible", "etc.", "tbd",
+    "nhanh", "dễ dùng", "dễ sử dụng", "thân thiện", "hợp lý", "linh hoạt", "tối ưu", "mượt", "nếu có thể", "khi cần thiết", "v.v.", "vân vân",
+    "todo", "???",
+)
+# A word counts only when it stands alone: no letter or digit right before or after (works for accented letters too)
+VAGUE_RE = re.compile(
+    "(?<!\\w)(?:" + "|".join(re.escape(t).replace("\\ ", " ") for t in sorted(VAGUE_TERMS, key=len, reverse=True)) + ")(?!\\w)",
+    re.IGNORECASE,
+)
+# Verbatim text (a button label, code) written between quotes on one line is not judged; an unclosed quote hides nothing
+QUOTED = re.compile(r'"[^"\n]*"|“[^”\n]*”|`[^`\n]*`')
 OPTION = re.compile(r"(?im)^\s*(?:#+\s*|[-*]\s*|\d+[.)]\s*)?(?:\*\*)?(?:phương án|option|approach|cách)\s*[A-Z0-9]")
 # "AC-5 [review]: …": checked by a person at the gate instead of a test; only spaces may sit between id and tag.
 # "[ui]" (SI-23) may stand before or after it: "AC-5 [ui] [review]" and "AC-5 [review] [ui]".
@@ -513,6 +529,17 @@ def review_acs(requirements: str, handoff: str) -> list[dict[str, str]]:
     return items
 
 
+def vague_terms(body: str) -> list[str]:
+    """The vague terms of VAGUE_TERMS in `body` (lowercase, once each, in order of appearance), ignoring quoted text."""
+    text = " ".join(QUOTED.sub(" ", body).split())
+    found: list[str] = []
+    for match in VAGUE_RE.finditer(text):
+        term = match.group(0).lower()
+        if term not in found:
+            found.append(term)
+    return found
+
+
 async def check_ac_testable(ctx: CheckContext) -> CheckResult:
     text = ctx.docs.get("requirements", "")
     blocks = ac_blocks(text)
@@ -529,8 +556,15 @@ async def check_ac_testable(ctx: CheckContext) -> CheckResult:
         problems.append(f"AC [review] thiếu dòng 'Cách kiểm:': {', '.join(no_how)}")
     if 2 * len(review) > len(blocks):
         problems.append(f"quá nhiều AC [review]: {len(review)}/{len(blocks)} AC, tối đa {len(blocks) // 2} (không quá một nửa)")
+    vague = {k: terms for k, body in blocks.items() if (terms := vague_terms(body))}
+    if vague:
+        listed = "; ".join(f"{k} ({', '.join(json.dumps(t, ensure_ascii=False) for t in terms)})" for k, terms in vague.items())
+        problems.append(f"AC có từ mơ hồ, hãy thay bằng số đo hoặc kết quả quan sát được: {listed}")
     if problems:
-        return CheckResult(id="ac_testable", status="failed", summary="; ".join(problems), data={"weak": weak, "no_how": no_how, "review": review})
+        data: dict = {"weak": weak, "no_how": no_how, "review": review}
+        if vague:
+            data["vague"] = vague
+        return CheckResult(id="ac_testable", status="failed", summary="; ".join(problems), data=data)
     summary = f"{len(blocks)} AC đều kiểm thử được"
     if review:
         summary += f", {len(review)} AC kiểm bằng review ({', '.join(review)})"

@@ -97,6 +97,9 @@ Goal: an exact, testable requirement the BA can approve.
   (process, documents) or a UI that is hard to automate: it is then checked by a person at the gate, not by a test.
   It still needs Given / When / Then and a line "Cách kiểm: …" saying how it will be checked. At most half of the
   ACs may be [review]. Inside an AC never write another AC's id: the text after it is counted as that other AC.
+- Do not use words that cannot be measured in an AC (fast, easy to use, reasonable, "nhanh", "thân thiện",
+  "hợp lý", "v.v.", "if possible"): write a number, a limit or what the user sees. Text shown verbatim in the
+  interface (a button label) stays: put it in quotes. The check ac_testable fails on these words.
 - Tag an AC "[ui]" right after its id (e.g. "AC-4 [ui]: …", with [review] too: "AC-4 [ui] [review]: …") when it
   is about what people see in the user interface: the build stage then needs a screenshot of it. [ui] does not
   change the test rule: an AC [ui] still needs a test unless it is also [review].

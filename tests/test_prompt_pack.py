@@ -173,3 +173,9 @@ def test_ac4_build_guides_say_check_after_a_few_edits_of_one_file() -> None:
     assert CHECK_EDITS not in _stage("code", "plan") and CHECK_EDITS not in _stage("quick", "scope")
     for template_name in ("code", "quick"):
         assert CHECK_EDITS not in _stage(template_name, "pr")
+
+
+def test_self2_ac9_understand_guide_warns_against_unmeasurable_words() -> None:
+    understand = _stage("code", "understand")
+    assert "Do not use words that cannot be measured in an AC" in understand
+    assert "write a number, a limit or what the user sees" in understand and "put it in quotes" in understand

@@ -54,9 +54,10 @@ VAGUE_TERMS = (
     "nhanh", "dễ dùng", "dễ sử dụng", "thân thiện", "hợp lý", "linh hoạt", "tối ưu", "mượt", "nếu có thể", "khi cần thiết", "v.v.", "vân vân",
     "todo", "???",
 )
-# A word counts only when it stands alone: no letter or digit right before or after (works for accented letters too)
+# A word counts only when it stands alone: no letter, digit or hyphen right before or after (works for accented
+# letters too), so a compound such as "fast-forward" is not judged
 VAGUE_RE = re.compile(
-    "(?<!\\w)(?:" + "|".join(re.escape(t).replace("\\ ", " ") for t in sorted(VAGUE_TERMS, key=len, reverse=True)) + ")(?!\\w)",
+    "(?<![\\w-])(?:" + "|".join(re.escape(t).replace("\\ ", " ") for t in sorted(VAGUE_TERMS, key=len, reverse=True)) + ")(?![\\w-])",
     re.IGNORECASE,
 )
 # Verbatim text (a button label, code) written between quotes on one line is not judged; an unclosed quote hides nothing

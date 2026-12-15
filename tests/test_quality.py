@@ -1389,6 +1389,13 @@ async def test_self2_ac2_quoted_words_are_not_vague(office: Office, tmp_path: Pa
     assert vague_terms('Then nút "Sửa nhanh hiện') == ["nhanh"]  # an unclosed quote hides nothing
 
 
+def test_vague_terms_skip_hyphenated_compounds() -> None:
+    from mimions.services.checks import vague_terms
+
+    assert vague_terms("Then main is fast-forwarded with a minimal-effort merge") == []
+    assert vague_terms("Then giao diện user-friendly và fast") == ["user-friendly", "fast"]
+
+
 async def test_self2_ac3_clean_ac_keeps_old_summary(office: Office, tmp_path: Path) -> None:
     result = await self2_testable(office, tmp_path, "- AC-1: Given a When b Then danh sách hiện trong vòng 2 giây\n")
     assert result.status == "passed" and result.summary == "1 AC đều kiểm thử được"

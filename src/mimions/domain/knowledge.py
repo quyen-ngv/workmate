@@ -55,3 +55,9 @@ class Skill(BaseModel):
     files: list[str] = Field(default_factory=list)  # sub-skills / references inside the skill folder
     created_by: str = ""
     updated_at: str = ""
+    # lifecycle, only for skills an actor wrote; derived from the usage table, never stored in SKILL.md
+    state: str = "active"  # active | stale | archived
+    idle_days: int = 0
+    pinned: bool = False
+    view_count: int = 0
+    archived_at: str = ""

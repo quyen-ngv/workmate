@@ -23,6 +23,7 @@ from mimions.domain.org import Actor
 from mimions.domain.run import WakeRequest
 from mimions.domain.stage import StageDef, StageRun, StageTemplate
 from mimions.domain.work import Comment, Interaction, InteractionKind, Ticket
+from mimions.engine.context import active_first, skill_line
 
 DOSSIER_LIMIT = 12_000
 RULES_LIMIT = 8_000
@@ -331,7 +332,7 @@ def build(
             + "\n".join(f"- {s['key']} · {s['title']} ({s['status']})" for s in similar)
         )
     if skills:
-        known.append("Skills (read with skill_read before using):\n" + "\n".join(f"- {s.ref.name}: {s.description}" for s in skills[:30]))
+        known.append("Skills (read with skill_read before using):\n" + "\n".join(skill_line(s) for s in active_first(skills)[:30]))
     parts["known"] = "# What the team already knows\n" + "\n\n".join(known) if known else ""
     route = " → ".join(f"[{s.id}]" if s.id == stage.id else s.id for s in template.stages)
     gate = f"After it: gate '{stage.gate}'." if stage.gate else "No gate after it."

@@ -14,7 +14,10 @@ import asyncio
 import logging
 import re
 import shutil
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -22,6 +25,7 @@ from mimions.core.events import EventBus
 from mimions.domain.errors import NotFound, OfficeError
 from mimions.domain.knowledge import Skill, SkillRef, SkillScope
 from mimions.domain.org import Actor, Position
+from mimions.store.db import Database
 
 log = logging.getLogger(__name__)
 
@@ -38,12 +42,127 @@ def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:48]
 
 
+ARCHIVE = ".archive"  # <root>/.archive/actors/<AI>/<skill>: never scanned by list()
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
 class SkillService:
-    def __init__(self, root: Path, bus: EventBus) -> None:
+    """Skill files plus the lifecycle of the ones an actor wrote (reads, edits, stale, archive, pin).
+
+    Usage is kept in the `skill_usage` table, read through an in-memory copy (`load()`), so the state shown in
+    prompts is a synchronous lookup and reading a skill never touches the git folder. Without a database the
+    service only stores files and every skill stays active. `now` is injected so tests can move time."""
+
+    def __init__(
+        self,
+        root: Path,
+        bus: EventBus,
+        db: Database | None = None,
+        *,
+        stale_days: int = 14,
+        archive_days: int = 30,
+        now: Callable[[], datetime] = _utcnow,
+    ) -> None:
         self.root = root
         self.bus = bus
+        self.db = db
+        self.stale_days = stale_days
+        self.archive_days = archive_days
+        self.now = now
         self._git_ready: bool | None = None
         self._lock = asyncio.Lock()
+        self._usage: dict[tuple[str, str, str], dict[str, Any]] = {}
+
+    # ---- usage ----------------------------------------------------------------------------------
+
+    async def load(self) -> None:
+        if self.db is None:
+            return
+        try:
+            rows = await self.db.fetchall("SELECT * FROM skill_usage")
+        except Exception:
+            log.warning("could not read skill usage", exc_info=True)
+            return
+        self._usage = {(r["scope"], r["owner"], r["name"]): r for r in rows}
+
+    @staticmethod
+    def _key(ref: SkillRef) -> tuple[str, str, str]:
+        return (ref.scope.value, ref.owner, ref.name)
+
+    def usage(self, ref: SkillRef) -> dict[str, Any] | None:
+        return self._usage.get(self._key(ref))
+
+    async def _write(self, sql: str, params: tuple, ref_key: tuple[str, str, str]) -> None:
+        """Run one statement, then refresh the cached row. A failure is logged and swallowed: counting must never
+        break the tool call that triggered it."""
+        if self.db is None:
+            return
+        try:
+            await self.db.execute(sql, params)
+            row = await self.db.fetchone("SELECT * FROM skill_usage WHERE scope=? AND owner=? AND name=?", ref_key)
+            if row:
+                self._usage[ref_key] = row
+        except Exception:
+            log.warning("could not record skill usage for %s", "/".join(ref_key), exc_info=True)
+
+    def _iso(self) -> str:
+        return self.now().isoformat(timespec="seconds")
+
+    async def touch_view(self, ref: SkillRef) -> None:
+        if ref.scope != SkillScope.ACTOR:
+            return
+        now = self._iso()
+        await self._write(
+            "INSERT INTO skill_usage(scope, owner, name, view_count, last_viewed_at, created_at) VALUES(?,?,?,1,?,?) "
+            "ON CONFLICT(scope, owner, name) DO UPDATE SET view_count = view_count + 1, last_viewed_at = excluded.last_viewed_at",
+            (*self._key(ref), now, now),
+            self._key(ref),
+        )
+
+    async def touch_patch(self, ref: SkillRef) -> None:
+        if ref.scope != SkillScope.ACTOR:
+            return
+        now = self._iso()
+        await self._write(
+            "INSERT INTO skill_usage(scope, owner, name, patch_count, last_patched_at, created_at) VALUES(?,?,?,1,?,?) "
+            "ON CONFLICT(scope, owner, name) DO UPDATE SET patch_count = patch_count + 1, last_patched_at = excluded.last_patched_at",
+            (*self._key(ref), now, now),
+            self._key(ref),
+        )
+
+    def _last_used(self, row: dict[str, Any]) -> datetime:
+        stamps = [datetime.fromisoformat(row[k]) for k in ("last_viewed_at", "last_patched_at", "created_at") if row.get(k)]
+        return max(stamps)
+
+    def last_used_at(self, ref: SkillRef) -> str:
+        """The day (YYYY-MM-DD) a skill was last read, edited or created; '' when it is not counted."""
+        row = self.usage(ref)
+        return self._last_used(row).date().isoformat() if row else ""
+
+    def _idle_days(self, row: dict[str, Any]) -> float:
+        return (self.now() - self._last_used(row)).total_seconds() / 86400
+
+    def _annotate(self, ref: SkillRef, created_by: str) -> dict[str, Any]:
+        """Lifecycle fields of a skill. Only a skill an actor wrote, not pinned, can be stale."""
+        if ref.scope != SkillScope.ACTOR:
+            return {}
+        row = self.usage(ref)
+        if not row:
+            return {}
+        out: dict[str, Any] = {"pinned": bool(row["pinned"]), "view_count": row["view_count"]}
+        if row["pinned"] or created_by == "office":
+            return out
+        idle = self._idle_days(row)
+        out["idle_days"] = int(idle)
+        if self.stale_days > 0 and idle > self.stale_days:
+            out["state"] = "stale"
+        return out
+
+    def _is_due(self, row: dict[str, Any]) -> bool:
+        return self.archive_days > 0 and self._idle_days(row) > self.archive_days
 
     # ---- paths ----------------------------------------------------------------------------
 
@@ -89,7 +208,7 @@ class SkillService:
         for scope, owner in self.refs_for(actor, position):
             for skill in self.list(scope, owner):
                 merged[skill.ref.name] = skill  # closer scope wins
-        return sorted(merged.values(), key=lambda s: s.ref.name)
+        return sorted(merged.values(), key=lambda s: (s.state != "active", s.ref.name))  # stale ones last
 
     def resolve(self, actor: Actor, position: Position, name: str) -> Skill:
         for scope, owner in reversed(self.refs_for(actor, position)):
@@ -112,23 +231,141 @@ class SkillService:
             raise NotFound(f"File '{path}' not found in skill '{ref.name}'")
         return target.read_text(encoding="utf-8")
 
-    def _load(self, ref: SkillRef, *, body: bool = True) -> Skill:
-        folder = self._dir(ref)
+    def _load(self, ref: SkillRef, *, body: bool = True, folder: Path | None = None) -> Skill:
+        folder = folder or self._dir(ref)
         meta, text = split_front_matter((folder / "SKILL.md").read_text(encoding="utf-8"))
         files = sorted(
             str(p.relative_to(folder)).replace("\\", "/") for p in folder.rglob("*") if p.is_file() and p.name != "SKILL.md"
         )
         stat = (folder / "SKILL.md").stat()
-        from datetime import UTC, datetime
-
+        created_by = str((meta.get("metadata") or {}).get("created_by", ""))
         return Skill(
             ref=ref,
             description=str(meta.get("description", "")),
             body=text if body else "",
             files=files,
-            created_by=str((meta.get("metadata") or {}).get("created_by", "")),
+            created_by=created_by,
             updated_at=datetime.fromtimestamp(stat.st_mtime, UTC).isoformat(timespec="seconds"),
+            **self._annotate(ref, created_by),
         )
+
+    # ---- lifecycle ------------------------------------------------------------------------------
+
+    def archived(self, owner: str | None = None) -> list[Skill]:
+        """Skills in the archive (newest first), each with its own name and `archived_at`."""
+        out: list[Skill] = []
+        for (scope, own, leaf), row in self._usage.items():
+            if scope != "archived" or (owner is not None and own != owner):
+                continue
+            folder = self.root / ARCHIVE / "actors" / own / leaf
+            if not (folder / "SKILL.md").exists():
+                continue
+            ref = SkillRef(scope=SkillScope.ACTOR, owner=own, name=row["orig_name"] or leaf)
+            skill = self._load(ref, body=False, folder=folder)
+            out.append(skill.model_copy(update={"state": "archived", "archived_at": row["archived_at"] or "", "pinned": False}))
+        return sorted(out, key=lambda s: s.archived_at, reverse=True)
+
+    def archived_row(self, owner: str, name: str) -> dict[str, Any] | None:
+        """The newest archive entry of this skill name, for `skill_read` to explain why it is gone."""
+        rows = [r for (sc, o, _), r in self._usage.items() if sc == "archived" and o == owner and r["orig_name"] == name]
+        return max(rows, key=lambda r: r["archived_at"] or "", default=None)
+
+    async def curate(self) -> list[SkillRef]:
+        """Archive the actor skills idle longer than `archive_days`. Idempotent; never deletes anything."""
+        done: list[SkillRef] = []
+        for skill in self.list(SkillScope.ACTOR):
+            ref = skill.ref
+            row = self.usage(ref)
+            if row is None:
+                # a skill that predates the table (or was never counted): start its clock now, never archive at once
+                now = self._iso()
+                await self._write(
+                    "INSERT OR IGNORE INTO skill_usage(scope, owner, name, created_at) VALUES(?,?,?,?)", (*self._key(ref), now), self._key(ref)
+                )
+                continue
+            if row["pinned"] or skill.created_by == "office" or not self._is_due(row):
+                continue
+            try:
+                if await self._archive(skill, row):
+                    done.append(ref)
+            except OSError:
+                log.warning("could not archive skill %s/%s", ref.owner, ref.name, exc_info=True)
+        return done
+
+    async def _archive(self, skill: Skill, row: dict[str, Any]) -> bool:
+        ref = skill.ref
+        idle = int(self._idle_days(row))
+        async with self._lock:
+            src = self._dir(ref)
+            if not (src / "SKILL.md").exists():
+                return False
+            base = self.root / ARCHIVE / "actors" / ref.owner
+            leaf = ref.name
+            if (base / leaf).exists():
+                leaf = f"{ref.name}-{self.now().strftime('%Y%m%d')}"
+                n = 2
+                while (base / leaf).exists():
+                    leaf = f"{ref.name}-{self.now().strftime('%Y%m%d')}-{n}"
+                    n += 1
+            base.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(src), str(base / leaf))
+            old = self._key(ref)
+            await self._write(
+                "UPDATE skill_usage SET scope='archived', name=?, orig_name=?, archived_at=? WHERE scope=? AND owner=? AND name=?",
+                (leaf, ref.name, self._iso(), *old),
+                ("archived", ref.owner, leaf),
+            )
+            self._usage.pop(old, None)
+            await self._commit(f"office: archive skill actors/{ref.owner}/{ref.name} ({idle} ngày không dùng)", "office")
+        self.bus.publish("skill.archived", ref=ref.model_dump(), idle_days=idle, path=f"{ARCHIVE}/actors/{ref.owner}/{leaf}")
+        return True
+
+    def find_archived(self, name: str, owner: str | None = None) -> list[Skill]:
+        return [s for s in self.archived(owner) if s.ref.name == name]
+
+    async def restore(self, ref: SkillRef, *, author: str = "office") -> Skill:
+        """Move an archived skill back. Refuses (422) when a skill now uses the name; nothing is overwritten."""
+        rows = [
+            (key, r) for key, r in self._usage.items() if key[0] == "archived" and key[1] == ref.owner and r["orig_name"] == ref.name
+        ]
+        if not rows:
+            raise NotFound(f"Skill '{ref.name}' không có trong kho lưu trữ")
+        (_, owner, leaf), row = max(rows, key=lambda kr: kr[1]["archived_at"] or "")
+        async with self._lock:
+            dest = self._dir(ref)
+            if dest.exists():
+                raise SkillError(f"Không khôi phục được: đã có skill '{ref.name}'. Đổi tên hoặc xoá skill đó trước")
+            src = self.root / ARCHIVE / "actors" / owner / leaf
+            if not (src / "SKILL.md").exists():
+                raise NotFound(f"Thư mục lưu trữ của '{ref.name}' không còn")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(src), str(dest))
+            if self.db is not None:
+                await self.db.execute("DELETE FROM skill_usage WHERE scope=? AND owner=? AND name=?", self._key(ref))
+                self._usage.pop(self._key(ref), None)
+            await self._write(
+                "UPDATE skill_usage SET scope='actor', name=?, orig_name=NULL, archived_at=NULL, last_viewed_at=? "
+                "WHERE scope='archived' AND owner=? AND name=?",
+                (ref.name, self._iso(), owner, leaf),
+                self._key(ref),
+            )
+            self._usage.pop(("archived", owner, leaf), None)
+            await self._commit(f"{author}: restore skill actors/{owner}/{ref.name}", author)
+        self.bus.publish("skill.restored", ref=ref.model_dump(), by=author)
+        return self._load(ref)
+
+    async def pin(self, ref: SkillRef, pinned: bool = True) -> Skill:
+        if ref.scope != SkillScope.ACTOR:
+            raise SkillError("Chỉ ghim được skill do AI viết (phạm vi actors)")
+        self.get(ref)  # NotFound when it does not exist
+        now = self._iso()
+        await self._write(
+            "INSERT INTO skill_usage(scope, owner, name, created_at, pinned) VALUES(?,?,?,?,?) "
+            "ON CONFLICT(scope, owner, name) DO UPDATE SET pinned = excluded.pinned",
+            (*self._key(ref), now, int(pinned)),
+            self._key(ref),
+        )
+        return self._load(ref)
 
     def _file(self, ref: SkillRef, path: str) -> Path:
         if not FILE.match(path) or ".." in path.split("/") or path == "SKILL.md":
@@ -171,6 +408,7 @@ class SkillService:
             )
             if commit:
                 await self._commit(f"{author}: save skill {ref.scope.value}/{ref.owner or '-'}/{ref.name}", author)
+        await self.touch_patch(ref)
         skill = self._load(ref)
         # context: where it happened (conversation_id / ticket_id), so the notice shows up there
         self.bus.publish("skill.saved", skill=skill.model_dump(), author=author, **(context or {}))
@@ -187,6 +425,7 @@ class SkillService:
             target.write_text(content, encoding="utf-8")
             if commit:
                 await self._commit(f"{author}: save {ref.name}/{path}", author)
+        await self.touch_patch(ref)
         return self._load(ref)
 
     async def delete(self, ref: SkillRef, *, author: str, path: str | None = None) -> None:
@@ -199,6 +438,12 @@ class SkillService:
                     raise NotFound(f"Skill '{ref.name}' not found")
                 shutil.rmtree(folder)
             await self._commit(f"{author}: delete {ref.name}{'/' + path if path else ''}", author)
+        if not path and self.db is not None:
+            self._usage.pop(self._key(ref), None)
+            try:
+                await self.db.execute("DELETE FROM skill_usage WHERE scope=? AND owner=? AND name=?", self._key(ref))
+            except Exception:
+                log.warning("could not drop skill usage of %s", ref.name, exc_info=True)
         self.bus.publish("skill.deleted", ref=ref.model_dump(), author=author)
 
     async def commit(self, message: str, author: str) -> None:

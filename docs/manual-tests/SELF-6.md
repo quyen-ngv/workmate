@@ -26,6 +26,6 @@
 2. Mong đợi: spec thiếu ví dụ chỉ bị cảnh báo, không chặn.
 
 ## Kết quả chạy thật
-- `uv run pytest -q -p no:cacheprovider -n 2`: 1751 passed trước khi sửa fixture; các file doc (`test_docflow`, `test_docpack`, `test_docweb`, `test_docstandard`, `test_doccore`): 113 passed sau khi sửa. Toàn bộ chạy lại ở stage_complete.
+- `uv run pytest -q -p no:cacheprovider -n 2` (sau thay đổi, toàn bộ): 1751 passed, 1 skipped. Các file khác có BR (`test_docreact`, `test_docrepo`, `test_doccontext`…) không cần sửa, đều xanh.
 - `uv run ruff check src tests`: All checks passed.
 - Test tự động của luật: `tests/test_docstandard.py` (các test `test_ac1_…` đến `test_ac9_…`).

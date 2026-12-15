@@ -111,6 +111,8 @@ Là khách hàng, tôi muốn hoàn tiền nhiều lần hơn, để không ph�
 ## 3. Quy tắc nghiệp vụ
 ### BR-1: Hạn mức là 9 lần mỗi ngày
 Áp cho mọi khách.
+Ví dụ 1: khách đã hoàn 8 lần hôm nay, yêu cầu hoàn lần 9 → được hoàn
+Ví dụ 2: khách đã hoàn 9 lần hôm nay, yêu cầu hoàn lần 10 → bị từ chối
 Truy vết: {epic}/REQ-1
 Thay đổi: {epic}/F-1
 

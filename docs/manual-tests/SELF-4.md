@@ -51,4 +51,4 @@ Giả lập thời gian bằng cách sửa mốc trong DB thử (script `manual_
 
 ## Lệnh tự động
 
-`uv run pytest -q -p no:cacheprovider tests/test_skill_lifecycle.py` → 28 passed.
+`uv run pytest -q -p no:cacheprovider tests/test_skill_lifecycle.py` → 30 passed.

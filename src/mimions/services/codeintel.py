@@ -129,7 +129,7 @@ class CodeIntelService:
         waited = 0
         while True:
             await asyncio.sleep(every_s)
-            if self.office.scheduler.running() and waited < 3:
+            if self.office.scheduler.running and waited < 3:
                 waited += 1
                 continue
             waited = 0

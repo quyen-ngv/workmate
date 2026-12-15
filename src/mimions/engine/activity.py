@@ -97,6 +97,13 @@ class ActivityTracker:
         if kind == "rules":
             refs = payload.get("refs") or []
             return Activity(kind="rule", title=f"Áp dụng {len(refs)} rule: {', '.join(refs[:8])}", fields={"refs": refs})
+        if kind == "hook":
+            name, file, code = payload.get("name"), payload.get("file"), payload.get("exit")
+            if payload.get("warning"):
+                title = f"🪝 {name}: không chạy được ở {file} ({_one_line(str(payload['warning']), 100)})"
+                return Activity(kind="hook", title=title, status="error", fields=payload)
+            title = f"🪝 {name}: " + (f"sạch ở {file}" if code == 0 else f"báo lỗi ở {file}")
+            return Activity(kind="hook", title=title, status="ok" if code == 0 else "error", fields=payload)
         if kind == "deviation":
             return Activity(kind="deviation", title=f"Lệch plan: {_one_line(str(payload.get('what', '')), 160)}", fields=payload)
         if kind == "stage":

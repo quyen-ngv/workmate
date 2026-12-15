@@ -83,6 +83,7 @@ Là khách, tôi muốn biết khi vượt hạn mức.
 
 ## Quy tắc nghiệp vụ
 ### BR-1: Hạn mức tính theo ngày
+Ví dụ 1: hạn mức ngày 50.000.000đ, đã chuyển 30.000.000đ, chuyển thêm 20.000.000đ → thành công
 Truy vết: EP-4/REQ-1
 Thay đổi: EP-4/F-1
 Nguồn: src/pay/limit.py:50-60

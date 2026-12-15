@@ -1,7 +1,7 @@
 # Bộ chuẩn mặc định (docs/specs/2026-11-13-doc-core.md mục 4.1).
 # Đơn vị muốn chuẩn khác: tạo thư mục riêng có pack.yaml viết `extends: default` rồi chỉ khai phần khác.
 name: default
-version: 2
+version: 3
 extends: null
 
 syntax:                           # từ khoá parser nhận; đơn vị viết tiếng Anh thì đổi ở đây
@@ -15,6 +15,7 @@ syntax:                           # từ khoá parser nhận; đơn vị viết 
     option: ["Phương án"]         # "Phương án A: …"
     choice: ["Chọn"]              # "Chọn: A — vì …"
     chosen_by: ["Chọn bởi"]       # "Chọn bởi: Minh"
+    example: ["Ví dụ"]            # "Ví dụ 1: đơn 2.000.000đ, hạng Bạc → giảm 100.000đ"
   relations:                      # liên kết có kiểu tới mục khác / ticket khác: một dòng dưới mục, ngoài mọi mục, hoặc cả mục "## <từ>"
     depends_on: ["Phụ thuộc"]     # "Phụ thuộc: T-1" · "Phụ thuộc: AO-14" · "Phụ thuộc: AO-14/C-2" (phải có cái kia trước)
     relates: ["Liên quan"]        # đụng cùng một chỗ, nên đọc của nhau; không chặn nhau
@@ -75,6 +76,8 @@ rules:                             # mỗi luật = một kiểu nguyên thuỷ 
   R-D-OPTIONS: {type: has_line,  kinds: [D], line: option, min: 2,            severity: error}
   R-D-CHOICE:  {type: has_line,  kinds: [D], line: choice,                    severity: error}
   R-D-CHOSEN-BY: {type: has_line, kinds: [D], line: chosen_by,                severity: error}
+  # Quy tắc không có ví dụ bằng giá trị thật thì chưa ai chắc hiểu giống nhau: mỗi BR ≥1 dòng "Ví dụ …:"
+  R-BR-EXAMPLE: {type: has_line, kinds: [BR], line: example, min: 1,          severity: error}
   # Thứ tự làm không thể là một vòng: T-1 cần T-2 mà T-2 lại cần T-1
   R-DEP-ACYCLIC: {type: acyclic, relation: depends_on,                        severity: error}
 
@@ -105,6 +108,7 @@ reviews:                           # lượt AI soát CHẤT LƯỢNG một tài
       - Terms are used consistently with the analysis.
       - No design leaks in (no tables, classes, endpoints or libraries).
       - Each BR is testable.
+      - Each `Ví dụ:` line gives concrete input values and the expected result; where a rule has a limit, one example sits on the limit.
   Q-DESIGN:
     doc: design
     at: [design]
@@ -182,7 +186,10 @@ instructions:                      # viết một lần; stage ghép các khối
     its business spec as the document `spec.T-n` from the `spec` template: user stories `US-n`, acceptance criteria
     `AC-n.m` (Given / When / Then, one observable outcome each; cover the error, permission, empty and limit cases,
     not only the happy path), business rules `BR-n`. Use the terms of the analysis. Each AC or BR traces to the
-    requirement it comes from as `<this ticket key>/REQ-n`. A rule that goes against how the system works today names
+    requirement it comes from as `<this ticket key>/REQ-n`. Under every BR write at least one line
+    `Ví dụ <n>: <concrete input values> → <expected result>`; a rule with a threshold also gets an example right on
+    the threshold and one where the rule does not apply. If you cannot state the expected result it is not an
+    example, it is a `Q-n`. A rule that goes against how the system works today names
     that fact with `Thay đổi: <this ticket key>/F-n`. Every REQ of the analysis must be covered by at least one AC, BR
     or T, or be listed under "Ngoài phạm vi" of the analysis with the reason. A question about one task is a `Q-n` in
     that task's spec.

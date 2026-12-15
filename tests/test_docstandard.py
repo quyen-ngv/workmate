@@ -327,3 +327,102 @@ def test_quotes_are_stored_on_the_item():
     data["syntax"]["quote"] = []
     with pytest.raises(PackError, match="syntax.quote"):
         build_pack(data)
+
+
+# --- SELF-6: every BR carries a concrete example -----------------------------------------------------------------
+
+
+def br_findings(spec: str) -> list:
+    return of(run_rules(PACK, {"T-12/spec": parse(spec, "spec", PACK)}), "R-BR-EXAMPLE")
+
+
+def spec_with(body: str) -> str:
+    return f"# Nghiệp vụ — T-12\nPhiên bản: 1\n\n## Quy tắc nghiệp vụ\n{body}\n"
+
+
+def test_ac1_br_without_example_line_gets_one_error_finding_on_that_br():
+    [f] = br_findings(spec_with("### BR-1: Giảm giá\nTruy vết: EP-4/REQ-1"))
+    assert (f.rule, f.severity, f.doc, f.item) == ("R-BR-EXAMPLE", "error", "T-12/spec", "BR-1")
+    assert "Ví dụ" in f.message
+
+
+def test_ac2_br_with_numbered_example_line_has_no_finding():
+    assert br_findings(spec_with("### BR-1: Giảm giá\nVí dụ 1: đơn 2.000.000đ → giảm 100.000đ\nTruy vết: EP-4/REQ-1")) == []
+
+
+def test_ac3_only_the_br_without_example_is_reported_among_two():
+    body = "### BR-1: A\nVí dụ: 1 → 2\n\n### BR-2: B\nTruy vết: EP-4/REQ-1"
+    assert [f.item for f in br_findings(spec_with(body))] == ["BR-2"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "### BR-1: A\n```\nVí dụ 1: 1 → 2\n```",
+        "- AC-1.1 — Given a When b Then c\n  Ví dụ: 1 → 2\n\n### BR-1: A",
+        "Ví dụ: 1 → 2\n\n### BR-1: A",
+    ],
+    ids=["code-fence", "under-ac", "outside-any-item"],
+)
+def test_ac4_example_in_code_fence_under_ac_or_outside_any_item_does_not_satisfy_br(body):
+    assert [f.item for f in br_findings(spec_with(body))] == ["BR-1"]
+
+
+@pytest.mark.parametrize("label", ["Ví dụ:", "Ví dụ 1:", "Ví dụ A:"])
+@pytest.mark.parametrize("form", ["heading", "list"])
+def test_ac5_example_label_variants_and_br_forms_are_accepted(label, form):
+    body = f"### BR-1: A\n{label} 1 → 2" if form == "heading" else f"- BR-1 A\n  {label} 1 → 2"
+    assert br_findings(spec_with(body)) == []
+
+
+def test_ac5_example_word_without_colon_is_not_counted():
+    assert [f.item for f in br_findings(spec_with("### BR-1: A\nví dụ như sau 1 → 2"))] == ["BR-1"]
+
+
+def test_ac5_an_empty_example_line_is_still_counted_like_an_empty_option_line():
+    assert br_findings(spec_with("### BR-1: A\nVí dụ:")) == []
+
+
+def test_ac6_rule_ignores_spec_without_br_and_design_decisions():
+    assert br_findings(spec_with("- AC-1.1 — Given a When b Then c")) == []
+    design = parse(DESIGN, "design", PACK)
+    assert of(run_rules(PACK, {"T-12/design": design}), "R-BR-EXAMPLE") == []
+
+
+def test_ac7_default_pack_loads_with_example_line_rubric_instruction_and_version_3():
+    assert PACK.version == 3
+    assert PACK.syntax.lines["example"] == ["Ví dụ"]
+    rule = PACK.rules["R-BR-EXAMPLE"]
+    assert (rule.type, rule.kinds, rule.line, rule.min, rule.severity) == ("has_line", ["BR"], "example", 1, "error")
+    assert any("Ví dụ:" in line for line in PACK.reviews["Q-SPEC"].rubric)
+    assert "Ví dụ <n>:" in PACK.instructions["breakdown"]
+
+
+def test_ac7_spec_template_has_two_example_lines_before_trace():
+    text = PACK.template_text("spec")
+    br = text[text.index("### BR-1") : text.index("## 5.")]
+    assert br.index("Ví dụ 1:") < br.index("Ví dụ 2:") < br.index("Truy vết:")
+
+
+def test_ac8_default_spec_template_passes_r_template_and_filled_version_passes_br_example():
+    spec = parse(PACK.template_text("spec"), "spec", PACK)
+    found = run_rules(PACK, {"T-12/spec": spec})
+    assert of(found, "R-TEMPLATE") == [] and of(found, "R-BR-EXAMPLE") == []
+    assert spec.item("BR-1").lines["example"]
+    assert of(run_rules(PACK, docs()), "R-BR-EXAMPLE") == []
+
+
+def test_ac9_child_pack_can_downgrade_br_example_to_warn():
+    data = raw_default()
+    data["rules"]["R-BR-EXAMPLE"]["severity"] = "warn"
+    pack = build_pack(data)
+    [f] = of(run_rules(pack, {"T-12/spec": parse(spec_with("### BR-1: A"), "spec", pack)}), "R-BR-EXAMPLE")
+    assert f.severity == "warn"
+
+
+def test_ac9_pack_without_example_line_but_rule_is_rejected_with_location():
+    data = raw_default()
+    del data["syntax"]["lines"]["example"]
+    with pytest.raises(PackError) as err:
+        build_pack(data)
+    assert any(p.startswith("rules.R-BR-EXAMPLE.line:") for p in err.value.problems)

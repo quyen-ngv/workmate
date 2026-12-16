@@ -141,6 +141,7 @@ def _code() -> StageTemplate:
                     "repo:setup",  # optional (profile.setup: fetch the dependencies), skipped when not declared
                     "repo:build",
                     "repo:test",
+                    "tests_catch_change",  # SELF-9: the new tests go red when the changed code is put back to the merge base
                     "repo:lint",
                     "coverage_changed_lines",
                     "review_clean",

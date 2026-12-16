@@ -614,6 +614,94 @@ async def check_plan_has_ac_map(ctx: CheckContext) -> CheckResult:
     return CheckResult(id="plan_has_ac_map", status="passed", summary=summary, data={"review": review})
 
 
+TC_RE = re.compile(r"(?<![\w-])TC-(\d+)(?!\d)", re.IGNORECASE)
+CASE_KINDS = ("hợp lệ", "biên", "lỗi", "bảng", "trạng thái")
+CASE_SPLIT = re.compile(r"[|\[\](),:]")
+EXEMPT_RE = re.compile(r"^AC[-\s]?(\d+)\s*:\s*không có ca biên/lỗi\s*:(.*)$", re.IGNORECASE)
+
+
+def read_test_plan(plan: str) -> tuple[list[dict[str, str]], list[str], list[str], dict[str, str]]:
+    """(cases, unmapped TC ids, unclassified TC ids, exemptions AC-n → reason) read line by line from a plan.
+
+    A line is a case when it has TC-n, then the first AC id after it, then a kind label (one of CASE_KINDS)."""
+    cases: list[dict[str, str]] = []
+    unmapped: list[str] = []
+    unclassified: list[str] = []
+    exempt: dict[str, str] = {}
+    for line in plan.splitlines():
+        plain = line.replace("*", "").strip().lstrip("-+ \t").strip()
+        skip = EXEMPT_RE.match(plain)
+        if skip:
+            if skip.group(2).strip():
+                exempt[f"AC-{int(skip.group(1))}"] = skip.group(2).strip()
+            continue
+        tc = TC_RE.search(line)
+        if not tc:
+            continue
+        tc_id = f"TC-{int(tc.group(1))}"
+        ac = AC_RE.search(line, tc.end())
+        if not ac:
+            unmapped.append(tc_id)
+            continue
+        kind = next((p.strip().lower() for p in CASE_SPLIT.split(line[ac.end() :].replace("*", "")) if p.strip().lower() in CASE_KINDS), None)
+        if kind is None:
+            unclassified.append(tc_id)
+            continue
+        cases.append({"id": tc_id, "ac": f"AC-{int(ac.group(1))}", "kind": kind})
+    return cases, unmapped, unclassified, exempt
+
+
+def test_cases(plan: str) -> list[dict[str, str]]:
+    """The test cases (id, ac, kind) written as TC-n lines of a plan."""
+    return read_test_plan(plan)[0]
+
+
+async def check_test_design(ctx: CheckContext) -> CheckResult:
+    requirements = ctx.docs.get("requirements", "")
+    acs = list(ac_blocks(requirements))
+    tagged = review_ids(requirements)
+    needed = [a for a in acs if a not in tagged]
+    if not needed:
+        return CheckResult(id="test_design", status="skipped", summary="requirements không có AC đánh số cần ca kiểm" if not acs else "mọi AC đều kiểm bằng review")
+    cases, unmapped, unclassified, exempt = read_test_plan(ctx.docs.get("plan", ""))
+    ids = [c["id"] for c in cases]
+    duplicates = list(dict.fromkeys(i for i in ids if ids.count(i) > 1))
+    unknown = list(dict.fromkeys(c["ac"] for c in cases if c["ac"] not in acs))
+    unmapped = [i for i in dict.fromkeys(unmapped) if i not in ids]
+    unclassified = [i for i in dict.fromkeys(unclassified) if i not in ids]
+    mine = [c for c in cases if c["ac"] in needed]
+    missing: list[str] = []
+    problems: list[str] = []
+    for ac in needed:
+        kinds = [c["kind"] for c in mine if c["ac"] == ac]
+        if not kinds:
+            problems.append(f"{ac} chưa có ca kiểm nào")
+        elif "hợp lệ" not in kinds:
+            problems.append(f"{ac} chưa có ca hợp lệ")
+        elif set(kinds) == {"hợp lệ"} and ac not in exempt:
+            problems.append(f"{ac} chỉ có ca hợp lệ (thêm ca biên/lỗi, hoặc ghi '{ac}: không có ca biên/lỗi: <lý do>')")
+        else:
+            continue
+        missing.append(ac)
+    counts = {k: n for k in CASE_KINDS if (n := sum(1 for c in mine if c["kind"] == k))}
+    data = {
+        "cases": cases, "counts": counts, "missing": missing, "exempt": {a: r for a, r in exempt.items() if a in needed},
+        "unmapped": unmapped, "unclassified": unclassified, "duplicates": duplicates, "unknown_ac": unknown,
+    }
+    if missing or duplicates:
+        parts = problems + ([f"trùng id ca kiểm: {', '.join(duplicates)}"] if duplicates else [])
+        if unmapped:
+            parts.append(f"dòng thiếu id AC (không tính): {', '.join(unmapped)}")
+        if unclassified:
+            parts.append(f"dòng thiếu loại ca hợp lệ, dùng một trong {', '.join(CASE_KINDS)} (không tính): {', '.join(unclassified)}")
+        return CheckResult(id="test_design", status="failed", summary="; ".join(parts), data=data)
+    summary = f"{len(mine)} ca kiểm cho {len(needed)} AC: " + ", ".join(f"{n} {k}" for k, n in counts.items())
+    for ac in needed:
+        if ac in data["exempt"]:
+            summary += f"; {ac} không có ca biên/lỗi: {data['exempt'][ac]}"
+    return CheckResult(id="test_design", status="passed", summary=summary, data=data)
+
+
 async def check_plan_has_options(ctx: CheckContext) -> CheckResult:
     count = len(OPTION.findall(ctx.docs.get("plan", "")))
     if count < 2:
@@ -800,6 +888,7 @@ BUILTIN = {
     "ac_testable": check_ac_testable,
     "plan_has_ac_map": check_plan_has_ac_map,
     "plan_ac": check_plan_ac,
+    "test_design": check_test_design,
     "plan_has_options": check_plan_has_options,
     "steps_done": check_steps_done,
     "tests_changed": check_tests_changed,

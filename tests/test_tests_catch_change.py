@@ -135,9 +135,21 @@ async def test_ac3_tree_is_back_after_green_timeout_and_crash(office: Office, tm
         return await real(argv, cwd, **kw)
 
     monkeypatch.setattr(checks_mod, "run_argv", boom)
-    with pytest.raises(RuntimeError):
-        await run_check(office, ticket, repo)
+    result = await run_check(office, ticket, repo)
+    assert result.status == "failed" and "boom" in result.summary
     assert snapshot(repo) == before
+
+
+async def test_ac3_a_mutant_that_cannot_be_made_is_failed_not_judged(office: Office, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ticket, repo = await setup(office, tmp_path, code=DOUBLE, test="assert True\n")
+    real = checks_mod.run_argv
+
+    async def no_checkout(argv, cwd, **kw):
+        return (1, "locked", 0.0) if argv[:3] == ["git", "checkout", argv[2]] and argv[2] != "HEAD" else await real(argv, cwd, **kw)
+
+    monkeypatch.setattr(checks_mod, "run_argv", no_checkout)
+    result = await run_check(office, ticket, repo)
+    assert result.status == "failed" and "không đặt được" in result.summary
 
 
 async def test_ac4_exempt_line_with_reason_passes_with_warning(office: Office, tmp_path: Path) -> None:
@@ -151,6 +163,9 @@ def test_ac4_reason_is_cut_and_decorations_are_accepted() -> None:
     assert len(no_red_reason("không cần test đỏ: " + "a" * 300) or "") == 200
     assert no_red_reason("- **Không cần test đỏ:** rename") == "rename"
     assert no_red_reason("Không cần test đỏ : lý do `x`") == "lý do `x`"
+    # BR-5: a line of its own; the phrase inside a sentence or the prompt's placeholder is not an exemption
+    assert no_red_reason("Tôi sẽ ghi 'không cần test đỏ: vì sao' nếu cần") is None
+    assert no_red_reason("không cần test đỏ: <lý do>") is None
 
 
 async def test_ac5_red_run_with_exempt_line_still_reports_exit(office: Office, tmp_path: Path) -> None:

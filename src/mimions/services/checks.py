@@ -69,7 +69,7 @@ REVIEW_TAG = re.compile(r"\bAC[-\s]?(\d+)(?!\d)[ \t]*(?:\[ui\][ \t]*)?\[review\]
 # "AC-3 [ui]: …": a UI criterion; when UI files changed, the build stage wants a screenshot of it (check ui_evidence)
 UI_TAG = re.compile(r"\bAC[-\s]?(\d+)(?!\d)[ \t]*(?:\[review\][ \t]*)?\[ui\]", re.IGNORECASE)
 NO_SHOT = re.compile(r"(?i)không chụp được[ \t]*:[ \t]*(.+)")
-NO_RED = re.compile(r"(?i)không cần test đỏ[ \t]*(?:\*\*)?[ \t]*:[ \t]*(?:\*\*)?[ \t]*([^\n]*)")
+NO_RED = re.compile(r"(?im)^[ \t]*(?:[-*>][ \t]+|\d+[.)][ \t]+)*(?:\*\*)?[ \t]*không cần test đỏ[ \t]*(?:\*\*)?[ \t]*:[ \t]*(?:\*\*)?[ \t]*([^\n]*)")
 NO_RED_REASON_MAX = 200
 AC_HEAD = re.compile(r"(?i)^AC[-\s]?\d+[ \t]*(?:\[\w+\][ \t]*)*[:.\-–]?[ \t]*")
 # Same line only: an empty "Cách kiểm:" must not take the text of the next line
@@ -1153,7 +1153,7 @@ def no_red_reason(handoff: str) -> str | None:
     """The reason of a handoff line "không cần test đỏ: <lý do>", None when there is no such line or its reason is empty."""
     for m in NO_RED.finditer(handoff):
         reason = re.sub(r"[\s*]+$", "", m.group(1)).strip()
-        if reason:
+        if reason and not re.fullmatch(r"<[^>]*>", reason):  # the prompt's own "<lý do>" is no reason
             return reason[:NO_RED_REASON_MAX]
     return None
 
@@ -1197,33 +1197,47 @@ async def check_tests_catch_change(ctx: CheckContext) -> CheckResult:
     runner = ctx.office.stages.checks
     outputs: list[str] = []
     code = 0
+    problem = ""  # why the mutant could not be made or run: the verdict would be about the wrong tree
     try:
         for path, kind in code_files.items():
             if kind == "A":
-                (ws / path).unlink(missing_ok=True)  # not there at the merge base
+                try:
+                    (ws / path).unlink(missing_ok=True)  # not there at the merge base
+                except OSError as exc:
+                    problem = f"không xoá được {path}: {exc}"
             else:
-                await run_argv(["git", "checkout", base, "--", path], ws, timeout=60)
-        for argv in argv_list:
-            code, out, secs = await run_argv(argv, ws, timeout=timeout, env=runner._env(ctx))
-            outputs.append(f"$ {' '.join(argv)}\n{out}\n(exit {code}, {secs:.0f}s)")
-            if code != 0:
+                put, out, _ = await run_argv(["git", "checkout", base, "--", path], ws, timeout=60)
+                if put != 0:
+                    problem = f"không đặt được {path} về điểm chung với {main}: {out.strip()[-150:]}"
+            if problem:
                 break
+        if not problem:
+            for argv in argv_list:
+                code, out, secs = await run_argv(argv, ws, timeout=timeout, env=runner._env(ctx))
+                outputs.append(f"$ {' '.join(argv)}\n{out}\n(exit {code}, {secs:.0f}s)")
+                if code != 0:  # the first command that does not pass decides
+                    break
+    except Exception as exc:  # the tree is still put back below, and then checked
+        problem = f"lệnh test ném lỗi: {type(exc).__name__}: {exc}"
     finally:
         back = [f for f, k in code_files.items() if k != "D"]
         gone = [f for f, k in code_files.items() if k == "D"]  # the branch deleted them: absent at HEAD
+        restored = [0]
         if back:
-            await run_argv(["git", "checkout", "HEAD", "--", *back], ws, timeout=120)
+            restored.append((await run_argv(["git", "checkout", "HEAD", "--", *back], ws, timeout=120))[0])
         if gone:
-            await run_argv(["git", "rm", "-q", "-f", "--ignore-unmatch", "--", *gone], ws, timeout=120)
+            restored.append((await run_argv(["git", "rm", "-q", "-f", "--ignore-unmatch", "--", *gone], ws, timeout=120))[0])
     ref = runner._save(ctx, cid, "\n\n".join(outputs))
     head_after, clean_after = await git_state(ws)
-    if head_after != head or not clean_after:
+    if head_after != head or not clean_after or any(restored):
         status = (await run_argv(["git", "status", "--porcelain"], ws, timeout=30))[1].strip()
         return CheckResult(
             id=cid, status="failed", output_ref=ref, data={"exit": code},
             summary=f"không trả được cây làm việc về HEAD sau khi thử bỏ phần code thay đổi, còn: {' '.join(status.split())[:200]}. "
                     "Chạy `git checkout HEAD -- .` rồi xem lại",
         )  # fmt: skip
+    if problem:
+        return CheckResult(id=cid, status="failed", output_ref=ref, summary=f"{problem} (cây đã trả về HEAD)", data={"exit": code})
     data: dict[str, Any] = {"exit": code, "files": sorted(code_files)[:50]}
     if code in (124, 127):
         what = "hết giờ" if code == 124 else "không chạy được"

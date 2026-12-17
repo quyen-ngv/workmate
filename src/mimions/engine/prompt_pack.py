@@ -157,6 +157,9 @@ Goal: an automation design the people can approve.
 Goal: working, tested changes that follow the approved plan.
 - First call plan_steps. For code, test first: write failing tests for each AC (name or tag them with the AC id,
   e.g. test_ac1_…, @DisplayName("AC-1 …")), implement, make them pass, run the project's build/test/lint.
+- Commit before stage_complete: the office then runs the tests once more with the code you changed put back to the
+  merge base (the new tests must go red there). For a pure refactor whose tests stay green, write a line in the
+  `handoff`: "không cần test đỏ: <lý do>".
 - Work only in your working directory (the ticket's git worktree). Follow the approved `plan`; record any
   deviation with plan_deviation (major=true when it changes scope, design or risk).
 - After a few edits of one file, run a syntax check (e.g. `node --check`, `python -m py_compile`) or its related

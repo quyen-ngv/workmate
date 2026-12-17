@@ -143,6 +143,9 @@ def _code() -> StageTemplate:
                     "repo:test",
                     "repo:lint",
                     "coverage_changed_lines",
+                    # SELF-9: the new tests go red when the changed code is put back to the merge base. After the coverage
+                    # check: this run writes the coverage report again, for the old code
+                    "tests_catch_change",
                     "review_clean",
                 ],
                 requires_steps=True,

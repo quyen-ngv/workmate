@@ -69,6 +69,8 @@ REVIEW_TAG = re.compile(r"\bAC[-\s]?(\d+)(?!\d)[ \t]*(?:\[ui\][ \t]*)?\[review\]
 # "AC-3 [ui]: …": a UI criterion; when UI files changed, the build stage wants a screenshot of it (check ui_evidence)
 UI_TAG = re.compile(r"\bAC[-\s]?(\d+)(?!\d)[ \t]*(?:\[review\][ \t]*)?\[ui\]", re.IGNORECASE)
 NO_SHOT = re.compile(r"(?i)không chụp được[ \t]*:[ \t]*(.+)")
+NO_RED = re.compile(r"(?im)^[ \t]*(?:[-*>][ \t]+|\d+[.)][ \t]+)*(?:\*\*)?[ \t]*không cần test đỏ[ \t]*(?:\*\*)?[ \t]*:[ \t]*(?:\*\*)?[ \t]*([^\n]*)")
+NO_RED_REASON_MAX = 200
 AC_HEAD = re.compile(r"(?i)^AC[-\s]?\d+[ \t]*(?:\[\w+\][ \t]*)*[:.\-–]?[ \t]*")
 # Same line only: an empty "Cách kiểm:" must not take the text of the next line
 HOW_TO_CHECK = re.compile(r"(?im)\bcách kiểm[ \t]*(?:\*\*)?[ \t]*:[ \t]*(?:\*\*)?[ \t]*(.*)$")
@@ -121,7 +123,7 @@ class CheckRunner:
         ctx.results = results
         not_synced = False
         for check_id in self._derived(ticket, stage, list(only if only is not None else stage.checks)):
-            if not_synced and (check_id.startswith("repo:") or check_id == "coverage_changed_lines"):
+            if not_synced and (check_id.startswith("repo:") or check_id in ("coverage_changed_lines", "tests_catch_change")):
                 # The branch lacks main's new commits: building or testing it now would test old code (SI-21);
                 # coverage reads the report of the repo:test that did not run, so it would score an old one (SI-37)
                 result = CheckResult(id=check_id, status="skipped", summary=f"{NOT_SYNCED} (xem check main_synced)")
@@ -1138,6 +1140,123 @@ async def check_coverage_changed_lines(ctx: CheckContext) -> CheckResult:
     return CheckResult(id="coverage_changed_lines", status=status, summary=f"{pct:.0f}% dòng thay đổi được test ({covered}/{total}, cần ≥ {minimum:.0f}%)", data={"pct": pct})
 
 
+async def _mutant_files(workspace: Path, base: str) -> dict[str, str] | None:
+    """path → A/M/D of what the branch changed since `base` (a rename is a delete and an add), None when git fails."""
+    code, out, _ = await run_argv(["git", "diff", "--name-status", "--no-renames", "-z", f"{base}...HEAD"], workspace, timeout=60)
+    if code != 0:
+        return None
+    parts = out.split("\0")
+    return {path: kind[:1] for kind, path in zip(parts[0::2], parts[1::2], strict=False) if kind and path}
+
+
+def no_red_reason(handoff: str) -> str | None:
+    """The reason of a handoff line "không cần test đỏ: <lý do>", None when there is no such line or its reason is empty."""
+    for m in NO_RED.finditer(handoff):
+        reason = re.sub(r"[\s*]+$", "", m.group(1)).strip()
+        if reason and not re.fullmatch(r"<[^>]*>", reason):  # the prompt's own "<lý do>" is no reason
+            return reason[:NO_RED_REASON_MAX]
+    return None
+
+
+async def check_tests_catch_change(ctx: CheckContext) -> CheckResult:
+    """One mutant, no library: put the files the branch changed (not the tests) back to the merge base, run the
+    project's test command once, and put the tree back at HEAD whatever happens. A red run proves the tests look at
+    the change; a green run means they pass without it (SELF-9)."""
+    cid = "tests_catch_change"
+
+    def skip(why: str) -> CheckResult:
+        return CheckResult(id=cid, status="skipped", summary=why)
+
+    git = _git_ctx(ctx)
+    if git is None:
+        return skip("không phải git worktree")
+    ws, main = git
+    profile = ctx.project.profile if ctx.project else {}
+    argv_list = command_list(profile, "test")
+    if not argv_list:
+        return skip("project chưa khai báo lệnh test (profile.test)")
+    test_result = next((r for r in ctx.results if r.id == "repo:test"), None)
+    if test_result is None or test_result.status != "passed":
+        return skip("repo:test của vòng này chưa qua nên chưa có gì để so")
+    head, clean = await git_state(ws)
+    if not head:
+        return skip("không đọc được HEAD của worktree")
+    if not clean:
+        return skip("cây làm việc chưa sạch (còn thay đổi chưa commit): commit trước, office không tự commit hay stash")
+    base = await merge_base(ws, main)
+    changes = await _mutant_files(ws, base) if base else None
+    if not base or changes is None:
+        return skip(f"không tìm được điểm chung với nhánh {main}")
+    globs = profile.get("test_glob") or DEFAULT_TEST_GLOBS
+    code_files = {f: k for f, k in changes.items() if not is_test(f, globs)}
+    if not any(is_test(f, globs) for f in changes):
+        return skip("diff không có file test")
+    if not code_files:
+        return skip("diff không có file code ngoài test")
+    timeout = float(profile.get("timeouts", {}).get("test", 900)) if isinstance(profile.get("timeouts"), dict) else 900.0
+    runner = ctx.office.stages.checks
+    outputs: list[str] = []
+    code = 0
+    problem = ""  # why the mutant could not be made or run: the verdict would be about the wrong tree
+    try:
+        for path, kind in code_files.items():
+            if kind == "A":
+                try:
+                    (ws / path).unlink(missing_ok=True)  # not there at the merge base
+                except OSError as exc:
+                    problem = f"không xoá được {path}: {exc}"
+            else:
+                put, out, _ = await run_argv(["git", "checkout", base, "--", path], ws, timeout=60)
+                if put != 0:
+                    problem = f"không đặt được {path} về điểm chung với {main}: {out.strip()[-150:]}"
+            if problem:
+                break
+        if not problem:
+            for argv in argv_list:
+                code, out, secs = await run_argv(argv, ws, timeout=timeout, env=runner._env(ctx))
+                outputs.append(f"$ {' '.join(argv)}\n{out}\n(exit {code}, {secs:.0f}s)")
+                if code != 0:  # the first command that does not pass decides
+                    break
+    except Exception as exc:  # the tree is still put back below, and then checked
+        problem = f"lệnh test ném lỗi: {type(exc).__name__}: {exc}"
+    finally:
+        back = [f for f, k in code_files.items() if k != "D"]
+        gone = [f for f, k in code_files.items() if k == "D"]  # the branch deleted them: absent at HEAD
+        restored = [0]
+        if back:
+            restored.append((await run_argv(["git", "checkout", "HEAD", "--", *back], ws, timeout=120))[0])
+        if gone:
+            restored.append((await run_argv(["git", "rm", "-q", "-f", "--ignore-unmatch", "--", *gone], ws, timeout=120))[0])
+    ref = runner._save(ctx, cid, "\n\n".join(outputs))
+    head_after, clean_after = await git_state(ws)
+    if head_after != head or not clean_after or any(restored):
+        status = (await run_argv(["git", "status", "--porcelain"], ws, timeout=30))[1].strip()
+        return CheckResult(
+            id=cid, status="failed", output_ref=ref, data={"exit": code},
+            summary=f"không trả được cây làm việc về HEAD sau khi thử bỏ phần code thay đổi, còn: {' '.join(status.split())[:200]}. "
+                    "Chạy `git checkout HEAD -- .` rồi xem lại",
+        )  # fmt: skip
+    if problem:
+        return CheckResult(id=cid, status="failed", output_ref=ref, summary=f"{problem} (cây đã trả về HEAD)", data={"exit": code})
+    data: dict[str, Any] = {"exit": code, "files": sorted(code_files)[:50]}
+    if code in (124, 127):
+        what = "hết giờ" if code == 124 else "không chạy được"
+        return CheckResult(id=cid, status="skipped", summary=f"lệnh test {what} (exit {code}) trên code cũ nên không cho kết luận", output_ref=ref, data=data)
+    if code != 0:
+        data["note"] = "module mới chưa có ở code cũ thì test đỏ vì lỗi import: tín hiệu yếu hơn"
+        return CheckResult(id=cid, status="passed", summary=f"test đỏ khi bỏ phần code thay đổi (exit {code})", output_ref=ref, data=data)
+    reason = no_red_reason(ctx.docs.get("handoff", ""))
+    if reason:
+        return CheckResult(
+            id=cid, status="passed", summary=f"⚠️ test vẫn qua khi bỏ phần code thay đổi, handoff miễn: {reason}", output_ref=ref, data={**data, "exempt": reason}
+        )
+    return CheckResult(
+        id=cid, status="failed", output_ref=ref, data=data,
+        summary="test vẫn qua khi bỏ phần code thay đổi: test chưa kiểm phần vừa sửa (thêm assert vào hành vi mới; "
+                "nếu là refactor thuần thì ghi 'không cần test đỏ: <lý do>' vào handoff)",
+    )  # fmt: skip
+
+
 async def check_flaky_rerun(ctx: CheckContext) -> CheckResult:
     argv_list = command_list(ctx.project.profile if ctx.project else {}, "test")
     if not argv_list or ctx.workspace is None:
@@ -1320,6 +1439,7 @@ BUILTIN.update(
         "log_lint": check_log_lint,
         "coverage_changed_lines": check_coverage_changed_lines,
         "flaky_rerun": check_flaky_rerun,
+        "tests_catch_change": check_tests_catch_change,
         "review_clean": check_review_clean,
     }
 )

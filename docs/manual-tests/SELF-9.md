@@ -11,7 +11,7 @@
 ## Ca 2 — sửa một hàm có test thật (UI, AC-13)
 1. Tạo ticket quy trình `code` sửa một hàm của repo mẫu; duyệt requirements và plan.
 2. Khi bước Làm hoàn tất, mở ticket ở `/team`.
-3. Mong đợi: danh sách check có `tests_catch_change` màu xanh, summary `test đỏ khi bỏ phần code thay đổi (exit N)`, đứng ngay sau `repo:test`.
+3. Mong đợi: danh sách check có `tests_catch_change` màu xanh, summary `test đỏ khi bỏ phần code thay đổi (exit N)`, đứng sau `coverage_changed_lines`.
 
 ## Ca 3 — test giả (AC-13)
 1. Trong repo mẫu, thêm test `assert True` cho phần sửa rồi cho AI hoàn tất bước Làm.

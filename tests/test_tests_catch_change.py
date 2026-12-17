@@ -275,7 +275,7 @@ async def test_ac11_test_glob_of_the_profile_is_respected(office: Office, tmp_pa
 def test_ac12_build_stage_lists_the_check_after_repo_test_and_quick_does_not() -> None:
     templates = default_templates()
     ids = templates["code"].stage("build").checks
-    assert ids[ids.index("repo:test") + 1] == "tests_catch_change"
+    assert ids.index("repo:test") < ids.index("coverage_changed_lines") < ids.index("tests_catch_change") < ids.index("review_clean")
     quick = templates["quick"]
     assert all("tests_catch_change" not in s.checks for s in quick.stages)
     from mimions.engine import prompt_pack
@@ -298,3 +298,25 @@ async def test_ac12_skipped_when_main_is_not_synced(office: Office, tmp_path: Pa
     assert [r.status for r in results] == ["failed", "skipped"]
     assert checks_mod.NOT_SYNCED in results[1].summary
     subprocess.run(["git", "-C", str(repo), "status"], check=True, capture_output=True)
+
+
+async def test_coverage_is_scored_on_the_new_code_not_on_the_mutant_run(office: Office, tmp_path: Path) -> None:
+    """The mutant run writes the project's coverage report again, for the old code: coverage must be read before it."""
+    ticket_id, repo = await setup(office, tmp_path, code=DOUBLE, test=GOOD)
+    cover = tmp_path / "cover.py"
+    cover.write_text(
+        "import pathlib, runpy\n"
+        "new = 'x * 2' in pathlib.Path('src/app.py').read_text(encoding='utf-8')\n"
+        "pathlib.Path('cov.info').write_text(f'SF:src/app.py\\nDA:2,{int(new)}\\nend_of_record\\n', encoding='utf-8')\n"
+        "runpy.run_path('tests/check.py')\n",
+        encoding="utf-8",
+    )
+    (repo / ".git/info/exclude").write_text("cov.info\n__pycache__/\n", encoding="utf-8")
+    ticket = await office.tickets.get(ticket_id)
+    await office.projects.configure(ticket.project_id, profile={"test": [sys.executable, str(cover)], "coverage": {"path": "cov.info", "kind": "lcov"}})
+    template = await office.stages.template_of(ticket)
+    wanted = ("repo:test", "tests_catch_change", "coverage_changed_lines")
+    order = [c for c in default_templates()["code"].stage("build").checks if c in wanted]
+    srun = await office.stages.ensure_run(ticket)
+    results = await office.stages.checks.run(ticket, template.stage("build"), srun, workspace=repo, run_id=None, only=order)
+    assert {r.id: r.status for r in results} == dict.fromkeys(wanted, "passed"), [(r.id, r.summary) for r in results]

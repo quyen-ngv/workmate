@@ -141,9 +141,11 @@ def _code() -> StageTemplate:
                     "repo:setup",  # optional (profile.setup: fetch the dependencies), skipped when not declared
                     "repo:build",
                     "repo:test",
-                    "tests_catch_change",  # SELF-9: the new tests go red when the changed code is put back to the merge base
                     "repo:lint",
                     "coverage_changed_lines",
+                    # SELF-9: the new tests go red when the changed code is put back to the merge base. After the coverage
+                    # check: this run writes the coverage report again, for the old code
+                    "tests_catch_change",
                     "review_clean",
                 ],
                 requires_steps=True,

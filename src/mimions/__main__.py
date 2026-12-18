@@ -75,7 +75,16 @@ async def cmd_serve(office: Office, args: argparse.Namespace) -> None:
     out("(link chứa mã đăng nhập — đừng chia sẻ; Ctrl+C để dừng)")
     if not args.no_browser:
         webbrowser.open(url)
-    await server.serve()
+
+    async def stop_when_asked() -> None:
+        await office.exit_requested.wait()  # self-improvement: restart on the new code (`mimions supervise`)
+        server.should_exit = True
+
+    watcher = asyncio.create_task(stop_when_asked())
+    try:
+        await server.serve()
+    finally:
+        watcher.cancel()
 
 
 async def cmd_telegram(office: Office, args: argparse.Namespace) -> None:
@@ -193,6 +202,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--view-only", action="store_true", help="web UI only: the scheduler does not start, the AI runs nothing")
     p.add_argument("--token-env", metavar="NAME", help="take the sign-in token from this environment variable (not saved to disk)")
     p.set_defaults(fn=cmd_serve)
+
+    p = sub.add_parser("supervise", help="run `serve` and keep it running: restart it on new code (self-improvement) or after a crash, "
+                                         "roll back a version that does not start")
+    p.add_argument("--host")
+    p.add_argument("--port", type=int)
+    p.add_argument("--no-browser", action="store_true")
+    p.set_defaults(fn=None)
     return parser
 
 
@@ -203,7 +219,7 @@ async def _main(args: argparse.Namespace) -> int:
     await office.open()
     try:
         await args.fn(office, args)
-        return 0
+        return office.exit_code
     except OfficeError as exc:
         out(f"error: {exc}")
         return 1
@@ -216,6 +232,10 @@ def main() -> None:
         sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     args = build_parser().parse_args()
+    if args.command == "supervise":
+        from mimions.supervise import supervise
+
+        sys.exit(supervise(args))
     try:
         sys.exit(asyncio.run(_main(args)))
     except KeyboardInterrupt:

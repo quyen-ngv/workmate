@@ -108,6 +108,7 @@ TOOL_LISTS = (
     ("mimions.tools.infra_tools", "INFRA_TOOLS"),
     ("mimions.tools.chat_tools", "CHAT_TOOLS"),
     ("mimions.tools.docrepo_tools", "DOCS_TOOLS"),
+    ("mimions.tools.self_tools", "SELF_TOOLS"),
 )
 
 

@@ -63,6 +63,7 @@ from mimions.services.prwatch import PullRequestWatcher
 from mimions.services.review import ReviewService
 from mimions.services.rules import RuleService
 from mimions.services.runs import RunService
+from mimions.services.selfimprove import SelfImproveService
 from mimions.services.skills import SkillService, split_front_matter
 from mimions.services.sourcehub import SourceHub
 from mimions.services.sources import SourceService
@@ -106,6 +107,7 @@ class Office:
         self.skills = SkillService(settings.data_dir / "skills", self.bus)
         self.automations = AutomationService(self, settings.data_dir / "automations")
         self.merges = MergeService(self)
+        self.self_improve = SelfImproveService(self)
         self.workspaces = WorkspaceManager(settings.workspaces_dir)
         self.teams = TeamService(self.db, self.bus)
         self.stages = StageService(self)
@@ -146,6 +148,9 @@ class Office:
         self.notifier = ChatNotifier(self)
         self.telegram: Any = None  # channels.telegram.TelegramBridge once a bot token is configured
         self._tasks: list[asyncio.Task[None]] = []
+        # the office asks to stop (self-improvement: restart on new code); `mimions serve` exits with exit_code
+        self.exit_requested = asyncio.Event()
+        self.exit_code = 0
 
     async def open(self) -> None:
         await self.db.open()
@@ -153,6 +158,7 @@ class Office:
         self.chat.default_project_id = default.id
         self.tickets.default_team = self.teams.default_team_id  # one team: a ticket that names none is its
         await self.teams.adopt_orphans()
+        await self.mcp_servers.move_to_connections()  # MCP servers kept in a team's settings → Connections
         await self.docs.load_profiles()
 
     async def start(self, *, schedule: bool = True) -> None:
@@ -171,6 +177,7 @@ class Office:
         if schedule:
             self._tasks.append(asyncio.create_task(self.scheduler.run_forever(), name="scheduler"))
             self._tasks.append(asyncio.create_task(run_timers(self), name="timers"))
+            self._tasks.append(asyncio.create_task(self._self_improve_loop(), name="self-improve"))
             # the mirror asks each cycle whether a tracker is connected: one added later is mirrored without a restart
             self._tasks.append(asyncio.create_task(self.jira.run_forever(), name="jira"))
             self._tasks.append(asyncio.create_task(self.prs.run_forever(), name="pull-requests"))
@@ -181,6 +188,22 @@ class Office:
                 self._tasks.append(asyncio.create_task(self.codeintel.run_forever(self.settings.index_sweep_s), name="index-sweep"))
             if self.docrepo.enabled:
                 self._tasks.append(asyncio.create_task(self.docrepo.run_forever(), name="docs-repo"))
+
+    def request_exit(self, code: int) -> None:
+        self.exit_code = code
+        self.exit_requested.set()
+
+    async def _self_improve_loop(self, every_s: float = 20.0) -> None:
+        try:
+            await self.self_improve.after_start()
+        except Exception:
+            log.exception("self-improvement: reading the last restart failed")
+        while not self.exit_requested.is_set():
+            try:
+                await self.self_improve.tick()
+            except Exception:
+                log.exception("self-improvement tick failed")
+            await asyncio.sleep(every_s)
 
     async def start_notifier(self) -> None:
         ready = asyncio.Event()

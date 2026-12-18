@@ -24,9 +24,14 @@ class ConnectionBody(BaseModel):
     config: dict[str, Any] = Field(default_factory=dict)
     enabled: bool = True
     write: bool = False
+    description: str = ""
     secret_ref: str | None = None
     # Only ever sent to the office, never returned: stored in <data_dir>/secrets/. None = keep what is there.
     secret: dict[str, str] | None = None
+
+
+class AllowedToolsBody(BaseModel):
+    allowed_tools: list[str] = Field(default_factory=list, max_length=100)
 
 
 class DocPackBody(BaseModel):
@@ -103,7 +108,8 @@ def register(app: FastAPI, office: Office) -> None:
 
     @app.post("/api/connections")
     async def save_connection(body: ConnectionBody) -> dict[str, Any]:
-        spec = ConnectionSpec(id=body.id.strip(), use=body.use, scope=body.scope, config=body.config, enabled=body.enabled, write=body.write, secret_ref=body.secret_ref)
+        spec = ConnectionSpec(id=body.id.strip(), use=body.use, scope=body.scope, config=body.config, enabled=body.enabled, write=body.write,
+                              description=body.description, secret_ref=body.secret_ref)
         previous = await office.connections.get(spec.id)
         if spec.secret_ref is None and previous is not None:
             spec = spec.model_copy(update={"secret_ref": previous.secret_ref})
@@ -119,6 +125,33 @@ def register(app: FastAPI, office: Office) -> None:
         if await office.connections.get(connection_id) is None:
             raise HTTPException(404, f"không có kết nối '{connection_id}'")
         return (await office.connections.health(connection_id)).model_dump()
+
+    @app.post("/api/connections/{connection_id}/tools")
+    async def connection_tools(connection_id: str) -> dict[str, Any]:
+        """An MCP connection's tools (the server is asked), with those that run without asking."""
+        from mimions.adapters import registry
+        from mimions.domain.team import MCP_DEFAULT_ALLOWED
+
+        spec = await office.connections.get(connection_id)
+        if spec is None or spec.use != "mcp":
+            raise HTTPException(404, f"không có kết nối MCP '{connection_id}'")
+        try:
+            tools = await (await office.connections.adapter(connection_id)).list_tools()
+        except ConnectorError as exc:
+            raise fail(exc) from exc
+        config = registry.validate(spec)
+        return {"tools": tools, "allowed_tools": list(getattr(config, "allowed_tools", [])), "suggested": list(MCP_DEFAULT_ALLOWED)}
+
+    @app.put("/api/connections/{connection_id}/allowed-tools")
+    async def connection_allowed_tools(connection_id: str, body: AllowedToolsBody) -> dict[str, Any]:
+        spec = await office.connections.get(connection_id)
+        if spec is None or spec.use != "mcp":
+            raise HTTPException(404, f"không có kết nối MCP '{connection_id}'")
+        try:
+            saved = await office.connections.save(spec.model_copy(update={"config": {**spec.config, "allowed_tools": body.allowed_tools}}))
+        except ConnectorError as exc:
+            raise fail(exc) from exc
+        return saved.model_dump()
 
     @app.delete("/api/connections/{connection_id}")
     async def remove_connection(connection_id: str) -> dict[str, Any]:

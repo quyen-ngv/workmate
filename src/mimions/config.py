@@ -9,6 +9,23 @@ import yaml
 from pydantic import BaseModel
 
 
+class SelfImprove(BaseModel):
+    """The office improving its own code (services/selfimprove.py): it reads back how its runs went, opens a ticket
+    on its own project, codes the fix, merges it when the tests pass and restarts on the new code (under
+    `mimions supervise`, which rolls back a version that does not start). Off unless asked for."""
+
+    enabled: bool = False
+    project: str | None = None  # name or id of the project of this code; None = the project whose folder runs it
+    review_every_h: float = 24  # a review on a clock (0 = off)
+    on_failure: bool = True  # a review when runs went wrong since the last one (failed, looping, stalled, tool errors)
+    min_gap_s: float = 900  # at least this long between two reviews started by failures
+    max_open: int = 1  # self-improvement tickets open at once
+    max_per_day: int = 5  # self-improvement tickets started in 24 hours
+    auto_approve: bool = True  # pass the stage gates of its own tickets (requirement, plan, knowledge)
+    auto_merge: bool = True  # merge its own ticket at stage pr (the project's tests run on the merge first)
+    auto_restart: bool = True  # after a merge: finish the runs in progress, then restart on the new code
+
+
 class Settings(BaseModel):
     data_dir: Path
     key_prefix: str = "AO"
@@ -58,6 +75,7 @@ class Settings(BaseModel):
     # The office as a read-only MCP server at /mcp for developers' IDEs, each with a personal token (web/mcp_api.py).
     # Off unless asked for: it lets code and documents be read from outside the office's own runs.
     mcp_server: bool = False
+    self_improve: SelfImprove = SelfImprove()
     environment: dict = {}  # what this machine can run (written by `mimions doctor` / init)
 
     @property

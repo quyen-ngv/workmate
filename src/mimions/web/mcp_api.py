@@ -91,14 +91,24 @@ class _Sources:
     def _within(ticket: Ticket | None) -> Ticket:
         return ticket if ticket is not None else Ticket(id=0, key="", title="")
 
-    async def get(self, ticket: Ticket | None, ref: str) -> Any:
-        return await self._hub.get(self._within(ticket), ref)
+    def scope(self, ticket: Ticket | None) -> Any:
+        return self._hub.scope(self._within(ticket))
 
-    async def search(self, ticket: Ticket | None, query: str, limit: int = 10) -> list[dict[str, Any]]:
-        return await self._hub.search(self._within(ticket), query, limit=limit)
+    async def get(self, ticket: Ticket | None, ref: str, connection: str | None = None) -> Any:
+        return await self._hub.get(self._within(ticket), ref, connection)
+
+    async def search(self, ticket: Ticket | None, query: str, limit: int = 10, connection: str | None = None) -> list[dict[str, Any]]:
+        return await self._hub.search(self._within(ticket), query, limit=limit, connection=connection)
 
     async def mark_read(self, *_args: Any, **_kwargs: Any) -> list[str]:
         return []
+
+
+class _Connections:
+    """Only what the connections say they hold (source_connections): never saving, removing or reaching an adapter."""
+
+    def __init__(self, office: Office) -> None:
+        self.source_lines = office.connections.source_lines
 
 
 class _Docs:
@@ -114,6 +124,7 @@ class _View:
         self.tickets = _Tickets(office, scope)
         self.codeintel = office.codeintel
         self.sourcehub = _Sources(office)
+        self.connections = _Connections(office)
         self.docs = _Docs(office)
 
 

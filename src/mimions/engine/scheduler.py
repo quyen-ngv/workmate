@@ -36,6 +36,7 @@ class Scheduler:
         self._busy: dict[tuple[str, str], str] = {}
         self._direct_busy: dict[str, str] = {}  # run_id → project_id, for projects edited in place
         self._paused_until = 0.0
+        self.hold: str | None = None  # why no new run starts now (a restart waits for the runs in progress)
         self._quota_file = office.settings.data_dir / "quota.json"
         self.last_rate_limit: dict[str, Any] | None = self._load_quota()
         self._throttled = False
@@ -101,6 +102,8 @@ class Scheduler:
 
     async def tick(self) -> list[str]:
         started: list[str] = []
+        if self.hold:
+            return started  # the queue stays in the store: it runs after the restart
         for wake in await self.office.wakes.pending(due_only=True):
             kind = "chat" if wake.ticket_id is None else "ticket"
             # One extra slot is reserved for chat so the user always gets an answer.

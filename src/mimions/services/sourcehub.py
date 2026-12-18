@@ -49,37 +49,44 @@ class SourceHub:
             return Scope(team_id=self.office.teams._default)
         return Scope(team_id=ticket.team_id, project_id=ticket.project_id, ticket_key=ticket.key)
 
-    async def _sources(self, scope: Scope) -> list[tuple[ConnectionSpec, Any]]:
+    async def _sources(self, scope: Scope, only: str | None = None) -> list[tuple[ConnectionSpec, Any]]:
+        """The connections that read documents, nearest first; `only`: just that one (the AI picked it by its
+        description), refused with the names of the others when it is not one of them."""
         out = []
         for spec in await self.office.connections.candidates(Capability.DOCS, scope):
             try:
                 out.append((spec, await self.office.connections.adapter(spec.id)))
             except ConnectorError:
                 continue  # no secret yet: as good as not connected
+        if only:
+            picked = [s for s in out if s[0].id == only]
+            if not picked and out:
+                raise ConnectorError("not_found", f"Không có kết nối '{only}' đọc tài liệu. Có: {', '.join(s.id for s, _ in out)}")
+            return picked
         return out
 
     async def connected(self, ticket: Ticket | None) -> bool:
         return bool(await self._sources(self.scope(ticket)))
 
-    async def recognize(self, ticket: Ticket | None, text: str) -> list[tuple[ConnectionSpec, Any, DocRef]]:
+    async def recognize(self, ticket: Ticket | None, text: str, only: str | None = None) -> list[tuple[ConnectionSpec, Any, DocRef]]:
         """Which connected system says a reference is one of its documents, nearest connection first."""
         scope = self.scope(ticket)
         found = []
-        for spec, adapter in await self._sources(scope):
+        for spec, adapter in await self._sources(scope, only):
             for ref in adapter.recognize(text):
                 found.append((spec, adapter, ref.model_copy(update={"connection": spec.id})))
         return found
 
-    async def get(self, ticket: Ticket | None, ref: str) -> Fetched:
+    async def get(self, ticket: Ticket | None, ref: str, connection: str | None = None) -> Fetched:
         """A document by what people write: an issue key, a page URL, a page id. Raises ConnectorError: `unconfigured`
         when nothing is connected, `not_found` when no connection knows the reference, `forbidden` outside its scope."""
         scope = self.scope(ticket)
-        sources = await self._sources(scope)
+        sources = await self._sources(scope, connection)
         if not sources:
             raise ConnectorError("unconfigured", NOT_CONNECTED)
         text = ref.strip()
         last: ConnectorError | None = None
-        for spec, adapter, doc_ref in await self.recognize(ticket, text):
+        for spec, adapter, doc_ref in await self.recognize(ticket, text, connection):
             if not adapter.in_scope(doc_ref, scope):
                 last = ConnectorError("forbidden", f"{text} nằm ngoài phạm vi của kết nối '{spec.id}'")
                 continue
@@ -123,9 +130,9 @@ class SourceHub:
             (connection_id, ref.ref, content.version, content.title, content.text, json.dumps(meta, ensure_ascii=False), utcnow()),
         )
 
-    async def search(self, ticket: Ticket | None, query: str, limit: int = 10) -> list[dict[str, Any]]:
+    async def search(self, ticket: Ticket | None, query: str, limit: int = 10, connection: str | None = None) -> list[dict[str, Any]]:
         scope = self.scope(ticket)
-        sources = await self._sources(scope)
+        sources = await self._sources(scope, connection)
         if not sources:
             raise ConnectorError("unconfigured", NOT_CONNECTED)
         hits: list[dict[str, Any]] = []

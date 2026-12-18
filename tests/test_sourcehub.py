@@ -155,6 +155,27 @@ async def test_search_across_connections(office: Office) -> None:
     assert "Không tìm thấy" in await tool("source_search")({"query": "zzz"}, ctx)
 
 
+async def test_the_ai_picks_a_connection_by_its_description(office: Office) -> None:
+    """Several connections of one kind, each described by people: the AI sees the descriptions (its prompt,
+    source_connections) and searches or reads only the one that fits."""
+    await office.connections.save(ConnectionSpec(id="wiki-pay", use="fake_wiki", config={"spaces": ["PAY"]}, description="Nghiệp vụ thanh toán: hạn mức, hoàn tiền"))
+    await office.connections.save(ConnectionSpec(id="wiki-hr", use="fake_wiki", config={"spaces": ["HR"]}))
+    assert (await office.connections.get("wiki-pay")).description == "Nghiệp vụ thanh toán: hạn mức, hoàn tiền"
+    ticket, ctx = await ticket_ctx(office)
+    listed = await tool("source_connections")({}, ctx)
+    assert "- wiki-pay (Wiki giả): Nghiệp vụ thanh toán: hạn mức, hoàn tiền" in listed
+    assert "- wiki-hr (Wiki giả): chưa có mô tả" in listed
+
+    PAGES["https://wiki.acme/HR/8"] = {"title": "Hạn mức nghỉ phép", "text": "Hạn mức nghỉ phép 12 ngày.", "version": 1}
+    both = await tool("source_search")({"query": "hạn mức"}, ctx)
+    assert "[wiki-pay]" in both and "[wiki-hr]" in both, "without `connection` every connection is searched"
+    only = await tool("source_search")({"query": "hạn mức", "connection": "wiki-pay"}, ctx)
+    assert "[wiki-pay]" in only and "[wiki-hr]" not in only
+    assert "qua kết nối wiki-pay" in await tool("source_get")({"ref": LIMITS, "connection": "wiki-pay"}, ctx)
+    with pytest.raises(ToolError, match="Không có kết nối 'nope'.*wiki-hr, wiki-pay"):
+        await tool("source_search")({"query": "x", "connection": "nope"}, ctx)
+
+
 async def test_a_cited_outside_document_is_pinned_as_evidence(office: Office) -> None:
     await connect(office)
     epic = await office.tickets.create("Nâng hạn mức")

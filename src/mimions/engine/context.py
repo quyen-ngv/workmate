@@ -103,6 +103,7 @@ def system_prompt(
     language: str,
     skills: list[Skill] | None = None,
     memories: list[Memory] | None = None,
+    sources: list[str] | None = None,
 ) -> str:
     parts = [
         f"You are {actor.name}, {position.title}" + (f" ({actor.specialty})" if actor.specialty else "") + ".",
@@ -118,6 +119,13 @@ def system_prompt(
     if memories:
         # Dates let the model prefer the newer of two conflicting memories.
         parts.append("# What you remember\n" + "\n".join(_memory_lines(memories)))
+    if sources:
+        # what people wrote each connection holds: the AI searches / reads the one that fits (`connection` argument)
+        parts.append(
+            "# Connected systems\nWhen a question is about what one of these holds, pass its id as `connection` to "
+            "source_search / source_get (no `connection` searches them all); an MCP server's own tools are called "
+            "directly (mcp__<id>__<tool>).\n" + "\n".join(sources[:30])
+        )
     return "\n\n".join(parts)
 
 
@@ -254,9 +262,15 @@ NO_REPLY = "(no reply)"
 
 
 def chat_system_prompt(
-    position: Position, actor: Actor, *, language: str, skills: list[Skill] | None = None, memories: list[Memory] | None = None
+    position: Position,
+    actor: Actor,
+    *,
+    language: str,
+    skills: list[Skill] | None = None,
+    memories: list[Memory] | None = None,
+    sources: list[str] | None = None,
 ) -> str:
-    return system_prompt(position, actor, language=language, skills=skills, memories=memories) + "\n\n" + CHAT_RULES
+    return system_prompt(position, actor, language=language, skills=skills, memories=memories, sources=sources) + "\n\n" + CHAT_RULES
 
 
 def chat_prompt(

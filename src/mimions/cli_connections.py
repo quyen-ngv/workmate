@@ -99,7 +99,7 @@ async def _add(office: Office, args: argparse.Namespace) -> None:
     try:
         info = registry.describe(args.use)
         secret = read_secret_file(args.secret_file) if args.secret_file else prompt_secret(info)
-        spec = await office.connections.save(ConnectionSpec(id=args.id, use=args.use, scope=args.scope, config=config, write=args.write), secret=secret)
+        spec = await office.connections.save(ConnectionSpec(id=args.id, use=args.use, scope=args.scope, config=config, write=args.write, description=args.description), secret=secret)
     except ConnectorError as exc:
         _fail(str(exc))
     out(f"Đã lưu kết nối {spec.id} ({info['title']}, phạm vi {spec.scope}, {'được ghi' if spec.write else 'chỉ đọc'}).")
@@ -142,5 +142,6 @@ def register(sub: Any) -> None:
     p.add_argument("--config", help="JSON by the adapter's config (address, allowed projects / spaces / repositories…); never a secret")
     p.add_argument("--scope", default="office", help="office (default) | team:<id> | project:<id>")
     p.add_argument("--write", action="store_true", help="may comment, open pull requests, publish (read-only without it)")
+    p.add_argument("--description", default="", help="what it holds, so the AI knows when to read it (e.g. \"specs and business rules of team PAY\")")
     p.add_argument("--secret-file", help='a JSON file with the secret, e.g. {"token": "…"}; without it the secret is asked at a prompt')
     p.set_defaults(fn=cmd_connections)

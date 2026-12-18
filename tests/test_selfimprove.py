@@ -1,0 +1,243 @@
+"""The office improving its own code: what stops it, the digest of what went wrong, the self-improvement ticket, its
+gates and merge driven without a person, the restart on new code and how the next start reads it, and the supervisor
+that restarts the office and rolls back a version that does not come up."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import socket
+import sys
+from collections.abc import AsyncIterator
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from mimions.app import Office
+from mimions.config import Settings
+from mimions.domain.ids import utcnow
+from mimions.domain.work import InteractionKind, ProjectAccess, TicketStatus
+from mimions.services import selfimprove
+from mimions.services.selfimprove import MARKER, RESTART_EXIT, RESULT, SUPERVISED_ENV
+from mimions.supervise import Supervisor
+from mimions.tools.registry import ToolCtx
+from mimions.tools.self_tools import run_events, self_improve_skip
+
+from .fakes import FakeRuntime
+from .seed import build_repo, git, seed_db
+
+
+@pytest.fixture
+async def office(tmp_path, monkeypatch) -> AsyncIterator[Office]:
+    repo = build_repo(tmp_path / "code", {"app.py": "print('v1')\n"})
+    monkeypatch.setattr(selfimprove, "code_root", lambda: repo)
+    o = Office(Settings(data_dir=tmp_path / "home", self_improve={"enabled": True}), runtime=FakeRuntime(scripts=[]))
+    seed_db(o.settings.db_path)
+    await o.open()
+    await o.projects.create("mimions", path=str(repo), access=ProjectAccess.WORKTREE)
+    yield o
+    await o.close()
+
+
+async def add_run(office: Office, *, status: str = "failed", error: str | None = None, ticket_id: int | None = None) -> str:
+    actor = await office.ensure_ai()
+    run_id = f"run_{abs(hash((status, error, ticket_id, utcnow()))) % 10**9}"
+    await office.db.execute(
+        "INSERT INTO runs(id, actor_id, kind, ticket_id, status, error, started_at, finished_at) VALUES (?, ?, 'ticket', ?, ?, ?, ?, ?)",
+        (run_id, actor.id, ticket_id, status, error, utcnow(), utcnow()),
+    )
+    return run_id
+
+
+async def add_event(office: Office, run_id: str, kind: str, payload: dict) -> None:
+    await office.db.execute("INSERT INTO run_events(run_id, kind, payload_json, created_at) VALUES (?, ?, ?, ?)",
+                            (run_id, kind, json.dumps(payload), utcnow()))
+
+
+# ---- what stops it ---------------------------------------------------------------------------------------------
+
+
+async def test_it_says_why_it_cannot_run(office: Office) -> None:
+    assert await office.self_improve.problems() == []
+    repo = Path((await office.self_improve.project()).path)
+    (repo / "app.py").write_text("print('dirty')\n", encoding="utf-8")
+    assert "chưa commit" in " ".join(await office.self_improve.problems())
+    git(repo, "checkout", "--", "app.py")
+    git(repo, "checkout", "-b", "feature")
+    assert "đang chạy ở nhánh «feature»" in " ".join(await office.self_improve.problems())
+    office.settings.self_improve.enabled = False
+    assert "đang tắt" in (await office.self_improve.problems())[0]
+
+
+# ---- the review ---------------------------------------------------------------------------------------------
+
+
+async def test_the_digest_groups_what_went_wrong(office: Office) -> None:
+    bad = await add_run(office, error="process ended while the run was active")
+    await add_event(office, bad, "tool_use", {"id": "t1", "tool": "Bash", "input": {"command": "kiro-cli --version"}})
+    await add_event(office, bad, "tool_result", {"id": "t1", "error": True, "text": "which: no kiro-cli in PATH"})
+    await add_event(office, bad, "health", {"state": "looping", "title": "sửa test_waive.py 3 lần mà không chạy lại test"})
+    await add_event(office, bad, "check", {"id": "tests_changed", "status": "failed", "summary": "không có test nào đổi"})
+    await add_run(office, status="succeeded")
+    text, signals = await office.self_improve.digest("2000-01-01")
+    assert signals == 4
+    assert "## Run lỗi" in text and "process ended" in text
+    assert "- Bash ×1" in text and "no kiro-cli" in text
+    assert "[looping]" in text and "tests_changed" in text
+
+
+async def test_a_review_opens_one_ticket_within_the_limits(office: Office) -> None:
+    run = await add_run(office, error="boom")
+    ticket = await office.self_improve.review("thử")
+    assert ticket is not None and ticket.stage == "understand"
+    assert ticket.title == "Tự cải tiến: thử" and "boom" in ticket.description and run in ticket.description
+    assert (await office.self_improve.rows("open"))[0]["ticket_id"] == ticket.id
+    assert await office.self_improve.review("lần hai") is None, "max_open: one at a time"
+    with pytest.raises(Exception, match="chưa xong"):
+        await office.self_improve.review("tay", manual=True)
+    # its own runs never start a review: a failure of the self-improvement ticket is not a signal
+    await office.db.execute("UPDATE self_improve SET state = 'closed'")
+    await add_run(office, error="lỗi của chính nó", ticket_id=ticket.id)
+    text, signals = await office.self_improve.digest("2000-01-01")
+    assert signals == 1 and "boom" in text and "lỗi của chính nó" not in text
+
+
+async def test_nothing_wrong_means_no_ticket_unless_asked(office: Office) -> None:
+    assert await office.self_improve.review("lịch") is None
+    assert (await office.self_improve.review("tay", manual=True)) is not None
+
+
+# ---- driving its own ticket -----------------------------------------------------------------------------------
+
+
+async def test_gates_are_passed_and_the_merge_started(office: Office, monkeypatch) -> None:
+    await add_run(office, error="boom")
+    ticket = await office.self_improve.review("thử")
+    gate = SimpleNamespace(kind=InteractionKind.APPROVE_STAGE, id="i1")
+    answered, merged = [], []
+    monkeypatch.setattr(office.interactions, "pending", lambda **kw: _done([gate]))
+    monkeypatch.setattr(office.stages, "answer_gate", lambda item, response, by: _done(answered.append((item.id, response["approved"], by))))
+    monkeypatch.setattr(office.merges, "panel", lambda key: _done({"available": True, "ready": True}))
+    monkeypatch.setattr(office.stages, "current_run", lambda t: _done(SimpleNamespace(id=7)))
+    monkeypatch.setattr(office.merges, "start", lambda key, by: _done(merged.append((key, by))))
+    await office.self_improve.tick()
+    await office.self_improve.tick()
+    assert answered[0] == ("i1", True, "self-improve")
+    assert merged == [(ticket.key, "self-improve")], "one merge try per finished PR stage"
+
+
+async def _done(value):
+    return value
+
+
+async def test_after_a_merge_it_restarts_only_under_the_supervisor(office: Office, monkeypatch) -> None:
+    await add_run(office, error="boom")
+    ticket = await office.self_improve.review("thử")
+    repo = Path((await office.self_improve.project()).path)
+    before = git(repo, "rev-parse", "HEAD")
+    (repo / "app.py").write_text("print('v2')\n", encoding="utf-8")
+    git(repo, "commit", "-am", "v2")
+    after = git(repo, "rev-parse", "HEAD")
+    await office.tickets.add_work_product(ticket.id, "merge", after[:7], {"sha": after})
+
+    monkeypatch.delenv(SUPERVISED_ENV, raising=False)
+    await office.self_improve.tick()
+    row = (await office.self_improve.rows())[0]
+    assert (row["state"], row["before_sha"], row["after_sha"]) == ("merged", before, after)
+    assert not office.exit_requested.is_set() and office.scheduler.hold is None
+
+    monkeypatch.setenv(SUPERVISED_ENV, "1")
+    monkeypatch.setattr(type(office.scheduler), "running", property(lambda s: {"run_x": "busy"}))
+    await office.self_improve.tick()
+    assert office.scheduler.hold and not office.exit_requested.is_set(), "no new run; the one in progress finishes first"
+    monkeypatch.setattr(type(office.scheduler), "running", property(lambda s: {}))
+    await office.self_improve.tick()
+    assert office.exit_requested.is_set() and office.exit_code == RESTART_EXIT
+    marker = json.loads((office.settings.data_dir / MARKER).read_text(encoding="utf-8"))
+    assert (marker["before"], marker["after"], marker["ticket_id"]) == (before, after, ticket.id)
+    assert (await office.self_improve.rows())[0]["state"] == "restarting"
+
+
+async def test_the_next_start_reads_how_the_restart_went(office: Office, monkeypatch) -> None:
+    await add_run(office, error="boom")
+    ticket = await office.self_improve.review("thử")
+    data = office.settings.data_dir
+    (data / MARKER).write_text(json.dumps({"ticket_id": ticket.id, "before": "a" * 40, "after": "b" * 40}), encoding="utf-8")
+    await office.self_improve.after_start()
+    assert (await office.self_improve.rows())[0]["state"] == "live" and not (data / MARKER).exists()
+
+    reopened = []
+    monkeypatch.setattr(office.stages, "reopen", lambda ref, target, reason, by: _done(reopened.append((target, by))))
+    (data / MARKER).write_text(json.dumps({"ticket_id": ticket.id, "before": "a" * 40, "after": "b" * 40}), encoding="utf-8")
+    (data / RESULT).write_text(json.dumps({"rolled_back": True, "reason": "ImportError: x"}), encoding="utf-8")
+    await office.self_improve.after_start()
+    assert reopened == [("build", "self-improve")]
+    assert (await office.self_improve.rows())[0]["state"] == "open"
+    assert not (data / RESULT).exists()
+
+
+async def test_the_ai_reads_a_run_and_can_skip(office: Office) -> None:
+    run = await add_run(office, error="boom")
+    await add_event(office, run, "tool_result", {"id": "t", "error": True, "text": "Exit code 127"})
+    ticket = await office.self_improve.review("thử")
+    actor = await office.ensure_ai()
+    ctx = ToolCtx(office, actor, None, "run_now", ticket_id=ticket.id)  # type: ignore[arg-type]
+    text = await run_events({"run_id": run}, ctx)
+    assert "Lỗi: boom" in text and "tool_result: LỖI Exit code 127" in text
+    await self_improve_skip({"reason": "lỗi môi trường"}, ctx)
+    assert (await office.tickets.get(ticket.id)).status == TicketStatus.CANCELLED
+    assert (await office.self_improve.rows())[0]["state"] == "skipped"
+
+
+# ---- the supervisor ---------------------------------------------------------------------------------------------
+
+FAKE_OFFICE = r"""
+import http.server, os, sys, threading
+state = os.environ["FAKE_STATE"]
+n = int(open(state).read()) if os.path.exists(state) else 0
+open(state, "w").write(str(n + 1))
+port = int(sys.argv[sys.argv.index("--port") + 1])
+if n == 0:
+    sys.exit(75)  # asks for a restart on new code
+if n == 1:
+    print("ImportError: the new code is broken")
+    sys.exit(1)  # the new code does not start
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.end_headers(); self.wfile.write(b"{}")
+        threading.Thread(target=server.shutdown).start()
+    def log_message(self, *a):
+        pass
+server = http.server.HTTPServer(("127.0.0.1", port), H)
+server.serve_forever()
+"""
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def test_the_supervisor_rolls_back_code_that_does_not_start(tmp_path) -> None:
+    repo = build_repo(tmp_path / "code", {"app.py": "v1\n"})
+    before = git(repo, "rev-parse", "HEAD")
+    (repo / "app.py").write_text("v2\n", encoding="utf-8")
+    git(repo, "commit", "-am", "v2")
+    after = git(repo, "rev-parse", "HEAD")
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / MARKER).write_text(json.dumps({"ticket_id": 1, "repo": str(repo), "before": before, "after": after}), encoding="utf-8")
+    script = tmp_path / "fake_office.py"
+    script.write_text(FAKE_OFFICE, encoding="utf-8")
+    port = free_port()
+    sup = Supervisor(argparse.Namespace(home=str(home), host=None, port=port, no_browser=True), health_timeout_s=15, crash_delays_s=(0.1,))
+    sup.base = [sys.executable, str(script), "--port", str(port)]
+    sup.env["FAKE_STATE"] = str(tmp_path / "state")
+    assert sup.run() == 0
+    assert git(repo, "rev-parse", "HEAD") == before, "main is back on the commit before the merge"
+    result = json.loads((home / RESULT).read_text(encoding="utf-8"))
+    assert result["rolled_back"] and "ImportError" in result["reason"] and "đã quay về" in result["reason"]
+    assert (tmp_path / "state").read_text() == "3"
+    assert "ImportError" in (home / "logs" / "serve.log").read_text(encoding="utf-8")

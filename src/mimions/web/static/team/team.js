@@ -346,7 +346,7 @@ function renderSidebar() {
     <div class="side-foot">
       <button class="me" data-me title="Tên ghi vào lịch sử cho thao tác trên trình duyệt này. Bấm để đổi (để trống = Owner, chủ máy).">👤 ${esc(meName())}${state.me === "user" ? " (chủ máy)" : ""}</button>
       <button data-page="inbox">Cần tôi ${needs_you ? `(${needs_you})` : ""}</button>
-      <button data-page="rules">Rules</button><button data-page="kb">Kiến thức</button><button data-page="team">Team</button><button data-page="connections">Kết nối</button><button data-page="standard">Chuẩn tài liệu</button><button data-page="setup">Cài đặt</button>
+      <button data-page="rules">Rules</button><button data-page="kb">Kiến thức</button><button data-page="connections">Kết nối</button><button data-page="standard">Chuẩn tài liệu</button><button data-page="setup">Cài đặt</button>
     </div>`;
 }
 
@@ -355,7 +355,7 @@ function renderSidebar() {
 const CHAT = "chat";
 // Pages a chat message may point to (tools/chat_tools.py UI_PAGES) → the attribute that opens them.
 const CHAT_PAGES = { new_task: "data-new", repo: 'data-page="setup"', connections: 'data-page="connections"', rules: 'data-page="rules"', kb: 'data-page="kb"',
-  standard: 'data-page="standard"', team: 'data-page="team"', setup: 'data-page="setup"' };
+  standard: 'data-page="standard"', team: 'data-page="setup"', setup: 'data-page="setup"' };
 const CHAT_STARTERS = [["new_task", "📝 Giao việc bằng form"], ["repo", "📁 Thêm repo"], ["connections", "🔌 Kết nối"], ["rules", "📏 Rules"], ["kb", "📚 Kiến thức"], ["standard", "📐 Chuẩn tài liệu"]];
 const chatAction = (page, label) => `<button class="btn small" ${CHAT_PAGES[page] || 'data-page="setup"'}>${esc(label)}</button>`;
 
@@ -1151,49 +1151,195 @@ const HEALTH = { ok: ["good", "hoạt động"], degraded: ["warn", "chập ch�
 // an example for a list field, by its name in the adapter's config
 const LIST_EXAMPLE = { projects: "PAY, CORE", spaces: "PAY, ARCH", repos: "PAY/*, PAY/ledger-api", schemas: "BOND, REF", allow: "DOC-, docs/*.md", args: "-y, @acme/docs-mcp", fetch: "svn, cat, svn://host/docs/{ref}" };
 
+const KEEP_SECRET = "•••"; // a secret already stored, as the MCP box shows it: sent back unchanged, it is kept
+// MCP fields the page manages itself (the pasted server, its secrets, the tools that run unattended): not in "Nâng cao"
+const MCP_MANAGED = new Set(["server", "allowed_tools", "auth", "auth_header", "secret_env"]);
+
+function configField(k, spec, current, required) {
+  const val = (v) => (v === undefined || v === null ? "" : typeof v === "object" ? (Array.isArray(v) && v.every((x) => typeof x !== "object") ? v.join(", ") : JSON.stringify(v)) : String(v));
+  const kind = spec.type === "boolean" ? "bool" : spec.type === "array" ? "list" : spec.type === "integer" || spec.type === "number" ? "num" : spec.type === "object" || spec.$ref || spec.additionalProperties || spec.anyOf ? "json" : "text";
+  const input = kind === "bool"
+    ? `<input type="checkbox" data-cfg="${esc(k)}" data-kind="bool" ${current ? "checked" : ""}>`
+    : `<input type="text" data-cfg="${esc(k)}" data-kind="${kind}" value="${esc(val(current))}" title="${esc(spec.description || "")}" placeholder="${kind === "list" ? `vd. ${esc(LIST_EXAMPLE[k] || "A, B")} (cách nhau bằng dấu phẩy)` : kind === "json" ? "JSON" : ""}">`;
+  return `<label title="${esc(spec.description || "")}">${esc(k)}${required ? " *" : ""}${input}</label>`;
+}
+
+function secretField(k, c, optional) {
+  return `<label>${esc(k)} (bí mật${optional ? ", không bắt buộc" : ""})<input type="password" data-sec="${esc(k)}" autocomplete="new-password" placeholder="${c ? "để trống = giữ nguyên" : optional ? "không bắt buộc" : ""}"></label>`;
+}
+
+// What the MCP box shows for a saved server: its JSON, secrets as •••.
+function mcpPasteText(config) {
+  const s = config?.server || {};
+  if (s.type && s.type !== "stdio") {
+    const headers = { ...(s.headers || {}) };
+    if (config.auth === "bearer") headers.Authorization = KEEP_SECRET;
+    else if (config.auth === "header" && config.auth_header) headers[config.auth_header] = KEEP_SECRET;
+    return JSON.stringify({ type: s.type, url: s.url, ...(Object.keys(headers).length ? { headers } : {}) }, null, 2);
+  }
+  const env = { ...(s.env || {}) };
+  for (const name of Object.keys(config?.secret_env || {})) env[name] = KEEP_SECRET;
+  return JSON.stringify({ command: s.command, args: s.args || [], ...(Object.keys(env).length ? { env } : {}) }, null, 2);
+}
+
+// A server as people copy it: a URL, a command line (npx -y @acme/mcp), or the JSON of Claude / Cursor / VS Code
+// ({"mcpServers": {"x": {...}}}, {"servers": {...}}, {"x": {...}} or the entry itself).
+function parseMcpPaste(text) {
+  const t = text.trim();
+  if (!t) throw new Error("Dán địa chỉ, JSON hoặc lệnh chạy MCP server");
+  if (/^https?:\/\//i.test(t)) return { type: /\/sse\/?$/i.test(t) ? "sse" : "http", url: t };
+  if (!t.startsWith("{")) {
+    const parts = t.match(/"[^"]*"|'[^']*'|\S+/g).map((p) => p.replace(/^["']|["']$/g, ""));
+    return { type: "stdio", command: parts[0], args: parts.slice(1), env: {} };
+  }
+  let j;
+  try { j = JSON.parse(t); } catch (e) { throw new Error(`JSON không đọc được: ${e.message}`); }
+  j = j.mcpServers || j.servers || j;
+  if (!j.command && !j.url && !j.type) {
+    const entries = Object.values(j).filter((v) => v && typeof v === "object");
+    if (entries.length !== 1) throw new Error("JSON có nhiều server: mỗi kết nối là một server, dán từng cái");
+    j = entries[0];
+  }
+  const kind = String(j.type || j.transport || "").toLowerCase();
+  const remote = j.url || ["http", "sse", "streamable-http", "streamablehttp", "remote"].includes(kind);
+  if (remote) return { type: kind === "sse" ? "sse" : "http", url: j.url || "", headers: j.headers || {} };
+  return { type: "stdio", command: j.command || "", args: j.args || [], env: Object.fromEntries(Object.entries(j.env || {}).map(([k, v]) => [k, String(v)])) };
+}
+
 function connectionForm(a, c) {
   const props = a.config_schema?.properties || {};
   const required = new Set(a.config_schema?.required || []);
-  const val = (v) => (v === undefined || v === null ? "" : typeof v === "object" ? (Array.isArray(v) && v.every((x) => typeof x !== "object") ? v.join(", ") : JSON.stringify(v)) : String(v));
-  const fields = Object.entries(props).filter(([k]) => k !== "write").map(([k, spec]) => {
-    const current = c ? c.config?.[k] : spec.default;
-    const kind = spec.type === "boolean" ? "bool" : spec.type === "array" ? "list" : spec.type === "integer" || spec.type === "number" ? "num" : spec.type === "object" || spec.$ref || spec.additionalProperties ? "json" : "text";
-    const input = kind === "bool"
-      ? `<input type="checkbox" data-cfg="${esc(k)}" data-kind="bool" ${current ? "checked" : ""}>`
-      : `<input type="text" data-cfg="${esc(k)}" data-kind="${kind}" value="${esc(val(current))}" title="${esc(spec.description || "")}" placeholder="${kind === "list" ? `vd. ${esc(LIST_EXAMPLE[k] || "A, B")} (cách nhau bằng dấu phẩy)` : kind === "json" ? "JSON" : ""}">`;
-    return `<label title="${esc(spec.description || "")}">${esc(k)}${required.has(k) ? " *" : ""}${input}</label>`;
-  }).join("");
+  const current = (k, spec) => (c ? c.config?.[k] : spec.default);
+  const mcp = a.name === "mcp";
   const optional = new Set(a.optional_secret_fields || []);
-  const secrets = (a.secret_fields || []).map((k) => `<label>${esc(k)} (bí mật${optional.has(k) ? ", không bắt buộc" : ""})<input type="password" data-sec="${esc(k)}" autocomplete="new-password" placeholder="${c ? "để trống = giữ nguyên" : optional.has(k) ? "không bắt buộc" : ""}"></label>`).join("");
-  // the permissions the token needs, per capability: what people tick when they create the token
+  // the form shows what is needed; everything else waits under "Nâng cao"
+  const basic = mcp ? [] : Object.entries(props).filter(([k]) => k !== "write" && required.has(k));
+  const advanced = Object.entries(props).filter(([k]) => k !== "write" && !required.has(k) && !(mcp && MCP_MANAGED.has(k)));
+  const secretNames = a.secret_fields || [];
+  const basicSecrets = mcp ? [] : secretNames.filter((k) => !optional.has(k) || (secretNames.every((n) => optional.has(n)) && k === "token"));
+  const advancedSecrets = mcp ? secretNames.filter((k) => k !== "token") : secretNames.filter((k) => !basicSecrets.includes(k));
   const needs = Object.entries(a.required_scopes || {}).filter(([, v]) => (v || []).length).map(([cap, v]) => `${CAP_LABEL[cap] || cap}: ${v.join(", ")}`);
-  return `<div class="conn-form" data-conn-form data-use="${esc(a.name)}">
-    <div class="b">Loại kết nối: <b>${esc(a.title || a.name)}</b> <span class="chip">${esc(a.name)}</span></div>
+  const advancedHtml = advanced.map(([k, spec]) => configField(k, spec, current(k, spec), false)).join("") + advancedSecrets.map((k) => secretField(k, c, true)).join("");
+  return `<div class="conn-form" data-conn-form data-use="${esc(a.name)}" ${mcp && c ? `data-allowed="${esc(JSON.stringify(c.config?.allowed_tools || []))}"` : ""}>
     ${needs.length ? `<div class="rev">Quyền token cần có — ${esc(needs.join(" · "))}</div>` : ""}
     <div class="form">
-      <label>Id *<input type="text" data-c="id" value="${esc(c?.id || "")}" ${c ? "readonly" : ""} placeholder="vd. ${esc(a.name.split("_")[0])}-main"></label>
-      ${fields}${secrets}
-      <label><span><input type="checkbox" data-c="write" ${c?.write ? "checked" : ""}> Cho phép ghi (bình luận, tạo PR, xuất bản)</span></label>
+      <label>Id *<input type="text" data-c="id" value="${esc(c?.id || "")}" ${c ? "readonly" : ""} placeholder="vd. ${esc(a.name.split("_")[0])}-pay"></label>
+      <label class="wide">Mô tả cho AI: chứa gì, khi nào nên dùng<textarea data-c="description" rows="2" placeholder="vd. Spec và nghiệp vụ của team Thanh toán (hoàn tiền, đối soát). Dùng khi việc liên quan tới thanh toán.">${esc(c?.description || "")}</textarea></label>
+      ${mcp ? `<label class="wide">Server: dán địa chỉ, JSON (Claude / Cursor / VS Code) hoặc lệnh chạy
+          <textarea data-mcp-paste rows="5" class="mono" placeholder='https://mcp.acme.example/mcp
+hoặc  npx -y @modelcontextprotocol/server-github
+hoặc  {"mcpServers": {"github": {"command": "npx", "args": ["-y", "…"], "env": {"GITHUB_TOKEN": "…"}}}}'>${c ? esc(mcpPasteText(c.config)) : ""}</textarea></label>
+        <label>Token (nếu server cần, gửi dạng Bearer)<input type="password" data-sec="token" autocomplete="new-password" placeholder="${c ? "để trống = giữ nguyên" : "không bắt buộc"}"></label>` : ""}
+      ${basic.map(([k, spec]) => configField(k, spec, current(k, spec), true)).join("")}${basicSecrets.map((k) => secretField(k, c, optional.has(k))).join("")}
+      ${mcp ? "" : `<label><span><input type="checkbox" data-c="write" ${c?.write ? "checked" : ""}> Cho phép ghi (bình luận, tạo PR, xuất bản)</span></label>`}
       <label><span><input type="checkbox" data-c="enabled" ${!c || c.enabled ? "checked" : ""}> Bật</span></label>
     </div>
-    <div class="opts"><button class="btn primary" data-conn-save>Lưu</button>${c ? `<button class="btn" data-conn-test="${esc(c.id)}">Kiểm tra</button><button class="btn bad" data-conn-remove="${esc(c.id)}">Gỡ</button>` : ""}</div>
+    ${mcp ? `<div class="rev">Token trong env / header được tự tách ra lưu riêng, không nằm trong cấu hình.</div>` : ""}
+    ${advancedHtml ? `<details class="advanced"><summary>Nâng cao${mcp ? ": dùng làm nguồn tài liệu cho office tự đọc" : ""}</summary><div class="form">${advancedHtml}</div></details>` : ""}
+    <div class="opts"><button class="btn primary" data-conn-save>Lưu</button>${c ? `<button class="btn" data-conn-test="${esc(c.id)}">Kiểm tra</button>${mcp ? `<button class="btn" data-conn-tools="${esc(c.id)}">Tool</button>` : ""}<button class="btn bad" data-conn-remove="${esc(c.id)}">Gỡ</button>` : ""}</div>
+    ${mcp && c ? `<div data-tools-box="${esc(c.id)}"></div>` : ""}
+  </div>`;
+}
+
+// The tools of an MCP connection: a tick = runs without asking a person. A pattern (get_*) is kept when every tool it
+// covers stays ticked, so a tool the server adds later is covered too.
+const globRe = (g) => new RegExp(`^${g.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`);
+
+async function showMcpTools(id) {
+  const box = $(`[data-tools-box="${CSS.escape(id)}"]`);
+  if (!box) return;
+  box.innerHTML = `<div class="empty">Đang hỏi server danh sách tool…</div>`;
+  const r = await api(`/api/connections/${encodeURIComponent(id)}/tools`, { method: "POST" });
+  const auto = (name) => r.allowed_tools.some((g) => globRe(g).test(name));
+  box.dataset.allowed = JSON.stringify(r.allowed_tools);
+  box.dataset.suggested = JSON.stringify(r.suggested);
+  box.innerHTML = `<div class="tools-head"><b>${r.tools.length} tool</b> <span class="rev">đánh dấu = AI tự chạy, không hỏi; bỏ trống = hỏi người trước</span>
+      <button class="btn small" data-tools-pick="readonly">Chọn tool chỉ đọc</button><button class="btn small" data-tools-pick="none">Bỏ hết</button></div>
+    <div class="tools-list">${r.tools.map((t) => `<label class="tool-row"><input type="checkbox" data-tool="${esc(t.name)}" ${auto(t.name) ? "checked" : ""}>
+      <code>${esc(t.name)}</code><span class="rev">${esc(t.description)}</span></label>`).join("") || `<div class="empty">Server không có tool nào.</div>`}</div>
+    <div class="opts"><button class="btn primary" data-tools-save="${esc(id)}">Lưu</button></div>`;
+}
+
+function pickedTools(box) {
+  const rows = [...box.querySelectorAll("[data-tool]")];
+  const checked = new Set(rows.filter((x) => x.checked).map((x) => x.dataset.tool));
+  const names = rows.map((x) => x.dataset.tool);
+  const keep = JSON.parse(box.dataset.allowed || "[]").filter((g) => {
+    const covered = names.filter((n) => globRe(g).test(n));
+    return covered.length && covered.every((n) => checked.has(n));
+  });
+  const byGlob = (n) => keep.some((g) => globRe(g).test(n));
+  return [...keep, ...[...checked].filter((n) => !byGlob(n))];
+}
+
+// The Connections page: a grid of every kind of system with its logo in its brand colour (a CSS class, .brand-<name>
+// in team.css: the page's CSP blocks inline styles). A kind holds any number of connections, each with a description
+// people write for the AI. Kinds not listed here get a plug icon and their own title.
+const ADAPTER_LOOK = {
+  jira_cloud: { label: "Jira", svg: `<path fill="currentColor" d="M11.6 2h9.9a.5.5 0 0 1 .5.5v9.9a4.6 4.6 0 0 1-4.6-4.6V6.6h-1.9A3.9 3.9 0 0 1 11.6 2Z"/><path fill="currentColor" opacity=".8" d="M6.9 6.7h9.9a.5.5 0 0 1 .5.5v9.9a4.6 4.6 0 0 1-4.6-4.6v-1.2h-1.9a3.9 3.9 0 0 1-3.9-4.6Z"/><path fill="currentColor" opacity=".6" d="M2.2 11.4h9.9a.5.5 0 0 1 .5.5v9.9A4.6 4.6 0 0 1 8 17.2V16H6.1a3.9 3.9 0 0 1-3.9-4.6Z"/>` },
+  confluence_cloud: { label: "Confluence", svg: `<path fill="currentColor" d="M2.7 17.3c-.2.4-.5.9-.7 1.2a.6.6 0 0 0 .2.8l4 2.4a.6.6 0 0 0 .8-.2l.6-1.1c1.6-2.6 3.2-2.3 6.1-.9l4 1.9a.6.6 0 0 0 .8-.3l1.9-4.3a.6.6 0 0 0-.3-.7c-.8-.4-2.5-1.2-4-1.9-5.4-2.6-10-2.4-13.4 3.1Z"/><path fill="currentColor" opacity=".75" d="M21.3 6.7c.2-.4.5-.9.7-1.2a.6.6 0 0 0-.2-.8l-4-2.4a.6.6 0 0 0-.8.2l-.6 1.1c-1.6 2.6-3.2 2.3-6.1.9l-4-1.9a.6.6 0 0 0-.8.3L3.6 7.2a.6.6 0 0 0 .3.7c.8.4 2.5 1.2 4 1.9 5.4 2.6 10 2.4 13.4-3.1Z"/>` },
+  github: { label: "GitHub", svg: `<path fill="currentColor" d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1.1 1.8 2.8 1.3 3.5 1 0-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2 0-.3-.5-1.5.2-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0C17.3 4.7 18.3 5 18.3 5c.7 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.5.4.9 1.1.9 2.2v3.3c0 .3.1.7.8.6A12 12 0 0 0 12 .3"/>` },
+  bitbucket_cloud: { label: "Bitbucket Cloud", svg: `<path fill="currentColor" d="M2.6 3h18.8a.6.6 0 0 1 .6.7l-2.6 16.1a.8.8 0 0 1-.8.7H5.4a.8.8 0 0 1-.8-.7L2 3.7a.6.6 0 0 1 .6-.7Zm7.1 11.6h4.6l1.1-6.2H8.6Z"/>` },
+  bitbucket_server: { label: "Bitbucket Server", svg: `<path fill="currentColor" d="M2.6 3h18.8a.6.6 0 0 1 .6.7l-2.6 16.1a.8.8 0 0 1-.8.7H5.4a.8.8 0 0 1-.8-.7L2 3.7a.6.6 0 0 1 .6-.7Zm7.1 11.6h4.6l1.1-6.2H8.6Z"/>` },
+  http: { label: "HTTP / REST API", svg: `<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 12h18M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18" fill="none" stroke="currentColor" stroke-width="2"/>` },
+  command: { label: "Lệnh CLI", svg: `<rect x="2.5" y="4" width="19" height="16" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m6.5 9 3 3-3 3M12 15h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>` },
+  mcp: { label: "MCP server", svg: `<path d="M9 3v5M15 3v5M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0ZM12 17v4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>` },
+};
+const PLUG_SVG = ADAPTER_LOOK.mcp.svg;
+const connUi = { tab: null, open: null, adding: false }; // tab: "configured" | "all"; open: the kind whose connections show
+
+function adapterLogo(name) {
+  const look = ADAPTER_LOOK[name];
+  return `<span class="adapter-logo brand-${esc(look ? name : "other")}"><svg viewBox="0 0 24 24" aria-hidden="true">${look?.svg || PLUG_SVG}</svg></span>`;
+}
+
+const adapterName = (a) => ADAPTER_LOOK[a.name]?.label || a.title || a.name;
+
+function adapterTile(a) {
+  const n = (a.connections || []).length;
+  const broken = (a.connections || []).some((c) => c.enabled && c.health?.state === "error");
+  return `<div class="tile ${n ? "on" : ""} ${connUi.open === a.name ? "open" : ""}">
+    <button class="tile-main" data-conn-open="${esc(a.name)}" title="${esc(a.title || a.name)}">${adapterLogo(a.name)}<span class="tile-name">${esc(adapterName(a))}</span>
+      ${n ? `<span class="tag ${broken ? "bad" : "good"}">${broken ? "lỗi" : "đã cấu hình"}${n > 1 ? ` · ${n}` : ""}</span>` : ""}</button>
+    <button class="tile-add" data-conn-add="${esc(a.name)}" title="Thêm kết nối ${esc(adapterName(a))}">+</button>
+  </div>`;
+}
+
+function adapterDetail(a) {
+  const conns = (a.connections || []).map((c) => {
+    const [cls, label] = HEALTH[c.health?.state] || HEALTH.unconfigured;
+    return `<details class="conn"><summary><span class="dot ${cls}"></span><b>${esc(c.id)}</b> <span class="chip ${cls}">${label}</span>
+      <span class="rev">${c.enabled ? "" : "đang tắt · "}${a.name === "mcp" ? `tự chạy: ${esc((c.config?.allowed_tools || []).join(", ") || "không tool nào")}` : c.write ? "được ghi" : "chỉ đọc"}${c.health?.identity ? ` · ${esc(c.health.identity)}` : ""}</span>
+      <div class="conn-desc ${c.description ? "" : "missing"}">${esc(c.description || "Chưa có mô tả: AI sẽ không biết khi nào nên đọc kết nối này.")}</div>
+      ${c.health?.state === "error" && c.health?.detail ? `<div class="rev">${esc(c.health.detail)}</div>` : ""}</summary>${connectionForm(a, c)}</details>`;
+  }).join("");
+  const adding = connUi.adding || !conns;
+  return `<div class="conn-detail">
+    <div class="conn-detail-head">${adapterLogo(a.name)}<b>${esc(adapterName(a))}</b>${a.error ? `<span class="rev">${esc(a.error)}</span>` : ""}
+      <button class="btn small" data-conn-close>Đóng</button></div>
+    ${conns}
+    <details class="conn add" ${adding ? "open" : ""}><summary>+ Thêm</summary>${connectionForm(a, null)}</details>
   </div>`;
 }
 
 async function pageConnections() {
   const adapters = await api("/api/connections");
-  const rows = adapters.map((a) => {
-    const caps = (a.capabilities || []).map((x) => CAP_LABEL[x] || x).join(", ");
-    const conns = (a.connections || []).map((c) => {
-      const [cls, label] = HEALTH[c.health?.state] || HEALTH.unconfigured;
-      return `<details class="conn"><summary><b>${esc(c.id)}</b> <span class="chip ${cls}">${label}</span> <span class="rev">${c.enabled ? "" : "đang tắt · "}${c.write ? "được ghi" : "chỉ đọc"}${c.health?.identity ? ` · ${esc(c.health.identity)}` : ""}</span>
-        ${c.health?.detail ? `<div class="rev">${esc(c.health.detail)}</div>` : ""}</summary>${connectionForm(a, c)}</details>`;
-    }).join("");
-    return `<section class="adapter"><h3>${esc(a.title || a.name)} <span class="chip">${esc(a.name)}</span> <span class="chip ${a.state === "connected" ? "good" : ""}">${a.state === "connected" ? "đã kết nối" : "chưa cấu hình"}</span></h3>
-      <div class="rev">${esc(caps)}${a.error ? ` · ${esc(a.error)}` : ""}</div>${conns}
-      <details class="conn"><summary>＋ Thêm kết nối ${esc(a.title || a.name)}</summary>${connectionForm(a, null)}</details></section>`;
-  }).join("");
-  sheet("Kết nối", `<p class="rev">Mọi hệ thống office biết cách nối, kể cả cái chưa dùng. Bí mật chỉ được gửi đi, không bao giờ hiện lại. Mặc định chỉ đọc.</p>${rows}`);
+  const configured = adapters.filter((a) => (a.connections || []).length);
+  connUi.tab ||= configured.length ? "configured" : "all";
+  const shown = connUi.tab === "configured" ? configured : adapters;
+  const open = adapters.find((a) => a.name === connUi.open);
+  const tabs = `<div class="conn-tabs">
+    <button class="${connUi.tab === "configured" ? "on" : ""}" data-conn-tab="configured">Đã cấu hình <span class="n">${configured.length}</span></button>
+    <button class="${connUi.tab === "all" ? "on" : ""}" data-conn-tab="all">Tất cả <span class="n">${adapters.length}</span></button></div>`;
+  // a command line or a raw HTTP API is wired by hand (regex, paths): kept apart unless already in use
+  const ADVANCED = new Set(["command", "http"]);
+  const main = connUi.tab === "all" ? shown.filter((a) => !ADVANCED.has(a.name) || (a.connections || []).length) : shown;
+  const extra = connUi.tab === "all" ? shown.filter((a) => !main.includes(a)) : [];
+  const grid = shown.length ? `<div class="tile-grid">${main.map(adapterTile).join("")}</div>`
+      + (extra.length ? `<details class="tile-more" ${extra.some((a) => a.name === connUi.open) ? "open" : ""}><summary>Nâng cao: tự nối bằng lệnh CLI hoặc HTTP API</summary><div class="tile-grid">${extra.map(adapterTile).join("")}</div></details>` : "")
+    : `<div class="empty">Chưa cấu hình kết nối nào. <button class="link" data-conn-tab="all">Xem tất cả</button></div>`;
+  sheet("Kết nối", tabs + grid + (open ? adapterDetail(open) : ""));
+  if (open) $(".conn-detail")?.scrollIntoView({ block: "nearest" });
 }
 
 // ---- the document standard, layer by layer: office → team → project → epic ---------------------------------------
@@ -1261,6 +1407,13 @@ function connectionBody(form) {
     body.config[el.dataset.cfg] = kind === "list" ? raw.split(",").map((x) => x.trim()).filter(Boolean) : kind === "num" ? Number(raw) : kind === "json" ? JSON.parse(raw) : raw;
   }
   for (const el of form.querySelectorAll("[data-sec]")) if (el.value) body.secret[el.dataset.sec] = el.value;
+  const paste = form.querySelector("[data-mcp-paste]");
+  if (paste) {
+    // the pasted server; the server side moves any token in it to the secret store
+    body.config.server = parseMcpPaste(paste.value);
+    if (form.dataset.allowed) body.config.allowed_tools = JSON.parse(form.dataset.allowed);
+    else body.config.allowed_tools = ["get_*", "list_*", "search_*", "read_*", "find_*"]; // a new server: read-only tools run unattended
+  }
   if (!Object.keys(body.secret).length) delete body.secret;
   return body;
 }
@@ -1282,172 +1435,20 @@ async function pageKb() {
       <button class="btn small" data-repo-sync>⟳ Đồng bộ</button>
       <label class="grow">Tìm trong mọi tài liệu<input data-repo-q placeholder="ví dụ: hạn mức hoàn tiền, AO-12/REQ-2"></label></div><ul class="repo-hits" data-repo-hits></ul>`
     : `<div class="rev">Kho tài liệu git chưa bật: đặt <code>docs_repo: docs</code> trong config.yaml để mọi tài liệu thành file Markdown trong một repo git (grep, sửa, review được).</div>`;
-  sheet("Kiến thức của team", repoBox + `<table class="list"><tr><th>#</th><th>Loại</th><th>Tiêu đề · nội dung</th><th>Trạng thái</th><th></th></tr>
+  sheet("Kiến thức", repoBox + `<table class="list"><tr><th>#</th><th>Loại</th><th>Tiêu đề · nội dung</th><th>Trạng thái</th><th></th></tr>
     ${items.map((i) => `<tr><td>${i.id}</td><td>${esc(i.kind)}</td><td><b>${esc(i.title)}</b><div>${esc(i.content)}</div>${i.sources.length ? `<div class="chip">${esc(i.sources.join("; "))}</div>` : ""}</td><td>${esc(i.status)}</td>
       <td>${i.status !== "verified" ? `<button class="btn small good" data-kb="${i.id}" data-kb-status="verified">Đúng</button>` : ""}${i.status !== "rejected" ? `<button class="btn small bad" data-kb="${i.id}" data-kb-status="rejected">Sai</button>` : ""}</td></tr>`).join("")}</table>` || `<div class="empty">Chưa có kiến thức.</div>`);
 }
 
-// The team's Jira, Confluence and MCP servers. Nobody is registered: anyone may approve anything, and the history
-// keeps who did (the name set in the sidebar, the Telegram name, or Owner).
-async function pageTeam() {
-  const team = (await api("/api/team")).teams[0];
-  sheet("Team", `
-    <p class="hint">Không cần thêm người: ai cũng duyệt được mọi bước, kể cả việc của chính mình; lịch sử ghi lại ai duyệt, lúc nào.
-      Tên của bạn trên trình duyệt này: bấm tên ở góc dưới thanh bên.</p>
-    ${team ? `<h3>Jira, Confluence, MCP</h3>
-    <div class="form" data-team-form="${esc(team.id)}"><label>Jira project<input data-t="jira_project_key" value="${esc(team.jira_project_key || "")}"></label>
-      <label>Confluence space<input data-t="confluence_space" value="${esc(team.confluence_space || "")}"></label><button class="btn" data-team-save="${esc(team.id)}">Lưu</button>
-      <button class="btn" data-mcp-team="${esc(team.id)}">MCP server (${Object.keys((team.settings || {}).mcp_servers || {}).length})</button></div>` : ""}
-`);
-}
-
-// ---- outside MCP servers of a team's AI (/api/teams/{id}/mcp) ------------------------------------------------
-
-const MCP_STATES = { on: ["good", "đang bật"], off: ["", "đang tắt"], missing_secret: ["warn", "thiếu bí mật"], invalid: ["bad", "cấu hình cũ"] };
-const MCP_MASK = "•••"; // how the API shows a secret an old entry still holds inline
-const mcpState = { team: "", data: null, form: null, results: {} };
-const mcpLines = (text) => String(text || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-
-function mcpPairs(text, sep, what) {
-  const out = {};
-  for (const line of mcpLines(text)) {
-    const i = line.indexOf(sep);
-    if (i < 1) throw new Error(`${what}: dòng «${line}» cần dạng TÊN${sep}giá trị`);
-    out[line.slice(0, i).trim()] = line.slice(i + 1).trim();
-  }
-  return out;
-}
-
-async function pageMcp(team) {
-  if (team !== mcpState.team) Object.assign(mcpState, { team, form: null, results: {} });
-  mcpState.data = await api(`/api/teams/${encodeURIComponent(team)}/mcp`);
-  renderMcp();
-}
-
-function mcpFormOf(s) {
-  // the form of a stored server; a secret an old entry holds inline becomes a secret name to enter again
-  const plain = (obj, sep) => Object.entries(obj || {}).filter(([, v]) => v !== MCP_MASK).map(([k, v]) => `${k}${sep}${v}`).join("\n");
-  const inline = Object.entries({ ...(s.env || {}), ...(s.headers || {}) }).filter(([, v]) => v === MCP_MASK).map(([k]) => ({ name: k, set: false, value: "" }));
-  const named = Object.entries((s.type === "stdio" ? s.secret_env : s.secret_headers) || {}).map(([name, set]) => ({ name, set, value: "" }));
-  return {
-    editing: true, name: s.name, type: s.type, command: s.command || "", args: (s.args || []).join("\n"), env: plain(s.env, "="), url: s.url || "",
-    headers: plain(s.headers, ": "), secrets: [...named, ...inline], allowed: (s.allowed_tools || []).join(", "), disabled: !!s.disabled, timeout: s.timeout_s || "",
-  };
-}
-
-function readMcpForm() {
-  const f = mcpState.form;
-  if (!f) return null;
-  for (const el of document.querySelectorAll("[data-mcp]")) {
-    if (el.dataset.mcp === "secret_name") continue;
-    f[el.dataset.mcp] = el.type === "checkbox" ? el.checked : el.value;
-  }
-  for (const s of f.secrets) s.value = $(`[data-mcp-secret="${CSS.escape(s.name)}"]`)?.value || "";
-  return f;
-}
-
-function mcpFormHtml(f) {
-  const stdio = f.type === "stdio";
-  return `<h3>${f.editing ? `Sửa ${esc(f.name)}` : "Thêm MCP server"}</h3>
-    <div class="form">
-      <label>Tên<input data-mcp="name" value="${esc(f.name)}" ${f.editing ? "disabled" : ""} placeholder="vd. bitbucket"></label>
-      <label>Loại<select data-mcp="type">${[["stdio", "stdio: chạy một lệnh trên máy office"], ["http", "http: gọi một địa chỉ"], ["sse", "sse: gọi một địa chỉ (kiểu cũ)"]].map(([v, l]) => `<option value="${v}" ${v === f.type ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
-      ${stdio ? `<label>Chương trình<input data-mcp="command" value="${esc(f.command)}" placeholder="vd. npx"></label>
-      <label>Đối số (mỗi dòng một đối số)<textarea data-mcp="args" rows="3" placeholder="-y&#10;@acme/bitbucket-mcp">${esc(f.args)}</textarea></label>
-      <label>Biến môi trường không bí mật (mỗi dòng TÊN=giá trị)<textarea data-mcp="env" rows="2" placeholder="BITBUCKET_URL=https://git.acme.example">${esc(f.env)}</textarea></label>`
-    : `<label>URL<input data-mcp="url" value="${esc(f.url)}" placeholder="https://mcp.acme.example/mcp"></label>
-      <label>Header không bí mật (mỗi dòng Tên: giá trị)<textarea data-mcp="headers" rows="2" placeholder="X-Site: acme">${esc(f.headers)}</textarea></label>`}
-    </div>
-    <div class="form">
-      ${f.secrets.map((s) => `<label>${esc(s.name)}<input type="password" autocomplete="new-password" data-mcp-secret="${esc(s.name)}" value="${esc(s.value)}" placeholder="${s.set ? "đã đặt (để trống để giữ)" : "chưa đặt"}"></label><button class="btn small" data-mcp-drop-secret="${esc(s.name)}">Bỏ ${esc(s.name)}</button>`).join("")}
-      <label>${stdio ? "Tên biến môi trường bí mật" : "Tên header bí mật"}<input data-mcp="secret_name" placeholder="${stdio ? "vd. BITBUCKET_TOKEN" : "vd. Authorization"}"></label><button class="btn" data-mcp-add-secret>Thêm bí mật</button>
-    </div>
-    <p class="hint">Giá trị bí mật lưu riêng trên máy chủ (thư mục secrets), không hiện lại và không nằm trong cài đặt của team.${stdio ? "" : " Với header Authorization, nhập cả giá trị, vd. «Bearer &lt;token&gt;»."}</p>
-    <div class="form">
-      <label>Tool được tự chạy (mẫu tên tool, cách nhau bằng dấu phẩy)<input data-mcp="allowed" value="${esc(f.allowed)}" placeholder="để trống: tool nào cũng hỏi"></label>
-      <label>Thời gian chờ khi thử (giây)<input data-mcp="timeout" type="number" min="1" max="600" value="${esc(f.timeout)}" placeholder="30"></label>
-      <label class="check"><input type="checkbox" data-mcp="disabled" ${f.disabled ? "checked" : ""}>Tạm tắt</label>
-    </div>
-    <p class="hint">⚠ Mọi tool của server này có tên khớp một mẫu ở trên sẽ chạy mà không hỏi ai. Chỉ ghi các tool chỉ đọc (get_*, list_*, search_*…); phân biệt hoa thường. Tool không khớp vẫn hỏi người như trước. Bấm «Thử» sau khi lưu để xem từng tool rơi vào nhóm nào.</p>
-    <div class="form"><button class="btn primary" data-mcp-save>Lưu</button><button class="btn" data-mcp-cancel>Huỷ</button></div>`;
-}
-
-function mcpServerHtml(s) {
-  const [cls, label] = MCP_STATES[s.state] || ["", s.state];
-  const res = mcpState.results[s.name];
-  const tried = !res ? "" : res.ok
-    ? `<div class="b">Tự chạy (${res.unattended.length}): ${esc(res.unattended.join(", ") || "không có")}
-Sẽ hỏi (${res.asks.length}): ${esc(res.asks.join(", ") || "không có")}</div>`
-    : `<div class="b">⚠ ${esc(res.error)}</div>`;
-  return `<div class="rule"><div class="h"><b>${esc(s.name)}</b><span class="chip">${esc(s.type)}</span><span class="chip ${cls}">${esc(label)}</span></div>
-    <div class="b">${esc(s.type === "stdio" ? [s.command, ...(s.args || [])].join(" ") : s.url)}${s.reason ? `\n${esc(s.reason)}` : ""}${s.legacy_inline_secret ? "\n⚠ Cấu hình cũ còn giữ bí mật ngay trong cài đặt của team: bấm Sửa, nhập lại giá trị bí mật rồi Lưu." : ""}
-Tool tự chạy: ${esc((s.allowed_tools || []).join(", ") || "không có (tool nào cũng hỏi)")}</div>${tried}
-    <div class="form"><button class="btn" data-mcp-edit="${esc(s.name)}">Sửa</button><button class="btn" data-mcp-test="${esc(s.name)}">Thử</button><button class="btn bad" data-mcp-del="${esc(s.name)}">Xoá</button></div></div>`;
-}
-
-function renderMcp() {
-  const { data, form } = mcpState;
-  sheet(`MCP server · ${data.team.name}`, `
-    <p class="hint">MCP server bên ngoài gắn cho AI của team này (vd. Bitbucket, Jira dùng chung), dùng token riêng của team. Tool của chúng đi qua cùng cửa duyệt: chỉ các tool bạn ghi ở «Tool được tự chạy» mới chạy mà không hỏi.</p>
-    ${data.servers.map(mcpServerHtml).join("") || `<p class="hint">Team chưa có MCP server nào.</p>`}
-    ${form ? mcpFormHtml(form) : `<div class="form"><button class="btn primary" data-mcp-new>Thêm MCP server</button><button class="btn" data-page="team">← Team</button></div>`}`);
-}
-
-// The type of a server is a <select>, not a button: its own listener (the fields of the other type are swapped in).
-document.addEventListener("change", (e) => {
-  if (!e.target.matches?.('[data-mcp="type"]') || !readMcpForm()) return;
-  mcpState.form.secrets = [];
-  renderMcp();
-});
-
-function mcpClick(ds) {
-  const base = `/api/teams/${encodeURIComponent(mcpState.team)}/mcp`;
-  if (ds.mcpNew !== undefined) {
-    mcpState.form = { editing: false, name: "", type: "stdio", command: "", args: "", env: "", url: "", headers: "", secrets: [], allowed: (mcpState.data.default_allowed_tools || []).join(", "), disabled: false, timeout: "" };
-    return renderMcp();
-  }
-  if (ds.mcpCancel !== undefined) { mcpState.form = null; return renderMcp(); }
-  if (ds.mcpEdit) { mcpState.form = mcpFormOf(mcpState.data.servers.find((s) => s.name === ds.mcpEdit)); return renderMcp(); }
-  if (ds.mcpAddSecret !== undefined) {
-    const f = readMcpForm();
-    const name = ($('[data-mcp="secret_name"]').value || "").trim();
-    if (!name) return toast("Cần tên bí mật", true);
-    if (!f.secrets.some((s) => s.name === name)) f.secrets.push({ name, set: false, value: "" });
-    return renderMcp();
-  }
-  if (ds.mcpDropSecret) { const f = readMcpForm(); f.secrets = f.secrets.filter((s) => s.name !== ds.mcpDropSecret); return renderMcp(); }
-  if (ds.mcpSave !== undefined) return act(async () => {
-    const f = readMcpForm();
-    const name = f.name.trim();
-    if (!name) throw new Error("Cần tên MCP server");
-    const stdio = f.type === "stdio";
-    const names = f.secrets.map((s) => s.name);
-    const body = {
-      type: f.type, allowed_tools: f.allowed.split(/[\s,]+/).filter(Boolean), disabled: !!f.disabled, timeout_s: f.timeout ? Number(f.timeout) : null,
-      secrets: Object.fromEntries(f.secrets.map((s) => [s.name, s.value || ""])),
-      ...(stdio ? { command: f.command.trim(), args: mcpLines(f.args), env: mcpPairs(f.env, "=", "Biến môi trường"), secret_env: names }
-        : { url: f.url.trim(), headers: mcpPairs(f.headers, ":", "Header"), secret_headers: names }),
-    };
-    mcpState.data.servers = (await api(`${base}/${encodeURIComponent(name)}`, { method: "PUT", body })).servers;
-    mcpState.form = null;
-    delete mcpState.results[name];
-    toast(`Đã lưu MCP server ${name}`);
-    renderMcp();
-  });
-  if (ds.mcpTest) return act(async () => {
-    toast(`Đang thử ${ds.mcpTest}…`);
-    mcpState.results[ds.mcpTest] = await api(`${base}/${encodeURIComponent(ds.mcpTest)}/test`, { method: "POST" });
-    readMcpForm(); // an open form keeps what was typed
-    renderMcp();
-  });
-  if (ds.mcpDel) return act(async () => {
-    if (!confirm(`Xoá MCP server ${ds.mcpDel} của team này? Bí mật đã lưu của nó cũng bị xoá.`)) return;
-    mcpState.data.servers = (await api(`${base}/${encodeURIComponent(ds.mcpDel)}`, { method: "DELETE" })).servers;
-    readMcpForm();
-    if (mcpState.form?.editing && mcpState.form.name === ds.mcpDel) mcpState.form = null;
-    delete mcpState.results[ds.mcpDel];
-    renderMcp();
-  });
+// The Jira project and Confluence space the AI uses, shown in Settings. The office keeps one
+// team record behind the scenes (where these settings live); people never see or manage teams.
+function aiSourcesHtml(team) {
+  if (!team) return "";
+  return `<div class="rule" data-team-form="${esc(team.id)}"><div class="h"><b>Jira và Confluence của AI</b></div>
+    <div class="b">Jira project: issue gắn nhãn «ai» trong project này thành việc. Confluence space: nơi AI tìm tài liệu. MCP server cắm thêm cho AI nằm ở Kết nối.</div>
+    <div class="form"><label>Jira project<input data-t="jira_project_key" value="${esc(team.jira_project_key || "")}" placeholder="vd. PAY"></label>
+      <label>Confluence space<input data-t="confluence_space" value="${esc(team.confluence_space || "")}" placeholder="vd. ARCH"></label><button class="btn" data-team-save="${esc(team.id)}">Lưu</button>
+</div></div>`;
 }
 
 const MODELS = [["sonnet", "Claude Sonnet (khuyên dùng)"], ["opus", "Claude Opus (mạnh nhất, tốn hơn)"], ["haiku", "Claude Haiku (nhanh, rẻ)"], ["kiro", "Kiro CLI · model mặc định của Kiro"]];
@@ -1470,7 +1471,7 @@ function aiForm(ai) {
 }
 
 async function pageSetup() {
-  const s = await api("/api/setup");
+  const [s, teamList, self] = await Promise.all([api("/api/setup"), api("/api/team"), api("/api/self-improve")]);
   const c = s.connections;
   const integrations = s.integrations || [];  // outside systems in use, from the connections
   const status = (ok, text) => `<span class="chip ${ok ? "working" : ""}">${ok ? "✓ " : ""}${esc(text)}</span>`;
@@ -1499,14 +1500,33 @@ async function pageSetup() {
     <div class="rule"><div class="h"><b>Jira, Confluence, Bitbucket, GitHub, MCP…</b>${status(integrations.length > 0, integrations.length ? `${integrations.length} hệ thống đã nối` : "chưa nối hệ thống nào")}</div>
       <div class="b">${integrations.length ? integrations.map((a) => `${esc(a.title)}: ${a.connections.map((x) => `${esc(x.id)} (${x.enabled ? (HEALTH[x.state] || HEALTH.unconfigured)[1] : "đang tắt"}, ${x.write ? "được ghi" : "chỉ đọc"})`).join(", ")}`).join("\n")
         : "Mọi hệ thống bên ngoài (Jira, Confluence, Bitbucket Cloud hoặc Server / Data Center, GitHub…; cơ sở dữ liệu qua MCP) được nối ở trang Kết nối. Không có cũng được: AI làm trên máy này và nhờ người tạo PR."}</div>
-      <div class="form"><button class="btn primary" data-page="connections">Mở Kết nối</button></div></div>`);
+      <div class="form"><button class="btn primary" data-page="connections">Mở Kết nối</button></div></div>
+    ${aiSourcesHtml(teamList.teams[0])}
+    ${selfImproveHtml(self)}`);
+}
+
+// The office improving its own code: on / off lives in config.yaml (self_improve), this shows what it is doing.
+const SELF_STATE = { open: "đang làm", merged: "đã merge, chờ restart", restarting: "đang restart", live: "đã chạy bản mới",
+  rolled_back: "quay lui, đã dừng", skipped: "không có gì để sửa", closed: "xong" };
+function selfImproveHtml(v) {
+  const ok = v.enabled && !v.problems.length;
+  const cfg = v.config || {};
+  return `<h3>Tự cải tiến</h3>
+    <div class="rule"><div class="h"><b>AI tự soi lại các run và sửa code của chính nó</b><span class="chip ${ok ? "working" : ""}">${ok ? "✓ đang bật" : v.enabled ? "chưa chạy được" : "đang tắt"}</span></div>
+      <div class="b">Project: ${esc(v.project || "chưa có")} · ${v.supervised ? "chạy dưới mimions supervise: tự restart, bản lỗi tự quay lui" : "không chạy dưới mimions supervise: merge xong phải tự restart"}
+Soi lại: ${cfg.review_every_h ? `mỗi ${cfg.review_every_h} giờ` : "không theo lịch"}${cfg.on_failure ? ", khi run lỗi" : ""} · tối đa ${cfg.max_open} việc cùng lúc, ${cfg.max_per_day} việc / ngày
+${v.holding ? `⏸ Đang chờ các run chạy xong để ${esc(v.holding)}
+` : ""}${v.problems.map((x) => `⚠ ${esc(x)}`).join("
+")}</div>
+      ${v.tickets.length ? `<ul class="self-list">${v.tickets.map((t) => `<li><button class="link" data-open="${esc(t.ticket)}">${esc(t.ticket)}</button> ${esc(SELF_STATE[t.state] || t.state)}${t.after ? ` · ${esc(t.after)}` : ""} <span class="rev">${esc(t.reason)}</span></li>`).join("")}</ul>` : ""}
+      <div class="form"><button class="btn" data-self-review ${ok ? "" : "disabled"}>Soi lại ngay</button></div></div>`;
 }
 
 const PERM_MODES = [
   ["read_only", "Chỉ đọc", "AI đọc code và chạy lệnh chỉ đọc; mọi thay đổi (sửa file, commit, chạy lệnh khác) đều hỏi."],
   ["workspace", "Tự động trong workspace (khuyên dùng)", "AI tự sửa file, chạy test/build và commit trong nhánh riêng của việc. Chỉ hỏi khi ra mạng (push, curl), đụng thư mục khác, xoá đệ quy hoặc chạy chương trình lạ."],
   ["folder", "Toàn quyền trong thư mục code", "AI làm mọi thứ trong thư mục của việc: chạy mọi lệnh và script, xoá, git reset. Chỉ hỏi khi ra mạng (push, tải gói, curl) hoặc đụng thư mục khác. Không có sandbox: một script tự viết vẫn có thể ghi ra ngoài."],
-  ["full", "Tin tưởng hoàn toàn", "Không hỏi gì, trừ các lệnh nguy hiểm luôn bị chặn và luật của team. Chỉ dùng với repo thử nghiệm."],
+  ["full", "Tin tưởng hoàn toàn", "Không hỏi gì, trừ các lệnh nguy hiểm luôn bị chặn và các rule. Chỉ dùng với repo thử nghiệm."],
 ];
 
 // "KEY=VALUE" per line ↔ an object (the build's timeouts and variables in the project form)
@@ -1628,7 +1648,7 @@ document.addEventListener("click", (e) => {
     toast(`Thao tác trên trình duyệt này được ghi tên ${meName()}`);
     return act(async () => { await loadBoard(); for (const k of paneKeys()) await loadTicket(k); renderPanes(); });
   }
-  if (ds.page) return act({ inbox: pageInbox, rules: pageRules, kb: pageKb, team: pageTeam, setup: pageSetup, connections: pageConnections, standard: () => pageStandard() }[ds.page]);
+  if (ds.page) return act({ inbox: pageInbox, rules: pageRules, kb: pageKb, team: pageSetup, setup: pageSetup, connections: pageConnections, standard: () => pageStandard() }[ds.page]);
   if (t.dataset.ruleDel) return act(async () => {
     const s = await api("/api/setup");
     const proj = s.projects.find((x) => x.id === t.dataset.ruleDel);
@@ -1685,10 +1705,40 @@ document.addEventListener("click", (e) => {
     await pageStandard(form.dataset.scope);
   });
   if (ds.std) return act(() => pageStandard(ds.std));
+  if (ds.connTab) return act(async () => { connUi.tab = ds.connTab; await pageConnections(); });
+  if (ds.connOpen) return act(async () => { Object.assign(connUi, { open: connUi.open === ds.connOpen ? null : ds.connOpen, adding: false }); await pageConnections(); });
+  if (ds.connAdd) return act(async () => { Object.assign(connUi, { open: ds.connAdd, adding: true }); await pageConnections(); });
+  if (ds.connClose !== undefined) return act(async () => { Object.assign(connUi, { open: null, adding: false }); await pageConnections(); });
   if (ds.connSave !== undefined) return act(async () => {
+    connUi.adding = false;
     const saved = await api("/api/connections", { method: "POST", body: connectionBody(t.closest("[data-conn-form]")) });
     const health = await api(`/api/connections/${encodeURIComponent(saved.id)}/test`, { method: "POST" });
     toast(`Đã lưu ${saved.id}: ${(HEALTH[health.state] || HEALTH.unconfigured)[1]}${health.detail ? ` — ${health.detail}` : ""}`, health.state === "error");
+    await pageConnections();
+    if (saved.use === "mcp" && health.state === "ok") {
+      // a server just saved: show its tools so people see what the AI gets and which run unattended
+      const box = $(`[data-tools-box="${CSS.escape(saved.id)}"]`);
+      box?.closest("details")?.setAttribute("open", "");
+      await showMcpTools(saved.id);
+    }
+  });
+  if (ds.connTools) return act(() => showMcpTools(ds.connTools));
+  if (ds.selfReview !== undefined) return act(async () => {
+    const r = await api("/api/self-improve/review", { method: "POST" });
+    toast(r.ticket ? `Đã mở ${r.ticket}` : "Không có gì để soi");
+    await pageSetup();
+  });
+  if (ds.toolsPick) {
+    const box = t.closest("[data-tools-box]");
+    const suggested = JSON.parse(box.dataset.suggested || "[]");
+    for (const el of box.querySelectorAll("[data-tool]")) el.checked = ds.toolsPick === "readonly" && suggested.some((g) => globRe(g).test(el.dataset.tool));
+    box.dataset.allowed = ds.toolsPick === "readonly" ? JSON.stringify(suggested) : "[]";
+    return;
+  }
+  if (ds.toolsSave) return act(async () => {
+    const allowed = pickedTools(t.closest("[data-tools-box]"));
+    await api(`/api/connections/${encodeURIComponent(ds.toolsSave)}/allowed-tools`, { method: "PUT", body: { allowed_tools: allowed } });
+    toast(`${ds.toolsSave}: ${allowed.length ? `tự chạy ${allowed.join(", ")}` : "tool nào cũng hỏi trước"}`);
     await pageConnections();
   });
   if (ds.connTest) return act(async () => {
@@ -1834,15 +1884,13 @@ document.addEventListener("click", (e) => {
   if (ds.ruleApprove) return act(async () => { await api(`/api/rules/${ds.ruleApprove}/approve`, { method: "POST" }); await pageRules(); });
   if (ds.ruleDisable) return act(async () => { await api(`/api/rules/${ds.ruleDisable}/disable`, { method: "POST" }); await pageRules(); });
   if (ds.kb) return act(async () => { await api(`/api/kb/${ds.kb}/status`, { method: "POST", body: { status: ds.kbStatus } }); await pageKb(); });
-  if (ds.mcpTeam) return act(() => pageMcp(ds.mcpTeam));
-  if (Object.keys(ds).some((k) => k.startsWith("mcp"))) return mcpClick(ds);
   if (ds.teamSave) return act(async () => {
     const box = $(`[data-team-form="${CSS.escape(ds.teamSave)}"]`);
     const v = (n) => ($(`[data-t="${n}"]`, box)?.value || "").trim();
     const team = (await api("/api/team")).teams.find((t) => t.id === ds.teamSave);
     await api(`/api/teams/${ds.teamSave}`, { method: "PUT", body: { name: team.name, jira_project_key: v("jira_project_key") || null, confluence_space: v("confluence_space") || null } });
     toast("Đã lưu");
-    await pageTeam();
+    await pageSetup();
     await loadBoard();
   });
 });

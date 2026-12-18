@@ -37,7 +37,7 @@ class ConnectionService:
     def _spec(row: dict[str, Any]) -> ConnectionSpec:
         return ConnectionSpec(
             id=row["id"], use=row["use"], scope=row["scope"], config=json.loads(row["config_json"] or "{}"), secret_ref=row["secret_ref"],
-            enabled=bool(row["enabled"]), write=bool(row["can_write"]),
+            enabled=bool(row["enabled"]), write=bool(row["can_write"]), description=row["description"] or "",
         )  # fmt: skip
 
     async def list(self) -> list[ConnectionSpec]:
@@ -70,19 +70,27 @@ class ConnectionService:
         if not SCOPE_RE.match(spec.scope):
             raise ConnectorError("invalid", "scope phải là 'office', 'team:<id>' hoặc 'project:<id>'")
         await self._check_scope(spec.scope)
+        if spec.use == "mcp":  # a server pasted as other MCP clients take it: secrets in it move to the secret store
+            from mimions.services.mcp_servers import prepare_connection
+
+            config, secret = prepare_connection(spec.id, spec.config, secret)
+            spec = spec.model_copy(update={"config": config})
         registry.validate(spec)
         if secret is not None:
             ref = spec.secret_ref or spec.id
+            # what is given replaces those values only: a secret not typed again (left empty in the form) is kept
+            secret = {**self.secret(spec), **secret}
             path = self.secret_path(ref)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(secret), encoding="utf-8")
             spec = spec.model_copy(update={"secret_ref": ref})
         now = utcnow()
         await self.office.db.execute(
-            "INSERT INTO connections(id, use, scope, config_json, secret_ref, enabled, can_write, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "INSERT INTO connections(id, use, scope, config_json, secret_ref, enabled, can_write, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(id) DO UPDATE SET use = excluded.use, scope = excluded.scope, config_json = excluded.config_json, secret_ref = excluded.secret_ref, "
-            "enabled = excluded.enabled, can_write = excluded.can_write, updated_at = excluded.updated_at",
-            (spec.id, spec.use, spec.scope, json.dumps(spec.config, ensure_ascii=False), spec.secret_ref, int(spec.enabled), int(spec.write), now, now),
+            "enabled = excluded.enabled, can_write = excluded.can_write, description = excluded.description, updated_at = excluded.updated_at",
+            (spec.id, spec.use, spec.scope, json.dumps(spec.config, ensure_ascii=False), spec.secret_ref, int(spec.enabled), int(spec.write),
+             spec.description.strip()[:500], now, now),
         )
         await self._drop_live(spec.id)
         self.office.bus.publish("connections.changed", id=spec.id)
@@ -122,8 +130,9 @@ class ConnectionService:
         self._live[connection_id] = registry.build(spec, self.secret(spec))
         return self._live[connection_id]
 
-    async def candidates(self, capability: Capability, scope: Scope | None = None) -> list[ConnectionSpec]:
-        """Enabled connections that can do `capability`, nearest first: the ticket's project, its team, the office."""
+    async def candidates(self, capability: Capability | None, scope: Scope | None = None) -> list[ConnectionSpec]:
+        """Enabled connections that can do `capability` (None: any), nearest first: the ticket's project, its team, the
+        office."""
         order = {"office": 2}
         if scope is not None and scope.team_id:
             order[f"team:{scope.team_id}"] = 1
@@ -134,11 +143,24 @@ class ConnectionService:
             if not spec.enabled or spec.scope not in order:
                 continue
             try:
-                if capability in registry.capabilities(spec.use):
+                if capability is None or capability in registry.capabilities(spec.use):
                     found.append(spec)
             except ConnectorError:
                 continue
         return sorted(found, key=lambda s: (order[s.scope], s.id))
+
+    async def source_lines(self, scope: Scope | None = None) -> list[str]:
+        """Every enabled connection the AI reaches, one line each with what people said it holds: how the AI picks
+        which one to search or read (its prompt, `source_connections`). An MCP server's tools are called directly."""
+        lines = []
+        for spec in await self.candidates(None, scope):
+            try:
+                title = registry.describe(spec.use).get("title") or spec.use
+            except ConnectorError:
+                title = spec.use
+            how = f", tool mcp__{spec.id}__…" if spec.use == "mcp" else ""
+            lines.append(f"- {spec.id} ({title}{how}): {spec.description or 'chưa có mô tả'}")
+        return lines
 
     async def resolve(self, capability: Capability, scope: Scope | None = None) -> tuple[ConnectionSpec, Any] | None:
         """The nearest connection for a capability, with its adapter. None when nothing is connected."""

@@ -214,7 +214,7 @@ def names(**wanted: Any) -> set[str]:
 def test_metadata_holds_what_the_name_sets_held() -> None:
     assert names(activity="read") == {
         "list_dir", "doc_get", "ticket_get", "skill_read", "stage_info", "jira_issue", "wiki_page", "code_read", "code_outline", "code_symbol", "source_get",
-        "docs_read", "docs_tree",
+        "docs_read", "docs_tree", "source_connections", "run_events",
     }  # fmt: skip
     assert names(activity="search") == {
         "history_search", "memory_search", "kb_search", "rule_search", "tickets_list", "code_search", "code_refs", "code_impact", "code_pack", "service_map",

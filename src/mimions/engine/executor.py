@@ -30,6 +30,7 @@ from mimions.tools.knowledge_tools import KNOWLEDGE_TOOLS
 from mimions.tools.office_tools import OFFICE_TOOLS
 from mimions.tools.proposal_tools import PROPOSE_TICKETS
 from mimions.tools.registry import BoundTool, ToolCtx, ToolDef
+from mimions.tools.self_tools import SELF_TOOLS
 from mimions.tools.source_tools import SOURCE_TOOLS
 from mimions.tools.stage_tools import STAGE_TOOLS
 from mimions.tools.work_tools import CHAT_WORK_TOOLS, WORK_TOOLS
@@ -158,14 +159,14 @@ class Executor:
                 )
                 system, prompt = pack.system, pack.turn
                 replaced = {t.name for t in INFRA_TOOLS}
-                tools = [t for t in tools if t.name not in replaced] + STAGE_TOOLS + ATLASSIAN_TOOLS + INFRA_TOOLS
+                tools = [t for t in tools if t.name not in replaced] + STAGE_TOOLS + ATLASSIAN_TOOLS + INFRA_TOOLS + SELF_TOOLS
                 tools = await self._offered(tools, ticket)  # no Jira / wiki / code host for this ticket: no such tools
-                if team is not None:
-                    # the team's outside MCP servers, secrets merged in; one line in the run for each one left out
-                    attached = office.mcp_servers.resolved(team)
-                    mcp_servers, gate.mcp_allowed = attached.servers, attached.allowed
-                    for line in attached.skipped:
-                        await office.runs.event(run_id, "health", {"state": "mcp_skipped", "title": line})
+                # the outside MCP servers (Kết nối, and any still in the team's settings), secrets merged in; one line
+                # in the run for each one left out
+                attached = await office.mcp_servers.for_run(team, office.sourcehub.scope(ticket))
+                mcp_servers, gate.mcp_allowed = attached.servers, attached.allowed
+                for line in attached.skipped:
+                    await office.runs.event(run_id, "health", {"state": "mcp_skipped", "title": line})
             else:
                 prompt = context.ticket_prompt(
                     ticket,
@@ -184,6 +185,7 @@ class Executor:
                     language=office.settings.language,
                     skills=office.skills.for_actor(actor, position),
                     memories=await office.memory.context_for(actor, f"{ticket.title} {ticket.description}", project_id=ticket.project_id),
+                    sources=await office.connections.source_lines(office.sourcehub.scope(ticket)),
                 )
             spec = TurnSpec(
                 run_id=run_id,
@@ -428,7 +430,7 @@ class Executor:
             ]
             # the team's MCP servers serve its chat too (the office works as one team)
             team_id = await office.teams.default_team_id()
-            chat_mcp = office.mcp_servers.resolved(await office.teams.get_team(team_id)) if team_id else None
+            chat_mcp = await office.mcp_servers.for_run(await office.teams.get_team(team_id) if team_id else None, office.sourcehub.scope(None))
             spec = TurnSpec(
                 run_id=run_id,
                 prompt=context.chat_prompt(
@@ -449,6 +451,7 @@ class Executor:
                     actor,
                     language=office.settings.language,
                     skills=office.skills.for_actor(actor, position),
+                    sources=await office.connections.source_lines(office.sourcehub.scope(None)),
                 )
                 # the office AI's direct chat is the start screen of the team UI: requests become tickets there
                 + (context.COPILOT_CHAT_RULES_BLOCK if conv.kind.value == "dm" and actor.name == office.settings.ai_name else ""),

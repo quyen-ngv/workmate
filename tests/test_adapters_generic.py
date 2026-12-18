@@ -87,7 +87,9 @@ def test_registry_lists_the_generic_adapters_and_describes_their_config() -> Non
         info = registry.describe(name)
         schema = info["config_schema"]
         assert info["title"] and info["capabilities"] == ["docs"], name
-        assert schema["type"] == "object" and {"recognize", "fetch"} <= set(schema["properties"]) and "fetch" in schema["required"], name
+        # an MCP server is first a server the AI calls itself: being a document source (recognize / fetch) is optional
+        required = ["server"] if name == "mcp" else ["fetch"]
+        assert schema["type"] == "object" and {"recognize", "fetch"} <= set(schema["properties"]) and set(required) <= set(schema["required"]), name
         assert all(prop.get("description") for prop in schema["properties"].values()), f"{name}: every field of the form is explained"
         assert json.loads(json.dumps(info)) == info, "the settings page gets plain JSON"
         assert registry.capabilities(name) == frozenset({Capability.DOCS})

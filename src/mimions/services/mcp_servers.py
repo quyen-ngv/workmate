@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import json
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -15,12 +16,15 @@ from typing import TYPE_CHECKING, Any
 from pydantic import ValidationError
 
 from mimions.domain.errors import NotFound, OfficeError
-from mimions.domain.team import MCP_NAME_RE, McpServer, Team, check_mcp_name, mcp_unattended, secret_looking, validation_text
+from mimions.domain.team import MCP_NAME_RE, MCP_RESERVED_NAMES, McpServer, Team, check_mcp_name, mcp_unattended, secret_looking, validation_text
 
 if TYPE_CHECKING:
     from mimions.app import Office
 
+log = logging.getLogger(__name__)
+
 MASKED = "•••"
+KEEP = MASKED  # a secret already stored, as the form shows it: sent back unchanged, the stored value is kept
 TEST_TIMEOUT_S = 30
 MAX_TOOL_PAGES = 20
 
@@ -114,6 +118,74 @@ class McpServerService:
     def allowed(self, team: Team) -> dict[str, list[str]]:
         """Server → the globs of its tools that run without asking (what the gate of a run is handed)."""
         return self.resolved(team).allowed
+
+    async def for_run(self, team: Team | None, scope: Any = None) -> Resolved:
+        """Every MCP server a run gets: the enabled `mcp` connections within its scope (Cài đặt › Kết nối) and those
+        still kept in the team's settings. A connection whose secret is missing is left out with one plain line."""
+        from mimions.adapters import registry
+        from mimions.adapters.generic.mcp import GenericMcpConfig, runtime_entry
+        from mimions.ports.connection import ConnectorError
+
+        result = self.resolved(team) if team is not None else Resolved()
+        for spec in await self.office.connections.candidates(None, scope):
+            if spec.use != "mcp" or spec.id in result.servers:
+                continue
+            try:
+                config = registry.validate(spec)
+                adapter = await self.office.connections.adapter(spec.id)
+            except ConnectorError as exc:
+                result.skipped.append(f"MCP '{spec.id}' bỏ qua: {exc}")
+                continue
+            if adapter.blocked is not None:
+                result.skipped.append(f"MCP '{spec.id}' bỏ qua: {adapter.blocked}")
+                continue
+            assert isinstance(config, GenericMcpConfig)
+            secret = self.office.connections.secret(spec)
+            for value in secret.values():
+                if value:
+                    self._register(value)  # env names such as GITHUB_TOKEN are not the store's usual names
+            result.servers[spec.id] = runtime_entry(config, secret)
+            result.allowed[spec.id] = list(config.allowed_tools)
+        return result
+
+    async def move_to_connections(self) -> list[str]:
+        """Once, at start: the servers kept in a team's settings become `mcp` connections (one place for every outside
+        system), their secrets moved along. One that cannot be moved stays where it is and keeps working."""
+        from mimions.ports.connection import ConnectionSpec, ConnectorError
+
+        moved: list[str] = []
+        for team in await self.office.teams.list_teams():
+            for name, server in list(team.settings.mcp_servers.items()):
+                if server.invalid or len(server.secret_headers) > 1:
+                    continue  # nothing runnable, or more than one secret header (a connection carries one token)
+                stored = self._secrets(team.id, name)
+                if server.type == "stdio":
+                    secret = {n: stored[n] for n in server.secret_env if stored.get(n)}
+                    config: dict[str, Any] = {"server": {"type": "stdio", "command": server.command, "args": list(server.args), "env": dict(server.env)},
+                                              "secret_env": {n: n for n in server.secret_env}}
+                else:
+                    secret, config = {}, {"server": {"type": server.type, "url": server.url, "headers": dict(server.headers)}}
+                    if server.secret_headers:
+                        header = server.secret_headers[0]
+                        value = stored.get(header, "")
+                        bearer = header.lower() == "authorization" and value.lower().startswith("bearer ")
+                        config.update(auth="bearer" if bearer else "header", auth_header="" if bearer else header)
+                        if value:
+                            secret["token"] = value[7:].strip() if bearer else value
+                config["allowed_tools"] = list(server.allowed_tools)
+                if server.timeout_s:
+                    config["timeout_s"] = server.timeout_s
+                cid = name if await self.office.connections.get(name) is None else f"{name}-mcp"
+                try:
+                    await self.office.connections.save(ConnectionSpec(id=cid, use="mcp", config=config, enabled=not server.disabled), secret=secret or None)
+                except (ConnectorError, ValueError) as exc:
+                    log.warning("MCP server %s of team %s kept in the team's settings: %s", name, team.id, exc)
+                    continue
+                team = await self.remove(team, name)
+                moved.append(cid)
+        if moved:
+            log.info("moved MCP server(s) %s to Connections", ", ".join(moved))
+        return moved
 
     def _runtime_entry(self, team: Team, name: str, server: McpServer) -> dict[str, Any]:
         """The shape both runtimes accept today (runtimes/kiro_acp.py acp_mcp_entry, the Claude SDK's `mcp_servers`).
@@ -238,3 +310,67 @@ async def list_tools(entry: dict[str, Any], timeout_s: float) -> list[str]:
         return [n for n in names if n]
     finally:
         await link.close()
+
+
+def prepare_connection(connection_id: str, config: dict[str, Any], secret: dict[str, str] | None) -> tuple[dict[str, Any], dict[str, str] | None]:
+    """A server as people paste it (env / headers holding tokens, as other clients take it), made safe to store: every
+    value that looks like a secret moves to the secret store and the config keeps only its name. A value shown as
+    `•••` is a secret already stored and stays as it is. A token typed in the form goes with an http server as
+    `Authorization: Bearer`."""
+    from mimions.ports.connection import ConnectorError
+
+    if connection_id in MCP_RESERVED_NAMES:
+        raise ConnectorError("invalid", f"id «{connection_id}» là tên dành riêng cho tool của office, hãy chọn tên khác")
+    config = dict(config)
+    server = dict(config.get("server") or {})
+    moved: dict[str, str] = {}
+    if str(server.get("type") or "stdio") == "stdio":
+        env, secret_env = dict(server.get("env") or {}), dict(config.get("secret_env") or {}) if isinstance(config.get("secret_env"), dict) else {}
+        for name, value in list(env.items()):
+            value = "" if value is None else str(value)
+            if value == KEEP or secret_looking(name, value):
+                env.pop(name)
+                secret_env[name] = secret_env.get(name, name)
+                if value != KEEP:
+                    moved[secret_env[name]] = value
+        server["env"] = env
+        if secret_env:
+            config["secret_env"] = secret_env
+    else:
+        headers = dict(server.get("headers") or {})
+        for name, value in list(headers.items()):
+            value = "" if value is None else str(value)
+            if value != KEEP and not secret_looking(name, value):
+                continue
+            headers.pop(name)
+            bearer = name.lower() == "authorization" and (value == KEEP or value.lower().startswith("bearer "))
+            config["auth"], config["auth_header"] = ("bearer", "") if bearer else ("header", name)
+            if value != KEEP:
+                moved["token"] = value[7:].strip() if bearer else value
+        server["headers"] = headers
+        if (secret or {}).get("token") and config.get("auth", "none") == "none":
+            config["auth"] = "bearer"
+    config["server"] = server
+    if moved:
+        secret = {**(secret or {}), **moved}
+    _check_like_any_server(config)
+    return config, secret
+
+
+def _check_like_any_server(config: dict[str, Any]) -> None:
+    """The same rules as every MCP server the AI is given (domain/team.py McpServer): no shell, no secret in the config."""
+    from mimions.ports.connection import ConnectorError
+
+    server = config.get("server") or {}
+    stdio = str(server.get("type") or "stdio") == "stdio"
+    auth = config.get("auth", "none")
+    try:
+        McpServer.model_validate({
+            "type": server.get("type") or "stdio", "command": server.get("command", "") if stdio else "", "args": server.get("args") or [] if stdio else [],
+            "env": server.get("env") or {} if stdio else {}, "secret_env": list(config.get("secret_env") or []) if stdio else [],
+            "url": "" if stdio else server.get("url", ""), "headers": {} if stdio else server.get("headers") or {},
+            "secret_headers": [config.get("auth_header") or "Authorization"] if not stdio and auth != "none" else [],
+            "allowed_tools": config.get("allowed_tools") or [],
+        })  # fmt: skip
+    except ValidationError as exc:
+        raise ConnectorError("invalid", validation_text(exc)) from None

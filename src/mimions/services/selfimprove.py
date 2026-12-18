@@ -1,0 +1,420 @@
+"""The office improving its own code (`self_improve` in config.yaml).
+
+1. Review: what went wrong in the runs since the last review (failed runs, tool errors, failed checks, looping or
+   stalled runs, deviations from the plan) becomes a digest, the description of one ticket on the office's own
+   project. The ticket follows the `code` workflow: the AI picks the one change worth making, codes and tests it, or
+   ends the ticket with `self_improve_skip` when nothing is worth changing. Reviews start on a clock, when runs went
+   wrong, or from the Settings page; limits (`max_open`, `max_per_day`) keep it from running in circles, and runs of
+   its own tickets never start a review.
+2. Drive: its own tickets pass their stage gates (`auto_approve`) and are merged at stage pr (`auto_merge`): the merge
+   runs the project's tests on the merge result first, a failure leaves main where it was.
+3. Restart: after a merge, no new run starts; when the runs in progress are over, a marker is written and the office
+   exits with RESTART_EXIT. `mimions supervise` (supervise.py) starts the new code (`uv sync` when the dependencies
+   changed) and rolls main back when it does not come up. On the next start the marker says which: a rollback sends
+   the ticket back to build with the reason; the work waiting in the queue goes on either way.
+
+Without `mimions supervise` the office never exits by itself: the merge stays, a person restarts.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import mimions
+from mimions.domain.errors import OfficeError
+from mimions.domain.ids import utcnow
+from mimions.domain.work import InteractionKind, Project, ProjectAccess, Ticket, TicketStatus
+
+if TYPE_CHECKING:
+    from mimions.app import Office
+
+log = logging.getLogger(__name__)
+
+BY = "self-improve"
+RESTART_EXIT = 75  # the office asks its supervisor for a restart on the new code
+SUPERVISED_ENV = "MIMIONS_SUPERVISED"
+MARKER = "self_restart.json"  # written before the exit: which ticket, main before and after the merge
+RESULT = "self_restart_result.json"  # written by the supervisor when it rolled back
+MAX_ROLLBACKS = 2  # a change rolled back this many times is given up
+DIGEST_LIMIT = 9000
+OPEN_STATES = ("open", "merged", "restarting")
+CLOSED = {TicketStatus.DONE, TicketStatus.CANCELLED}
+
+
+def code_root() -> Path:
+    """The git folder this office's code runs from (src/mimions → the repository)."""
+    return Path(mimions.__file__).resolve().parents[2]
+
+
+def supervised() -> bool:
+    return os.environ.get(SUPERVISED_ENV) == "1"
+
+
+async def _git(repo: Path, *args: str) -> tuple[int, str]:
+    from mimions.services.merges import _git as git
+
+    return await git(repo, *args)
+
+
+class SelfImproveService:
+    def __init__(self, office: Office) -> None:
+        self.office = office
+        self._merge_tried: dict[int, int] = {}  # ticket → the stage run a merge was last tried for (no retry loop)
+
+    @property
+    def config(self) -> Any:
+        return self.office.settings.self_improve
+
+    # ---- the project and what must hold before anything starts ---------------------------------------------
+
+    async def project(self) -> Project | None:
+        wanted = self.config.project
+        root = code_root()
+        for project in await self.office.projects.list():
+            if wanted and wanted in (project.id, project.name):
+                return project
+            if not wanted and project.path and Path(project.path).resolve() == root:
+                return project
+        return None
+
+    async def problems(self) -> list[str]:
+        """Why the office cannot improve itself now (empty: it can)."""
+        if not self.config.enabled:
+            return ["đang tắt (self_improve.enabled trong config.yaml)"]
+        project = await self.project()
+        if project is None:
+            return [f"chưa có project trỏ vào thư mục code đang chạy ({code_root()}); thêm ở Cài đặt › Repo hoặc đặt self_improve.project"]
+        out = []
+        if project.access != ProjectAccess.WORKTREE:
+            out.append(f"project {project.name} phải ở chế độ worktree (mỗi ticket một nhánh) để merge và quay lui được")
+        repo = Path(project.path or "")
+        code, branch = await _git(repo, "rev-parse", "--abbrev-ref", "HEAD")
+        branch = branch.strip()
+        if code != 0:
+            out.append(f"{repo} không phải repo git")
+        elif branch != project.main_branch:
+            out.append(f"nhánh chính của project là «{project.main_branch}» nhưng code đang chạy ở nhánh «{branch}»: merge sẽ không đổi code đang chạy")
+        code, dirty = await _git(repo, "status", "--porcelain", "--untracked-files=no")
+        if code == 0 and dirty.strip():
+            out.append(f"thư mục {repo} có thay đổi chưa commit ({len(dirty.strip().splitlines())} file): commit trước thì mới merge được")
+        return out
+
+    # ---- state ------------------------------------------------------------------------------------------
+
+    async def rows(self, *states: str) -> list[dict[str, Any]]:
+        where = f"WHERE state IN ({','.join('?' * len(states))})" if states else ""
+        rows = await self.office.db.fetchall(f"SELECT * FROM self_improve {where} ORDER BY created_at DESC LIMIT 50", tuple(states))
+        return [dict(r) for r in rows]
+
+    async def _set(self, ticket_id: int, state: str, **fields: Any) -> None:
+        sets = ", ".join(["state = ?", "updated_at = ?", *(f"{k} = ?" for k in fields)])
+        await self.office.db.execute(f"UPDATE self_improve SET {sets} WHERE ticket_id = ?", (state, utcnow(), *fields.values(), ticket_id))
+
+    async def is_own(self, ticket_id: int | None) -> bool:
+        if ticket_id is None:
+            return False
+        root = await self.office.tickets.root_of(ticket_id)
+        return await self.office.db.fetchone("SELECT 1 FROM self_improve WHERE ticket_id = ?", (root.id,)) is not None
+
+    async def status(self) -> dict[str, Any]:
+        project = await self.project()
+        tickets = []
+        for row in await self.rows():
+            try:
+                key = (await self.office.tickets.get(row["ticket_id"])).key
+            except OfficeError:
+                continue
+            tickets.append({"ticket": key, "state": row["state"], "reason": row["reason"], "note": row["note"], "created_at": row["created_at"],
+                            "after": (row["after_sha"] or "")[:8]})
+        return {"enabled": self.config.enabled, "supervised": supervised(), "project": project.name if project else None,
+                "problems": await self.problems(), "tickets": tickets[:10], "config": self.config.model_dump(),
+                "holding": self.office.scheduler.hold}
+
+    # ---- 1. review -----------------------------------------------------------------------------------------
+
+    async def _last_review(self) -> str | None:
+        row = await self.office.db.fetchone("SELECT MAX(created_at) AS at FROM self_improve")
+        return row["at"] if row and row["at"] else None
+
+    async def digest(self, since: str) -> tuple[str, int]:
+        """What went wrong in runs finished since `since` (runs of self-improvement tickets left out), and how many
+        signals were found. Shaped and capped: grouped, newest first, never raw logs."""
+        db = self.office.db
+        own = "AND (r.ticket_id IS NULL OR r.ticket_id NOT IN (SELECT ticket_id FROM self_improve))"
+        runs = await db.fetchall(
+            f"SELECT r.id, r.status, r.error, r.error_kind, r.ticket_id, r.kind, r.purpose, t.key, t.stage FROM runs r "
+            f"LEFT JOIN tickets t ON t.id = r.ticket_id WHERE r.finished_at >= ? {own} ORDER BY r.finished_at DESC LIMIT 200",
+            (since,),
+        )
+        names = {r["id"]: f"{r['key'] or r['kind']}{'/' + r['stage'] if r['stage'] else ''} ({r['id']})" for r in runs}
+        if not names:
+            return "", 0
+        marks = ",".join("?" * len(names))
+        events = await db.fetchall(
+            f"SELECT run_id, kind, payload_json FROM run_events WHERE run_id IN ({marks}) "
+            "AND kind IN ('tool_use', 'tool_result', 'health', 'check', 'deviation') ORDER BY id DESC LIMIT 4000",
+            tuple(names),
+        )
+        tool_of: dict[str, str] = {}
+        tool_errors: dict[str, list[str]] = {}
+        health, checks, deviations = [], [], []
+        for e in events:
+            try:
+                p = json.loads(e["payload_json"])
+            except ValueError:
+                continue
+            where = names.get(e["run_id"], e["run_id"])
+            if e["kind"] == "tool_use":
+                tool_of[str(p.get("id"))] = str(p.get("tool") or "?")
+            elif e["kind"] == "tool_result" and p.get("error"):
+                tool_errors.setdefault(str(p.get("id")), []).append(f"{where}: {str(p.get('text') or '')[:240]}")
+            elif e["kind"] == "health" and p.get("state") not in (None, "ok", "working"):
+                health.append(f"- [{p.get('state')}] {where}: {str(p.get('title') or '')[:300]}")
+            elif e["kind"] == "check" and p.get("status") == "failed":
+                checks.append(f"- {p.get('id')} — {where}: {str(p.get('summary') or '')[:300]}")
+            elif e["kind"] == "deviation":
+                deviations.append(f"- {where}: {str(p.get('what') or '')[:300]} (vì: {str(p.get('why') or '')[:200]})")
+        by_tool: dict[str, list[str]] = {}
+        for call_id, lines in tool_errors.items():
+            by_tool.setdefault(tool_of.get(call_id, "?"), []).extend(lines)
+        failed = [f"- {names[r['id']]} [{r['status']}{'/' + r['error_kind'] if r['error_kind'] else ''}]: {str(r['error'] or '')[:300]}"
+                  for r in runs if r["status"] in ("failed", "cancelled") or r["error"]]
+        parts = []
+        if failed:
+            parts.append("## Run lỗi\n" + "\n".join(failed[:15]))
+        if by_tool:
+            lines = [f"- {tool} ×{len(items)}\n" + "\n".join(f"    {x}" for x in items[:3]) for tool, items in sorted(by_tool.items(), key=lambda kv: -len(kv[1]))]
+            parts.append("## Tool trả lỗi\n" + "\n".join(lines[:12]))
+        if health:
+            parts.append("## Lặp / treo / chậm\n" + "\n".join(health[:12]))
+        if checks:
+            parts.append("## Check không qua\n" + "\n".join(checks[:12]))
+        if deviations:
+            parts.append("## Làm khác plan\n" + "\n".join(deviations[:8]))
+        count = len(failed) + sum(len(v) for v in by_tool.values()) + len(health) + len(checks) + len(deviations)
+        text = f"{len(runs)} run kết thúc từ {since}.\n\n" + "\n\n".join(parts)
+        return (text[:DIGEST_LIMIT] + ("\n…(đã cắt)" if len(text) > DIGEST_LIMIT else "")), count
+
+    async def review(self, reason: str, *, manual: bool = False) -> Ticket | None:
+        """Open one self-improvement ticket from what went wrong since the last review. None when a limit or a
+        problem stops it, or (unless asked by a person) nothing went wrong."""
+        if await self.problems():
+            if manual:
+                raise OfficeError("Chưa tự cải tiến được: " + "; ".join(await self.problems()))
+            return None
+        if len(await self.rows(*OPEN_STATES)) >= self.config.max_open:
+            if manual:
+                raise OfficeError(f"Đang có {self.config.max_open} ticket tự cải tiến chưa xong")
+            return None
+        day = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+        made = await self.office.db.fetchone("SELECT COUNT(*) AS n FROM self_improve WHERE created_at >= ?", (day,))
+        if int(made["n"]) >= self.config.max_per_day:
+            if manual:
+                raise OfficeError(f"Đã mở {self.config.max_per_day} ticket tự cải tiến trong 24 giờ qua")
+            return None
+        since = await self._last_review() or (datetime.now(UTC) - timedelta(days=1)).isoformat()
+        digest, signals = await self.digest(since)
+        if not signals and not manual:
+            return None
+        project = await self.project()
+        assert project is not None
+        office = self.office
+        ticket = await office.tickets.create(
+            f"Tự cải tiến: {reason}",
+            description=_brief(reason, digest or "Không có tín hiệu lỗi nào từ lần soi trước: tự tìm chỗ đáng cải tiến nhất trong cách office chạy."),
+            type="task",
+            project_id=project.id,
+            created_by=BY,
+        )
+        now = utcnow()
+        await office.db.execute(
+            "INSERT INTO self_improve(ticket_id, reason, state, created_at, updated_at) VALUES (?, ?, 'open', ?, ?)",
+            (ticket.id, reason, now, now),
+        )
+        log.info("self-improvement %s opened: %s", ticket.key, reason)
+        return await office.stages.start(ticket.id, template="code", by=BY)
+
+    async def skip(self, ticket_id: int, reason: str) -> Ticket:
+        """The AI found nothing worth changing: the ticket ends, nothing is merged."""
+        root = await self.office.tickets.root_of(ticket_id)
+        if not await self.is_own(root.id):
+            raise OfficeError("Chỉ dùng được trên ticket tự cải tiến")
+        await self._set(root.id, "skipped", note=reason[:1000])
+        await self.office.tickets.add_comment(root.id, f"Không có gì đáng sửa: {reason}", author_kind="system", author_id=None)
+        await self.office.stages.stop(root.id, by=BY, reason="không có gì đáng sửa")
+        return await self.office.tickets.transition(root.id, TicketStatus.CANCELLED, by=BY, comment="Tự cải tiến: bỏ qua")
+
+    # ---- 2. drive its own tickets ------------------------------------------------------------------------------
+
+    async def _drive(self) -> None:
+        office = self.office
+        for row in await self.rows("open"):
+            try:
+                ticket = await office.tickets.get(row["ticket_id"])
+            except OfficeError:
+                continue
+            if ticket.status in CLOSED:
+                await self._set(ticket.id, "closed")
+                continue
+            if self.config.auto_approve:
+                for item in await office.interactions.pending(ticket_id=ticket.id):
+                    if item.kind == InteractionKind.APPROVE_STAGE:
+                        try:
+                            await office.stages.answer_gate(item, {"approved": True, "note": "tự duyệt (tự cải tiến)"}, by=BY)
+                        except OfficeError as exc:
+                            log.info("self-improvement %s: gate not passed: %s", ticket.key, exc)
+            # the newest merge; one already rolled back (its sha is still on the row) is not merged again
+            merges = [p for p in await office.tickets.work_products(ticket.id) if p.get("kind") == "merge"]
+            merge = merges[-1] if merges else None
+            if merge is not None and _sha(merge) != (row["after_sha"] or ""):
+                await self._merged(ticket, merge)
+                continue
+            if self.config.auto_merge:
+                await self._try_merge(ticket)
+        for row in await self.rows("merged", "live", "rolled_back"):
+            ticket = await office.tickets.get(row["ticket_id"])
+            if ticket.status in CLOSED and row["state"] == "live":
+                await self._set(ticket.id, "closed")
+
+    async def _try_merge(self, ticket: Ticket) -> None:
+        office = self.office
+        panel = await office.merges.panel(ticket.key)
+        if not panel.get("available") or not panel.get("ready"):
+            return
+        srun = await office.stages.current_run(ticket)
+        if srun is None or self._merge_tried.get(ticket.id) == srun.id:
+            return  # one try per finished PR stage: a refusal is on the timeline, the AI redoes the stage
+        self._merge_tried[ticket.id] = srun.id
+        try:
+            await office.merges.start(ticket.key, by=BY)
+        except OfficeError as exc:
+            log.info("self-improvement %s: merge refused: %s", ticket.key, exc)
+
+    async def _merged(self, ticket: Ticket, merge: dict[str, Any]) -> None:
+        project = await self.project()
+        after = _sha(merge)
+        before = ""
+        if project is not None and after:
+            code, out = await _git(Path(project.path or ""), "rev-parse", f"{after}^1")
+            before = out.strip() if code == 0 else ""
+        await self._set(ticket.id, "merged", before_sha=before, after_sha=after)
+        log.info("self-improvement %s merged %s", ticket.key, after[:8])
+
+    # ---- 3. restart ------------------------------------------------------------------------------------------
+
+    async def _restart_if_due(self) -> None:
+        office = self.office
+        pending = await self.rows("merged")
+        if not pending or not self.config.auto_restart:
+            office.scheduler.hold = None
+            return
+        row = pending[0]
+        ticket = await office.tickets.get(row["ticket_id"])
+        if not supervised():
+            office.scheduler.hold = None
+            if row["note"] != "chờ restart":
+                await self._set(ticket.id, "merged", note="chờ restart")
+                await office.tickets.add_comment(ticket.id, "Đã merge. Office không chạy dưới `mimions supervise` nên không tự restart: "
+                                                 "khởi động lại office để chạy bản mới.", author_kind="system", author_id=None)
+            return
+        office.scheduler.hold = f"restart sau {ticket.key}"  # no new run: the ones in progress finish first
+        if office.scheduler.running:
+            return
+        marker = {"ticket_id": ticket.id, "key": ticket.key, "before": row["before_sha"], "after": row["after_sha"],
+                  "repo": str(code_root()), "at": utcnow()}
+        (office.settings.data_dir / MARKER).write_text(json.dumps(marker), encoding="utf-8")
+        await self._set(ticket.id, "restarting")
+        await office.tickets.add_comment(ticket.id, f"Đã merge {row['after_sha'][:8]}: office khởi động lại để chạy bản mới.", author_kind="system", author_id=None)
+        office.request_exit(RESTART_EXIT)
+
+    async def after_start(self) -> None:
+        """Once the office is up: how the last restart went. A rollback sends the ticket back to build."""
+        office = self.office
+        data = office.settings.data_dir
+        marker_path, result_path = data / MARKER, data / RESULT
+        if not marker_path.exists():
+            return
+        try:
+            marker = json.loads(marker_path.read_text(encoding="utf-8"))
+            result = json.loads(result_path.read_text(encoding="utf-8")) if result_path.exists() else {}
+        except ValueError:
+            marker, result = {}, {}
+        marker_path.unlink(missing_ok=True)
+        result_path.unlink(missing_ok=True)
+        ticket_id = marker.get("ticket_id")
+        if not ticket_id:
+            return
+        try:
+            ticket = await office.tickets.get(ticket_id)
+        except OfficeError:
+            return
+        if not result.get("rolled_back"):
+            await self._set(ticket.id, "live", note="")
+            await office.tickets.add_comment(ticket.id, f"✅ Office đã chạy bản mới {str(marker.get('after'))[:8]}.", author_kind="system", author_id=None)
+            return
+        row = await office.db.fetchone("SELECT note FROM self_improve WHERE ticket_id = ?", (ticket.id,))
+        tries = str(row["note"] if row else "").count("[rollback]") + 1
+        reason = str(result.get("reason") or "bản mới không khởi động được")[-3000:]
+        await self._set(ticket.id, "rolled_back" if tries >= MAX_ROLLBACKS else "open", note=" ".join(["[rollback]"] * tries))
+        await office.tickets.add_comment(
+            ticket.id, f"↩️ Bản mới không chạy được nên đã quay về {str(marker.get('before'))[:8]} (lần {tries}).\n\n```\n{reason}\n```",
+            author_kind="system", author_id=None,
+        )
+        if tries >= MAX_ROLLBACKS:
+            await office.stages.stop(ticket.id, by=BY, reason=f"quay lui {tries} lần, dừng tự cải tiến ticket này")
+            return
+        self._merge_tried.pop(ticket.id, None)
+        await office.stages.reopen(ticket.id, "build", reason=f"bản merge không khởi động được, đã quay lui:\n{reason[-1500:]}", by=BY)
+
+    # ---- the loop --------------------------------------------------------------------------------------------
+
+    async def tick(self) -> None:
+        if not self.config.enabled:
+            self.office.scheduler.hold = None
+            return
+        await self._drive()
+        await self._restart_if_due()
+        if self.office.scheduler.hold:
+            return
+        await self._review_if_due()
+
+    async def _review_if_due(self) -> None:
+        last = await self._last_review()
+        now = datetime.now(UTC)
+        every = self.config.review_every_h
+        if every > 0 and (last is None or datetime.fromisoformat(last) <= now - timedelta(hours=every)):
+            await self.review("soi lại theo lịch")
+            return
+        if self.config.on_failure and (last is None or datetime.fromisoformat(last) <= now - timedelta(seconds=self.config.min_gap_s)):
+            _, signals = await self.digest(last or (now - timedelta(days=1)).isoformat())
+            if signals:
+                await self.review(f"{signals} tín hiệu lỗi từ các run gần đây")
+
+
+def _sha(merge: dict[str, Any]) -> str:
+    return str((merge.get("metadata") or {}).get("sha") or merge.get("ref") or "")
+
+
+def _brief(reason: str, digest: str) -> str:
+    return f"""Ticket tự cải tiến ({reason}). Code của chính office này (Mimions) nằm trong project của ticket.
+
+Dưới đây là những gì chạy chưa tốt từ lần soi trước, lấy từ log các run (tool call, lệnh, check, cảnh báo của watchdog).
+Xem chi tiết một run bằng tool `run_events` (id run ở trong ngoặc).
+
+Việc cần làm:
+1. Tìm nguyên nhân gốc trong code. Chọn MỘT cải tiến đáng nhất: sửa lỗi của office, prompt / hướng dẫn cho AI,
+   tool trả lỗi khó hiểu, check báo sai… Lỗi do môi trường máy hay do người dùng thì không sửa code.
+2. Sửa gọn, có test cho đúng chỗ đó, toàn bộ test phải qua. Không đụng secrets, config của người dùng, dữ liệu trong ~/.mimions.
+3. Nếu không có gì đáng sửa: gọi `self_improve_skip` với lý do.
+
+Bản merge vào nhánh chính sẽ chạy test lần nữa; office tự khởi động lại trên bản mới, không lên được thì tự quay về bản cũ
+và ticket này quay lại bước build kèm lỗi.
+
+# Tín hiệu
+{digest}
+"""

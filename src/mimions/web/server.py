@@ -27,7 +27,7 @@ from mimions.app import Office
 from mimions.config import Settings
 from mimions.domain.errors import OfficeError
 
-from . import intel_api, mcp_api, team_api, workspace_api
+from . import intel_api, mcp_api, selfimprove_api, team_api, workspace_api
 
 STATIC = Path(__file__).parent / "static"
 COOKIE = "ao_session"
@@ -83,6 +83,7 @@ def create_app(office: Office, token: str) -> FastAPI:
     intel_api.register(app, office)
     mcp_api.register(app, office)
     workspace_api.register(app, office)
+    selfimprove_api.register(app, office)
 
     def authed(request: Request) -> bool:
         return secrets.compare_digest(request.cookies.get(COOKIE, ""), token)
@@ -120,6 +121,11 @@ def create_app(office: Office, token: str) -> FastAPI:
         return JSONResponse({"error": str(exc)}, status_code=422)
 
     # ---- pages -------------------------------------------------------------------------------
+
+    @app.get("/healthz")
+    async def healthz() -> dict[str, Any]:
+        """Up and serving (no sign-in, loopback only): what `mimions supervise` waits for after a restart."""
+        return {"ok": True}
 
     @app.get("/login")
     async def login(t: str = "") -> Any:

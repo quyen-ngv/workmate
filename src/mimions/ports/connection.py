@@ -34,6 +34,7 @@ class ConnectionSpec(BaseModel):
     secret_ref: str | None = None  # file name (no extension) in <data_dir>/secrets/
     enabled: bool = True
     write: bool = False  # read-only unless set: comments, pull requests and publishing need it
+    description: str = ""  # what it holds, for the AI to pick which connection to read ("PAY team's specs")
 
 
 class Health(BaseModel):

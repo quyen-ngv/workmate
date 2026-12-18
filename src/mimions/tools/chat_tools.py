@@ -58,11 +58,10 @@ UI_PAGES = {
     "new_task": "giao việc mới (form)",
     "repo": "thêm / sửa repo, dự án (Cài đặt)",
     "connections": "kết nối Jira, Confluence, Bitbucket, MCP… (Kết nối)",
-    "rules": "rules của team (Rules)",
+    "rules": "rules (Rules)",
     "kb": "kiến thức và kho tài liệu (Kiến thức)",
     "standard": "chuẩn tài liệu: mẫu, luật, hướng dẫn (Chuẩn tài liệu)",
-    "team": "Jira, Confluence và MCP server của team (Team)",
-    "setup": "cài đặt chung: model AI, Telegram (Cài đặt)",
+    "setup": "cài đặt chung: model AI, Telegram, Jira project, Confluence space (Cài đặt)",
 }
 
 

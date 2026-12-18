@@ -1,8 +1,14 @@
-"""`use: mcp`: a tool of any MCP server (a local command over stdio, or an HTTP URL) as a document source.
+"""`use: mcp`: any MCP server (a local command over stdio, or an HTTP URL), as other MCP clients take one.
 
-The server entry has the shape of a team's `mcp_servers` entry. The config names the tool that fetches a document and
-how its arguments are filled from `{ref}`; the text blocks of the tool's result are the document, or its JSON fields
-when paths are given. The server is started on first use, kept for later calls and stopped by `close()`.
+Every enabled MCP connection is attached to the AI's runs: the AI calls the server's tools itself, and the tools named
+in `allowed_tools` run without asking a person (services/mcp_servers.py `for_run`). People paste the server as a URL
+or as the JSON of Claude / Cursor / VS Code; a secret found in it is moved to the secret store
+(services/mcp_servers.py `prepare_connection`).
+
+Optionally (advanced) the connection is also a document source: `recognize` finds its references in text, `fetch`
+names the tool that reads one and how its arguments are filled from `{ref}`; the text blocks of the tool's result are
+the document, or its JSON fields when paths are given. The server is started on first use, kept for later calls and
+stopped by `close()`.
 
 Uses the `mcp` client library (it comes with claude-agent-sdk); it is imported on first use, so an office without it
 still loads every other adapter.
@@ -18,7 +24,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import Any, ClassVar, Literal
 
-from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, Field, ValidationInfo, field_validator, model_validator
 
 from mimions.adapters._http import kind_for_status, now_iso
 from mimions.adapters.generic.common import (
@@ -31,6 +37,7 @@ from mimions.adapters.generic.common import (
     allowed,
     as_text,
     check_header_name,
+    check_patterns,
     check_plain_headers,
     check_secret_env,
     check_url,
@@ -124,14 +131,25 @@ class McpSearch(HitMapping):
 
 class GenericMcpConfig(SourceConfig):
     server: McpServerConfig = Field(description="MCP server: {type: stdio, command, args, env} hoặc {type: http, url, headers}")
+    recognize: list[str] = Field(
+        default_factory=list,
+        validation_alias=AliasChoices("recognize", "match"),
+        description="Nâng cao, chỉ khi dùng làm nguồn tài liệu: mẫu regex nhận ra tham chiếu trong văn bản, ví dụ (?P<ref>DOC-\\d+)",
+    )
+    allowed_tools: list[str] = Field(default_factory=list, description="Tool chạy không cần hỏi: tên tool hoặc mẫu như get_*. Để trống: tool nào cũng hỏi trước")
     auth: Literal["none", "bearer", "header"] = Field(default="none", description="Với server http / sse: bearer gửi token trong Authorization; header gửi token trong header tên ở auth_header")
     auth_header: str = Field(default="", validate_default=True, description="Tên header mang token khi auth: header")
     secret_env: dict[str, str] = Field(
         default_factory=dict, description="Với server stdio: biến môi trường lấy từ bí mật của kết nối: {NOTION_TOKEN: token} hoặc [NOTION_TOKEN] (ô bí mật trùng tên biến)"
     )
-    fetch: McpFetch = Field(description="Tool đọc một tài liệu theo tham chiếu")
+    fetch: McpFetch | None = Field(default=None, description="Nâng cao: tool đọc một tài liệu theo tham chiếu (để office tự đọc nguồn của ticket)")
     search: McpSearch | None = Field(default=None, description="Tool tìm tài liệu theo từ khoá (không khai thì kết nối không tìm kiếm)")
     timeout_s: float = Field(default=60.0, gt=0, le=600, description="Thời gian chờ server khởi động và mỗi lần gọi tool (giây)")
+
+    @field_validator("recognize")
+    @classmethod
+    def _patterns(cls, value: list[str]) -> list[str]:
+        return check_patterns(value) if value else value
 
     @field_validator("auth_header")
     @classmethod
@@ -156,6 +174,8 @@ class GenericMcpConfig(SourceConfig):
             if self.secret_env:
                 raise ValueError("secret_env chỉ dùng với server type: stdio. Server http / sse nhận bí mật qua auth")
             check_url(self.server.url, sends_secret=self.auth != "none", what="server.url")
+        if (self.fetch is not None or self.search is not None) and not self.recognize:
+            raise ValueError("recognize: cần mẫu nhận ra tham chiếu khi khai fetch / search")
         return self
 
 
@@ -285,9 +305,24 @@ class _Link:
             await self._end()
 
 
+def runtime_entry(config: GenericMcpConfig, secret: dict[str, str]) -> dict[str, Any]:
+    """The server in the shape the runtimes and the client take (`{type: stdio, command, args, env}` /
+    `{type: http|sse, url, headers}`), its secrets merged in."""
+    server = config.server
+    if server.type == "stdio":
+        env = {**server.env, **{name: secret.get(field, "") for name, field in config.secret_env.items()}}
+        return {"type": "stdio", "command": server.command, "args": list(server.args), "env": env}
+    headers = dict(server.headers)
+    if config.auth == "bearer":
+        headers["Authorization"] = f"Bearer {secret.get('token', '')}"
+    elif config.auth == "header":
+        headers[config.auth_header] = secret.get("token", "")
+    return {"type": server.type, "url": server.url, "headers": headers}
+
+
 class GenericMcp:
     name: ClassVar[str] = NAME
-    title: ClassVar[str] = "MCP server (nguồn tài liệu)"
+    title: ClassVar[str] = "MCP server"
     capabilities: ClassVar[frozenset[Capability]] = frozenset({Capability.DOCS})
     config_schema: ClassVar[type[BaseModel]] = GenericMcpConfig
     secret_fields: ClassVar[tuple[str, ...]] = SECRET_FIELDS
@@ -303,18 +338,13 @@ class GenericMcp:
         missing = missing_secrets(needed, secret)
         self.blocked = ConnectorError("unconfigured", f"{LABEL}: chưa có bí mật ({', '.join(missing)}) cho MCP server. Vào Cài đặt › Kết nối để nhập.") if missing else None
         what = f"MCP server «{Path(server.command).name}»" if server.type == "stdio" else "MCP server"
+        entry = runtime_entry(config, secret)
         if transport is not None:
             opener = transport
         elif server.type == "stdio":
-            env = {**server.env, **{name: secret.get(field, "") for name, field in config.secret_env.items()}}
-            opener = functools.partial(_stdio, server, env)
+            opener = functools.partial(_stdio, server, entry["env"])
         else:
-            headers = dict(server.headers)
-            if config.auth == "bearer":
-                headers["Authorization"] = f"Bearer {secret.get('token', '')}"
-            elif config.auth == "header":
-                headers[config.auth_header] = secret.get("token", "")
-            opener = functools.partial(_http, server, headers)
+            opener = functools.partial(_http, server, entry["headers"])
         self._link = _Link(opener, config.timeout_s, what)
 
     async def close(self) -> None:
@@ -366,16 +396,33 @@ class GenericMcp:
         except ConnectorError as exc:
             return Health(state="error", checked_at=now_iso(), detail=str(exc))
         names = {str(getattr(tool, "name", "")) for tool in getattr(listed, "tools", None) or []}
-        wanted = [self.config.fetch.tool, *([self.config.search.tool] if self.config.search else [])]
+        wanted = [*([self.config.fetch.tool] if self.config.fetch else []), *([self.config.search.tool] if self.config.search else [])]
         missing = [tool for tool in dict.fromkeys(wanted) if tool not in names]
         info = getattr(self._link.info, "server_info", None) or getattr(self._link.info, "serverInfo", None)
         identity = " ".join(str(part) for part in (getattr(info, "name", ""), getattr(info, "version", "")) if part) or None
+        if not wanted:
+            return Health(state="ok", checked_at=now_iso(), detail=f"Đã kết nối MCP server: {len(names)} tool.", identity=identity)
         if missing:
             more = getattr(listed, "next_cursor", None) or getattr(listed, "nextCursor", None)
             state, tail = ("degraded", " trong trang đầu của danh sách tool") if more else ("error", "")
             detail = f"Server không có tool {', '.join(f'«{t}»' for t in missing)}{tail}. Server có: {', '.join(sorted(names)[:30]) or '(không tool nào)'}."
             return Health(state=state, checked_at=now_iso(), detail=detail, identity=identity)
         return Health(state="ok", checked_at=now_iso(), detail=f"Đã kết nối MCP server, có đủ tool: {', '.join(dict.fromkeys(wanted))}.", identity=identity)
+
+    async def list_tools(self) -> list[dict[str, str]]:
+        """The server's tools with their descriptions (what the page shows to pick those that run without asking)."""
+        tools: list[dict[str, str]] = []
+        cursor = None
+        for _ in range(20):
+            listed = await self._request("tools/list", lambda session, c=cursor: session.list_tools(c) if c else session.list_tools())
+            for tool in getattr(listed, "tools", None) or []:
+                name = str(getattr(tool, "name", "") or "")
+                if name:
+                    tools.append({"name": name, "description": short_line(str(getattr(tool, "description", "") or ""), self._secrets)[:300]})
+            cursor = getattr(listed, "next_cursor", None) or getattr(listed, "nextCursor", None)
+            if not cursor:
+                break
+        return tools
 
     # ---- references
 
@@ -389,6 +436,8 @@ class GenericMcp:
     # ---- reading
 
     async def fetch(self, ref: DocRef, scope: Scope) -> DocContent:
+        if self.config.fetch is None:
+            raise ConnectorError("unconfigured", f"{LABEL}: kết nối này không khai tool đọc tài liệu; AI gọi thẳng các tool của server")
         value = self.recognizer.canonical(ref.ref)
         if value is None:
             raise ConnectorError("invalid", f"{LABEL}: «{ref.ref[:80]}» không phải tham chiếu mà kết nối này nhận ra")

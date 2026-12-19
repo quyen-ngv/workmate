@@ -260,7 +260,8 @@ STAGE_TOOLS: list[ToolDef] = [
     ),
     ToolDef(
         "plan_steps",
-        "Declare the steps of the current stage as a checklist people watch (3–10 short steps). Call again to revise.",
+        "Declare the steps of the current stage as a checklist people watch (3–10 short steps). Call again to revise. "
+        "Do not list calling stage_complete as a step: it ends the stage, it is not part of the work.",
         schema({"steps": {"type": "array", "items": {"type": "string"}}}, required=["steps"]),
         plan_steps,
         activity="quiet",  # shown through its own "steps" event

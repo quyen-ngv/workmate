@@ -322,8 +322,8 @@ class ClaudeSdkRuntime:
             can_use_tool=can_use_tool,
             hooks={
                 "PreToolUse": [HookMatcher(matcher=None, hooks=[pre_tool_use], timeout=spec.hook_timeout_s)],
-                "PostToolUse": [HookMatcher(matcher=None, hooks=[post_tool_use])],
-                "PostToolUseFailure": [HookMatcher(matcher=None, hooks=[post_tool_use_failure])],
+                "PostToolUse": [HookMatcher(matcher=None, hooks=[post_tool_use], timeout=spec.hook_timeout_s)],
+                "PostToolUseFailure": [HookMatcher(matcher=None, hooks=[post_tool_use_failure], timeout=spec.hook_timeout_s)],
             },
             mcp_servers=mcp_servers,
             strict_mcp_config=True,
@@ -388,6 +388,9 @@ def _sdk_tool(bound: BoundTool, ctx: _TurnCtx | None = None) -> Any:
                 text = await current.call(args)
         except ToolError as exc:
             return {"content": [{"type": "text", "text": str(exc)}], "is_error": True}
+        except Exception as exc:  # a tool that breaks answers with an error at once; the CLI must not wait on it
+            log.exception("office tool %s failed", bound.name)
+            return {"content": [{"type": "text", "text": f"{bound.name} failed: {type(exc).__name__}: {exc}"}], "is_error": True}
         return {"content": [{"type": "text", "text": text}]}
 
     return tool(bound.name, bound.definition.description, bound.definition.input_schema)(handler)

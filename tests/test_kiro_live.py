@@ -86,16 +86,23 @@ async def test_a_write_outside_the_workspace_denied_by_the_gate_is_not_made(tmp_
 
 async def test_a_resumed_session_does_not_replay_old_messages(tmp_path: Path):
     runtime = KiroAcpRuntime()
-    first = await runtime.run_turn(spec_for(tmp_path, "Remember the word PINEAPPLE and reply OK."), Gate(), _ignore)
-    events: list[tuple[str, dict[str, Any]]] = []
+    first_texts: list[str] = []
+    second_texts: list[str] = []
 
-    async def sink(kind: str, data: dict[str, Any]) -> None:
-        events.append((kind, data))
+    async def first_sink(kind: str, data: dict[str, Any]) -> None:
+        if kind == "text":
+            first_texts.append(data["text"])
 
-    second = await runtime.run_turn(spec_for(tmp_path, "What word did I ask you to remember? Reply with the word only.", resume=first.session_id), Gate(), sink)
+    async def second_sink(kind: str, data: dict[str, Any]) -> None:
+        if kind == "text":
+            second_texts.append(data["text"])
 
+    first = await runtime.run_turn(spec_for(tmp_path, "Remember the word PINEAPPLE and reply OK."), Gate(), first_sink)
+    second = await runtime.run_turn(spec_for(tmp_path, "What word did I ask you to remember? Reply with the word only.", resume=first.session_id), Gate(), second_sink)
+
+    assert first.session_id is not None
     assert second.session_id == first.session_id
-    assert [data for kind, data in events if kind == "text" and "Remember the word" in str(data)] == []
+    assert [text for text in second_texts if text in first_texts] == []
 
 
 async def test_an_explicit_kiro_model_completes_a_turn(tmp_path: Path):

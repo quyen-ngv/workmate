@@ -127,8 +127,15 @@ async def test_a_runner_that_takes_no_files_needs_test_changed(repo) -> None:
     p = await plan(repo, profile={"test_changed": ["mvn", "-q", "test", "-Dfiles", "{tests}"]}, full=maven)
     assert p.commands == [["mvn", "-q", "test", "-Dfiles", "tests/test_billing.py"]]
 
-    two = [["npm", "run", "lint"], ["npx", "jest"]]
-    assert (await plan(repo, full=two)).scope == "all", "several commands: the office cannot tell which one takes the files"
+
+
+async def test_only_the_runner_among_several_commands_takes_the_files(repo) -> None:
+    change(repo, "src/app/billing.py")
+    two = [["uv", "run", "ruff", "check", "src", "tests"], ["uv", "run", "python", "-m", "pytest", "-q"]]
+
+    p = await plan(repo, full=two)
+
+    assert p.scope == "changed" and p.commands == [two[0], [*two[1], "tests/test_billing.py"]], "the linter runs as it is"
 
 
 async def test_outside_git_the_whole_suite_runs(tmp_path) -> None:

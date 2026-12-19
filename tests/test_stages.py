@@ -374,7 +374,8 @@ async def test_ac2_status_waiting_label_beats_pending_wake(office: Office, tmp_p
     b = await begin(office, project, "SI-b")
     assert await office.wakes.pending_for((await office.ensure_ai()).id, b.id) is not None
     status = await office.stages.status(b.id)
-    assert (status["status"], status["status_label"], status["waiting_for"]) == ("blocked", f"đang chờ {a.key} xong", a.key)
+    # AO-15: waiting in line is its own status (grey), not "blocked" (red)
+    assert (status["status"], status["status_label"], status["waiting_for"]) == ("in_line", "#1 trong hàng", a.key)
     plain = await office.stages.status(a.id)
     assert plain["status"] == "queued" and plain["waiting_for"] is None
 
@@ -430,7 +431,7 @@ async def test_ac5_cancel_middle_moves_up(office: Office, tmp_path: Path) -> Non
     await close(office, b, S.CANCELLED)
 
     await assert_waits(office, c, a)
-    assert (await office.stages.status(c.id))["status_label"] == f"đang chờ {a.key} xong"
+    assert (await office.stages.status(c.id))["status_label"] == "#1 trong hàng"
     await close(office, a, S.DONE)
     assert (await office.tickets.get(c.id)).status == S.TODO
     assert await office.tickets.open_blockers(c.id) == []
@@ -547,3 +548,154 @@ async def test_ac10_migration_adds_blocker_kind(office: Office) -> None:
     b = await office.tickets.create("B", description="x", blocked_by=[a.id])
     row = await office.db.fetchone("SELECT kind FROM ticket_blockers WHERE ticket_id = ?", (b.id,))
     assert row["kind"] == "dep" and await office.tickets.queue_blockers(b.id) == []
+
+
+# ---- AO-15: the queue in order, grey when in line, a ticket moved to the front -----------------------------------
+
+
+async def chain(office: Office, project: Project, n: int) -> list[Ticket]:
+    """H ← A ← B ← … (n tickets): H holds the project and runs (checked out), the others wait in line."""
+    head = await begin(office, project, "H")
+    await drop_wakes(office, head)
+    await office.tickets.checkout(head.id, (await office.ensure_ai()).id, new_id("run"))
+    return [head] + [await begin(office, project, t) for t in "ABCDEFG"[: n - 1]]
+
+
+async def line(office: Office) -> dict[str, int]:
+    """Key → #N of every ticket in line."""
+    where = await office.tickets.queue_positions()
+    return {(await office.tickets.get(ticket_id)).key: n for ticket_id, (_head, n) in where.items()}
+
+
+async def test_ao15_status_table_in_line_is_not_blocked(office: Office, tmp_path: Path) -> None:
+    """AC-2 (TC-5..7): only queue edges → in_line "#N trong hàng"; a real dependency or a person's block → blocked."""
+    project = await code_project(office, tmp_path)
+    h, a, b = await chain(office, project, 3)
+    st = await office.stages.status(b.id)
+    assert (st["status"], st["status_label"], st["waiting_for"], st["queue_position"]) == ("in_line", "#2 trong hàng", a.key, 2)
+    assert (await office.stages.status(h.id))["queue_position"] is None
+
+    other = await office.tickets.create("dep", description="x")
+    await office.tickets.add_blocker(b.id, other.id)  # a real dependency: red whatever the queue says
+    st = await office.stages.status(b.id)
+    assert (st["status"], st["queue_position"]) == ("blocked", 2) and other.key in st["status_label"]
+
+    k = await office.tickets.create("K", description="x")
+    await office.stages.start(k.id, template="code", by="user")
+    await drop_wakes(office, k)
+    await office.db.execute("UPDATE tickets SET status = 'blocked' WHERE id = ?", (k.id,))  # a person blocked it
+    assert (await office.stages.status(k.id))["status"] == "blocked"
+
+
+async def test_ao15_front_rewires_chain_keeps_head_running(office: Office, tmp_path: Path) -> None:
+    """AC-3 (TC-10): C (#3) to the front: H ← C ← A ← B; H keeps running, nobody leaves the line."""
+    project = await code_project(office, tmp_path)
+    h, a, b, c = await chain(office, project, 4)
+    assert await line(office) == {a.key: 1, b.key: 2, c.key: 3}
+    run_id = (await office.tickets.get(h.id)).checkout_run_id
+
+    await office.stages.front(c.key, "", by="user")
+
+    assert await line(office) == {c.key: 1, a.key: 2, b.key: 3}
+    head = await office.tickets.get(h.id)
+    assert (head.status, head.checkout_run_id) == (S.IN_PROGRESS, run_id)
+    for t in (a, b, c):
+        assert (await office.tickets.get(t.id)).status == S.BLOCKED
+    assert await office.tickets.queue_blockers(c.id) == [h.key] and await office.tickets.queue_blockers(a.id) == [c.key]
+
+
+async def test_ao15_front_then_head_closes_releases_only_front(office: Office, tmp_path: Path) -> None:
+    """AC-3 (TC-11): when H closes, C runs next; A and B still wait."""
+    project = await code_project(office, tmp_path)
+    h, a, b, c = await chain(office, project, 4)
+    await drop_wakes(office, a, b, c)
+    await office.stages.front(c.key, "gấp", by="user")
+    await office.tickets.transition(h.id, S.DONE, by="Mimions", run_id=(await office.tickets.get(h.id)).checkout_run_id)
+
+    assert (await office.tickets.get(c.id)).status == S.TODO
+    wake = await office.wakes.pending_for((await office.ensure_ai()).id, c.id)
+    assert wake is not None and "blockers_resolved" in [r["source"] for r in wake.payload["reasons"]]
+    assert [(await office.tickets.get(t.id)).status for t in (a, b)] == [S.BLOCKED, S.BLOCKED]
+    assert await line(office) == {a.key: 1, b.key: 2}
+
+
+@pytest.mark.parametrize(("moved", "expected"), [("B", "BAC"), ("A", None), ("C", "CAB")])
+async def test_ao15_front_from_any_place(office: Office, tmp_path: Path, moved: str, expected: str | None) -> None:
+    """AC-3 (TC-12/13): #2 swaps with #1; from the middle the one behind it moves up; #1 is refused (AC-7)."""
+    from mimions.domain.errors import Conflict
+
+    project = await code_project(office, tmp_path)
+    _h, *rest = await chain(office, project, 4)
+    keys = dict(zip("ABC", [t.key for t in rest], strict=True))
+    if expected is None:
+        with pytest.raises(Conflict, match="đầu hàng"):
+            await office.stages.front(keys[moved], "", by="user")
+        expected = "ABC"
+    else:
+        await office.stages.front(keys[moved], "", by="user")
+    assert await line(office) == {keys[x]: n for n, x in enumerate(expected, start=1)}
+
+
+async def test_ao15_front_keeps_real_dependency(office: Office, tmp_path: Path) -> None:
+    """AC-3 (TC-14): a real dependency stays; the ticket is #1 but still blocked (red)."""
+    project = await code_project(office, tmp_path)
+    _h, _a, b = await chain(office, project, 3)
+    other = await office.tickets.create("dep", description="x")
+    await office.tickets.add_blocker(b.id, other.id)
+    await office.stages.front(b.key, "", by="user")
+    assert (await line(office))[b.key] == 1
+    assert other.key in await office.tickets.open_blockers(b.id)
+    assert (await office.stages.status(b.id))["status"] == "blocked"
+
+
+@pytest.mark.parametrize("reason", ["sửa lỗi treo tool", ""])
+async def test_ao15_front_comment_and_audit(office: Office, tmp_path: Path, reason: str) -> None:
+    """AC-6 (TC-19/20): a comment (who, #k → #1, reason when given) and one `queue:front` audit row."""
+    project = await code_project(office, tmp_path)
+    _h, _a, _b, c = await chain(office, project, 4)
+    await office.stages.front(c.key, reason, by="user")
+    name = await office.teams.name_of("user")
+    last = (await office.tickets.comments(c.id))[-1].body
+    assert name in last and "#3 → #1" in last and (reason in last if reason else last.endswith("#1"))
+    rows = await office.db.fetchall("SELECT ticket_id, target, detail_json FROM audit_log WHERE action = 'queue:front'")
+    assert len(rows) == 1 and rows[0]["ticket_id"] == c.id and rows[0]["target"] == c.key
+    detail = json.loads(rows[0]["detail_json"])
+    assert (detail["by"], detail["by_name"], detail["from"], detail["reason"]) == ("user", name, 3, reason)
+
+
+async def test_ao15_front_refused_changes_nothing(office: Office, tmp_path: Path) -> None:
+    """AC-7 (TC-21..23): not in line, closed, unknown: refused; no edge, comment or audit."""
+    from mimions.domain.errors import Conflict, NotFound
+
+    project = await code_project(office, tmp_path)
+    h, a, b = await chain(office, project, 3)
+    k = await office.tickets.create("K", description="x")
+    before = (await line(office), len(await office.tickets.comments(h.id)), len(await office.tickets.comments(k.id)))
+    for ticket in (h, k):
+        with pytest.raises(Conflict, match="không xếp hàng"):
+            await office.stages.front(ticket.key, "", by="user")
+    await office.tickets.transition(b.id, S.CANCELLED, by="user")
+    with pytest.raises(Conflict):
+        await office.stages.front(b.key, "", by="user")
+    with pytest.raises(NotFound):
+        await office.stages.front("AO-999", "", by="user")
+    assert (await line(office), len(await office.tickets.comments(h.id)), len(await office.tickets.comments(k.id))) == (
+        {a.key: 1}, before[1], before[2])  # fmt: skip
+    assert await office.db.fetchall("SELECT id FROM audit_log WHERE action = 'queue:front'") == []
+
+
+async def test_ao15_cli_stage_front(office: Office, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """AC-4 (TC-15/16): `mimions stage <key> front [lý do]` does what the API does and prints #1; a ticket not in line fails."""
+    import argparse
+
+    from mimions.cli_team import cmd_stage
+    from mimions.domain.errors import Conflict
+
+    project = await code_project(office, tmp_path)
+    h, a, b, c = await chain(office, project, 4)
+    await cmd_stage(office, argparse.Namespace(key=c.key, action="front", text=["gấp"]))
+    assert f"đã đưa {c.key} lên #1 (trước: #3)" in capsys.readouterr().out
+    assert await line(office) == {c.key: 1, a.key: 2, b.key: 3}
+    with pytest.raises(Conflict):
+        await cmd_stage(office, argparse.Namespace(key=h.key, action="front", text=[]))
+    assert await line(office) == {c.key: 1, a.key: 2, b.key: 3}

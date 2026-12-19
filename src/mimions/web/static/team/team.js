@@ -10,12 +10,19 @@ const ICON = {
 };
 const STATUS_LABEL = {
   not_started: "chưa bắt đầu", queued: "đang xếp hàng", working: "đang làm", needs_you: "cần người", waiting_external: "chờ bên ngoài",
-  paused: "tạm dừng", blocked: "bị chặn", failed: "lỗi", idle: "đang chờ", done: "xong",
+  paused: "tạm dừng", in_line: "xếp hàng", blocked: "bị chặn", failed: "lỗi", idle: "đang chờ", done: "xong", cancelled: "đã huỷ",
 };
+// What a status dot means, on hover: waiting in line says its place (grey), never "bị chặn" (red).
+function dotTitle(t) {
+  if (t.status === "in_line") return t.queue_position ? `xếp hàng #${t.queue_position}` : "xếp hàng";
+  if (t.status === "working") return "đang chạy";
+  return STATUS_LABEL[t.status] || t.status || "";
+}
 
 const state = {
-  board: { teams: [], tickets: [], needs_you: 0, closed_count: 0 },
+  board: { teams: [], tickets: [], needs_you: 0, closed_count: 0, done_count: 0, cancelled_count: 0 },
   closed: { open: false, items: [], has_more: false, loading: false }, // "Đã xong" section: loaded only when opened
+  cancelled: { open: false, items: [], has_more: false, loading: false }, // "Đã huỷ" section: folded, loaded when opened
   open: JSON.parse(localStorage.getItem("ao.open") || "[]"),
   focus: localStorage.getItem("ao.focus") || null,
   split: localStorage.getItem("ao.split") === "1",
@@ -218,25 +225,34 @@ async function loadBoard() {
   renderTabs();
 }
 
-// One page of done/cancelled tickets (offset 0 starts over).
-let closedSeq = 0;
+// The section of closed tickets of one kind: "done" → "Đã xong", "cancelled" → "Đã huỷ".
+const closedBox = (kind) => (kind === "cancelled" ? state.cancelled : state.closed);
+
+// One page of done or cancelled tickets (offset 0 starts over).
+const closedSeq = { done: 0, cancelled: 0 };
 // Only the latest call applies its page: an older one ("Xem thêm" overtaken by a reload) is dropped.
-async function loadClosed(offset = 0) {
-  const seq = ++closedSeq;
-  state.closed.loading = true;
+async function loadClosed(offset = 0, kind = "done") {
+  const box = closedBox(kind);
+  const seq = ++closedSeq[kind];
+  box.loading = true;
   renderSidebar();
   try {
-    const page = await api(`/api/board?closed=true&limit=20&offset=${offset}`);
-    if (seq !== closedSeq) return;
-    state.closed.items = offset ? [...state.closed.items, ...page.tickets] : page.tickets;
-    state.closed.has_more = page.has_more;
-    state.board.closed_count = page.closed_count;
+    const page = await api(`/api/board?closed=true&kind=${kind}&limit=20&offset=${offset}`);
+    if (seq !== closedSeq[kind]) return;
+    box.items = offset ? [...box.items, ...page.tickets] : page.tickets;
+    box.has_more = page.has_more;
+    Object.assign(state.board, { closed_count: page.closed_count, done_count: page.done_count, cancelled_count: page.cancelled_count });
   } finally {
-    if (seq === closedSeq) {
-      state.closed.loading = false;
+    if (seq === closedSeq[kind]) {
+      box.loading = false;
       renderSidebar();
     }
   }
+}
+
+// Reload the closed sections that are open (a ticket may just have closed or reopened).
+async function reloadClosed() {
+  for (const kind of ["done", "cancelled"]) if (closedBox(kind).open) await loadClosed(0, kind);
 }
 
 // An IDE tab ("ide:project:<id>" / "ide:ticket:<KEY>") sits among the ticket tabs (ide.js draws it).
@@ -295,7 +311,7 @@ async function loadTicket(key) {
 
 // Name, status and id of an open ticket: from the board, else the closed list, else its loaded detail.
 function ticketInfo(key) {
-  const item = state.board.tickets.find((t) => t.ticket === key) || state.closed.items.find((t) => t.ticket === key);
+  const item = state.board.tickets.find((t) => t.ticket === key) || [...state.closed.items, ...state.cancelled.items].find((t) => t.ticket === key);
   if (item) return item;
   const t = state.details[key]?.detail.ticket;
   return t ? { id: t.id, ticket: t.key, title: t.title, status: t.status } : null;
@@ -303,21 +319,26 @@ function ticketInfo(key) {
 
 // ---- sidebar -------------------------------------------------------------------------------------------------
 
-function renderSidebar() {
-  const { tickets, needs_you, closed_count } = state.board;
-  const closed = state.closed;
-  const closedItems = closed.items;
-  const closedSection = closed_count ? `
-      <button class="side-title closed-head" data-closed-toggle aria-expanded="${closed.open}">${closed.open ? "▾" : "▸"} Đã xong (${closed_count})</button>
-      ${closed.open ? `
-        ${closedItems.map((t) => `
+// "Đã xong (N)" lists done tickets only; "Đã huỷ (N)" its own section, folded until opened (AO-15).
+function closedSection(kind, count) {
+  const box = closedBox(kind);
+  if (!count) return "";
+  return `
+      <button class="side-title closed-head" data-closed-toggle="${kind}" aria-expanded="${box.open}">${box.open ? "▾" : "▸"} ${kind === "cancelled" ? "Đã huỷ" : "Đã xong"} (${count})</button>
+      ${box.open ? `
+        ${box.items.map((t) => `
           <button class="tk closed ${state.focus === t.ticket ? "on" : ""}" data-open="${esc(t.ticket)}" title="${esc(t.title)}">
-            <span class="dot ${esc(t.ticket_status)}"></span>
+            <span class="dot ${esc(t.ticket_status)}" title="${esc(STATUS_LABEL[t.ticket_status] || t.ticket_status)}"></span>
             <span class="col"><span class="name">${esc(t.title)}</span><span class="sub">${esc(t.ticket)} · ${esc(t.stage_title)}</span></span>
             ${t.ticket_status === "cancelled" ? `<span class="tag-cancelled">đã huỷ</span>` : `<span class="meta">${ago(t.updated_at)}</span>`}
           </button>`).join("")}
-        ${closed.loading ? `<div class="empty">Đang tải…</div>` : ""}
-        ${closed.has_more && !closed.loading ? `<button class="btn small closed-more" data-closed-more>Xem thêm</button>` : ""}` : ""}` : "";
+        ${box.loading ? `<div class="empty">Đang tải…</div>` : ""}
+        ${box.has_more && !box.loading ? `<button class="btn small closed-more" data-closed-more="${kind}">Xem thêm</button>` : ""}` : ""}`;
+}
+
+function renderSidebar() {
+  const { tickets, needs_you, closed_count } = state.board;
+  const closedSections = closedSection("done", state.board.done_count) + closedSection("cancelled", state.board.cancelled_count);
   // tickets waiting in the backlog (e.g. created from a proposal card): "Bắt đầu" runs their suggested workflow
   const backlog = state.board.backlog || [];
   const backlogSection = state.board.backlog_count ? `
@@ -336,13 +357,13 @@ function renderSidebar() {
       <div class="side-title">Việc <button data-new title="Việc mới">+</button></div>
       ${tickets.map((t) => `
           <button class="tk ${state.focus === t.ticket ? "on" : ""}" data-open="${esc(t.ticket)}" title="${esc(t.title)}">
-            <span class="dot ${esc(t.status)}"></span>
+            <span class="dot ${esc(t.status)}" title="${esc(dotTitle(t))}"></span>
             <span class="col"><span class="name">${esc(t.title)}</span>
               <span class="sub">${esc(t.ticket)} · ${esc(t.stage_title)}${t.waiting_for ? " · " + esc(t.status_label) : t.activity ? " · " + esc(t.activity.title) : ""}</span></span>
             ${t.needs_viewer ? `<span class="badge">Cần bạn</span>` : `<span class="meta">${ago(t.activity?.at || t.updated_at)}</span>`}
           </button>`).join("") || (closed_count ? `<div class="empty">Không có việc đang làm.</div>` : `<div class="empty">Chưa có việc. Bấm + để giao việc cho AI.</div>`)}
       ${backlogSection}
-      ${closedSection}
+      ${closedSections}
     </div>
     <div class="side-foot">
       <button class="me" data-me title="Tên ghi vào lịch sử cho thao tác trên trình duyệt này. Bấm để đổi (để trống = Owner, chủ máy).">👤 ${esc(meName())}${state.me === "user" ? " (chủ máy)" : ""}</button>
@@ -992,6 +1013,7 @@ function renderPane(key) {
           <button class="btn small" data-force title="Đặt trạng thái bất kỳ, bỏ qua quy tắc chuyển (cần lý do)">Ép trạng thái</button></span>` : `<span class="pane-controls">
           ${st.status === "paused" ? `<button class="btn small" data-cmd="resume">▶ Tiếp</button>` : `<button class="btn small" data-cmd="pause">⏸ Dừng</button>`}
           <button class="btn small" data-cmd="retry" title="Làm lại giai đoạn">↻</button>
+          ${st.queue_position >= 2 ? `<button class="btn small" data-cmd="front" title="Chạy việc này trước các việc khác trong hàng khi dự án rảnh (không ngắt việc đang chạy)">⏫ Đưa lên đầu hàng</button>` : ""}
           ${mergeButton(d.stage?.merge)}
           ${t.stage === "pr" ? `<button class="btn small" data-cmd="merged">PR đã merge</button>` : ""}
           ${t.stage_template === "code" && ["understand", "plan"].includes(t.stage) ? `<button class="btn small" data-cmd="quick" title="Việc nhỏ: 1 ghi chú ngắn, 1 lần duyệt">⇄ Sửa nhỏ</button>` : ""}
@@ -1701,13 +1723,14 @@ document.addEventListener("click", (e) => {
   if (ds.ideOpen) { e.preventDefault(); if (!$("#overlay").hidden) closeSheet(); openIde(ds.ideOpen); return; }
   if (ds.srcFile) { e.preventDefault(); return act(() => openSourceFile(ds.srcKey, ds.srcFile, ds.srcLoc)); }
   if (ds.shot) { sheet(ds.shotTitle || "Ảnh chụp", `<img class="shot-full" src="${esc(ds.shot)}" alt="${esc(ds.shotTitle || "")}">`); return; }
-  if (ds.closedToggle !== undefined) {
-    state.closed.open = !state.closed.open;
-    if (state.closed.open) return act(() => loadClosed(0));
+  if (ds.closedToggle) {
+    const box = closedBox(ds.closedToggle);
+    box.open = !box.open;
+    if (box.open) return act(() => loadClosed(0, ds.closedToggle));
     renderSidebar();
     return;
   }
-  if (ds.closedMore !== undefined) return act(() => loadClosed(state.closed.items.length));
+  if (ds.closedMore) return act(() => loadClosed(closedBox(ds.closedMore).items.length, ds.closedMore));
   if (ds.backlogStart) return act(async () => {
     await api(`/api/tickets/${encodeURIComponent(ds.backlogStart)}/backlog/start`, { method: "POST" });
     toast(`Đã bắt đầu ${ds.backlogStart}`);
@@ -1721,7 +1744,7 @@ document.addEventListener("click", (e) => {
     await api(`/api/tickets/${ds.reopenSend}/control`, { method: "POST", body: { cmd: "reopen", stage, text } });
     $("#overlay").hidden = true;
     toast(`Đã mở lại ${ds.reopenSend}`);
-    if (state.closed.open) await loadClosed(0);
+    await reloadClosed();
     await refresh(ds.reopenSend);
   });
   if (ds.close) { e.stopPropagation(); state.open = state.open.filter((k) => k !== ds.close); if (state.focus === ds.close) state.focus = state.open[0] || null; save(); renderTabs(); renderPanes(); return; }
@@ -2096,7 +2119,7 @@ function soon(key) {
     const keys = [...refreshing].filter((k) => state.open.includes(k));
     refreshing.clear();
     await act(loadBoard);
-    if (state.closed.open) await act(() => loadClosed(0)); // a ticket may just have closed
+    await act(reloadClosed); // a ticket may just have closed
     for (const k of keys) await act(() => loadTicket(k));
     if (keys.some((k) => paneKeys().includes(k))) renderPanes();
   }, 400);

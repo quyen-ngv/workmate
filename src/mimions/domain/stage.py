@@ -54,6 +54,7 @@ class StageStatus(StrEnum):
     NEEDS_YOU = "needs_you"
     WAITING_EXTERNAL = "waiting_external"
     PAUSED = "paused"
+    IN_LINE = "in_line"  # waits its turn in the project's queue (grey, never red: AO-15)
     BLOCKED = "blocked"
     FAILED = "failed"
     IDLE = "idle"
@@ -67,6 +68,7 @@ STAGE_STATUS_VI = {
     StageStatus.NEEDS_YOU: "cần người",
     StageStatus.WAITING_EXTERNAL: "chờ bên ngoài",
     StageStatus.PAUSED: "tạm dừng",
+    StageStatus.IN_LINE: "xếp hàng",
     StageStatus.BLOCKED: "bị chặn",
     StageStatus.FAILED: "lỗi",
     StageStatus.IDLE: "đang chờ",

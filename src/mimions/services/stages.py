@@ -905,6 +905,23 @@ class StageService:
         office.scheduler.kick()
         return await self._publish(updated.id)
 
+    async def front(self, ref: int | str, reason: str, *, by: str) -> int:
+        """Move a ticket waiting in line to #1 of its chain (AO-15). The head keeps running; nobody leaves the line.
+        Returns its old #N."""
+        office = self.office
+        ticket = await office.tickets.get(ref)
+        reason = reason.strip()
+        old, _head = await office.tickets.move_to_front(ticket.id)
+        name = await office.teams.name_of(by)
+        await office.tickets.add_comment(
+            ticket.id, f"⏫ {name} đưa lên đầu hàng: #{old} → #1" + (f": {reason}" if reason else ""), author_kind="system", author_id=None
+        )
+        await office.audit.record(
+            "queue:front", "moved", ticket_id=ticket.id, target=ticket.key, detail={"by": by, "by_name": name, "from": old, "reason": reason}
+        )
+        await self._publish(ticket.id)
+        return old
+
     async def _stop_running(self, ticket_id: int) -> None:
         for run in await self.office.runs.for_ticket(ticket_id, limit=5):
             if run.status.value == "running":
@@ -1000,7 +1017,10 @@ class StageService:
 
     # ---- status (derived) --------------------------------------------------------------------------------
 
-    async def status(self, ref: int | str | Ticket, *, viewer: str | None = None) -> dict[str, Any]:
+    async def status(
+        self, ref: int | str | Ticket, *, viewer: str | None = None, queue: dict[int, tuple[int, int]] | None = None
+    ) -> dict[str, Any]:
+        """`queue`: TicketService.queue_positions() read once by a caller that asks for many tickets (the board)."""
         office = self.office
         ticket = ref if isinstance(ref, Ticket) else await office.tickets.get(ref)
         srun = await self.current_run(ticket)
@@ -1011,6 +1031,10 @@ class StageService:
         status = StageStatus.IDLE
         label: str | None = None
         waiting = await office.tickets.queue_blockers(ticket.id) if ticket.stage and ticket.status == S.BLOCKED else []
+        place = None
+        if waiting:
+            where = (queue if queue is not None else await office.tickets.queue_positions()).get(ticket.id)
+            place = where[1] if where else None
         if ticket.status == S.DONE:
             status = StageStatus.DONE
         elif not ticket.stage:
@@ -1018,8 +1042,13 @@ class StageService:
         elif ticket.paused:
             status = StageStatus.PAUSED
         elif waiting:  # waits its turn in the project's queue: its held wake must not read as "queued" (SI-31)
-            status = StageStatus.BLOCKED
-            label = f"đang chờ {', '.join(waiting)} xong"
+            deps = [k for k in await office.tickets.open_blockers(ticket.id) if k not in waiting]
+            if deps:  # a real dependency as well: red, whatever its place in line (AO-15)
+                status = StageStatus.BLOCKED
+                label = f"bị chặn bởi {', '.join(deps)}"
+            else:
+                status = StageStatus.IN_LINE
+                label = f"#{place} trong hàng" if place else f"đang chờ {', '.join(waiting)} xong"
         elif pending:
             status = StageStatus.NEEDS_YOU
             who = [ANYONE]  # anyone may answer a card
@@ -1051,6 +1080,7 @@ class StageService:
             "status": status.value,
             "status_label": label or STAGE_STATUS_VI[status],
             "waiting_for": waiting[0] if waiting else None,
+            "queue_position": place,
             "who": who,
             "needs_viewer": needs_viewer,
             "run_id": running[0].id if running else None,

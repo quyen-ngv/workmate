@@ -76,7 +76,10 @@ async def cmd_stage(office: Office, args: argparse.Namespace) -> None:
         if not args.text or args.text[0] not in TicketStatus._value2member_map_:
             raise OfficeError(f"Cần trạng thái hợp lệ: {', '.join(s.value for s in TicketStatus)}")
         await stages.force_status(args.key, TicketStatus(args.text[0]), " ".join(args.text[1:]), by=LOCAL_OWNER_ID)
-    st = await stages.status(args.key, viewer=LOCAL_OWNER_ID)
+    elif action == "front":
+        old = await stages.front(args.key, " ".join(args.text), by=LOCAL_OWNER_ID)
+        out(f"đã đưa {args.key} lên #1 (trước: #{old})")
+    st =await stages.status(args.key, viewer=LOCAL_OWNER_ID)
     out(f"{st['ticket']} · {st['title']}")
     out(f"  giai đoạn: {st['stage']} (lần {st['attempt']}) · {st['status_label']}" + (f" · chờ {', '.join(st['who'])}" if st["who"] else ""))
     for w in st["waivers"]:
@@ -308,10 +311,10 @@ def register(sub: Any) -> None:
     p.set_defaults(fn=cmd_task)
 
     p = sub.add_parser(
-        "stage", help="stage status / control: stage <key> [pause|resume|retry|merged|steer|reopen] [text] | waive <check> <reason> | force <status> <reason>"
+        "stage", help="stage status / control: stage <key> [pause|resume|retry|merged|steer|reopen] [text] | waive <check> <reason> | force <status> <reason> | front [reason]"
     )
     p.add_argument("key")
-    p.add_argument("action", nargs="?", choices=["status", "pause", "resume", "retry", "merged", "steer", "reopen", "waive", "force"])
+    p.add_argument("action", nargs="?", choices=["status", "pause", "resume", "retry", "merged", "steer", "reopen", "waive", "force", "front"])
     p.add_argument("text", nargs="*")
     p.set_defaults(fn=cmd_stage)
 

@@ -182,8 +182,9 @@ def test_ac2_closed_board_pages_and_labels(office_client) -> None:
 def test_ac3_team_js_closed_section() -> None:
     js = _js()
     side = _fn(js, "renderSidebar")
-    assert "Đã xong (" in side and "closed_count" in side and "Xem thêm" in side and "đã huỷ" in side and "data-open" in side
-    assert "data-closed-toggle" in side and "data-closed-more" in side
+    section = _fn(js, "closedSection")  # AO-15: one section per kind, drawn by closedSection
+    assert "closed_count" in side and 'closedSection("done"' in side and "Đã xong" in section and "Xem thêm" in section and "data-open" in section
+    assert "data-closed-toggle" in section and "data-closed-more" in section
     # "no work yet" only when there is neither running nor closed work
     empty = side[side.index("Chưa có việc") - 300 : side.index("Chưa có việc")]
     assert "closed_count" in empty
@@ -269,15 +270,18 @@ def test_ac1_team_js_closed_list_drops_stale_pages() -> None:
     js = _js()
     load = _fn(js, "loadClosed")
     # a stale page ("Xem thêm" overtaken by a reload) is dropped
-    assert "const seq = ++closedSeq" in load and load.index("if (seq !== closedSeq) return") < load.index("state.closed.items =")
+    # AO-15: one sequence per kind (done / cancelled)
+    assert "const seq = ++closedSeq[kind]" in load and load.index("if (seq !== closedSeq[kind]) return") < load.index("box.items =")
     side = _fn(js, "renderSidebar")
     assert "state.team" not in side and "data-team=" not in side and "Spaces" not in side  # one team: no spaces, no team filter
 
 
 def test_ac2_team_js_soon_reloads_open_closed_section() -> None:
-    soon = _fn(_js(), "soon")
-    assert "if (state.closed.open) await act(() => loadClosed(0))" in soon
-    assert soon.index("loadBoard") < soon.index("loadClosed(0)")
+    js = _js()
+    soon = _fn(js, "soon")
+    # AO-15: every open closed section (done, cancelled) reloads, after the board
+    assert "await act(reloadClosed)" in soon and soon.index("loadBoard") < soon.index("reloadClosed")
+    assert "if (closedBox(kind).open) await loadClosed(0, kind)" in _fn(js, "reloadClosed")
 
 
 def test_ac3_reopen_wakes_the_ai(office_client) -> None:
@@ -536,9 +540,10 @@ def test_ac2_board_shows_waiting(office_client, tmp_path: Path) -> None:
     a = _task(c, project_id, "SI-a")
     b = _task(c, project_id, "SI-b")
     row = next(t for t in c.get("/api/board", headers=HEADERS).json()["tickets"] if t["ticket"] == b["key"])
-    assert (row["status"], row["status_label"], row["waiting_for"]) == ("blocked", f"đang chờ {a['key']} xong", a["key"])
+    # AO-15: waiting in line is "in_line" with its place, not "blocked"
+    assert (row["status"], row["status_label"], row["waiting_for"]) == ("in_line", "#1 trong hàng", a["key"])
     stage = c.get(f"/api/tickets/{b['key']}/stage", headers=HEADERS).json()["status"]
-    assert stage["status_label"] == f"đang chờ {a['key']} xong"
+    assert stage["status_label"] == "#1 trong hàng"
 
 
 def test_ac11_save_option_audited(office_client, tmp_path: Path) -> None:
@@ -641,3 +646,118 @@ def test_without_a_name_the_web_acts_as_the_owner(office_client) -> None:
     assert c.post(f"/api/interactions/{card}/answer", json={"approved": True}, headers=HEADERS).status_code == 200
     item = c.portal.call(office.interactions.get, card)
     assert item.resolved_by == "user" and item.response["by_name"] == "Owner"
+
+
+# ---- AO-15: the queue in order, grey when in line, a ticket moved to the front, cancelled apart -------------------
+
+
+def _chain(office: Office, c: TestClient, tmp_path: Path) -> tuple[dict, dict, dict, dict, dict]:
+    """H ← A ← B ← C in a one-at-a-time project, and K with no project (not in line): (H, A, B, C, K)."""
+    project_id = _code_project(office, c, tmp_path)
+    h, a, b, cc = (_task(c, project_id, t) for t in ("H", "A", "B", "C"))
+    k = c.post("/api/tasks", json={"title": "K", "template": "code"}, headers=HEADERS).json()
+    return h, a, b, cc, k
+
+
+def _audit_front(office: Office, c: TestClient) -> list[dict]:
+    async def read() -> list[dict]:
+        rows = await office.db.fetchall("SELECT ticket_id, target, detail_json FROM audit_log WHERE action = 'queue:front' ORDER BY id")
+        return [{"ticket_id": r["ticket_id"], "target": r["target"], **json.loads(r["detail_json"])} for r in rows]
+
+    return c.portal.call(read)
+
+
+def _board_keys(c: TestClient) -> list[str]:
+    return [t["ticket"] for t in c.get("/api/board", headers=HEADERS).json()["tickets"]]
+
+
+def test_ao15_board_orders_queue_with_positions(office_client, tmp_path: Path) -> None:
+    """AC-1 (TC-1/2): H and K first, then A, B, C together with #1, #2, #3; H and K have no place."""
+    office, c = office_client
+    login(c)
+    h, a, b, cc, k = _chain(office, c, tmp_path)
+    rows = c.get("/api/board", headers=HEADERS).json()["tickets"]
+    keys = [t["ticket"] for t in rows]
+    assert set(keys[:2]) == {h["key"], k["key"]} and keys[2:] == [a["key"], b["key"], cc["key"]]
+    by_key = {t["ticket"]: t for t in rows}
+    assert [by_key[x["key"]]["queue_position"] for x in (a, b, cc, h, k)] == [1, 2, 3, None, None]
+    assert [by_key[x["key"]]["status_label"] for x in (a, b, cc)] == ["#1 trong hàng", "#2 trong hàng", "#3 trong hàng"]
+    assert {by_key[x["key"]]["status"] for x in (a, b, cc)} == {"in_line"}
+
+
+def test_ao15_control_front(office_client, tmp_path: Path) -> None:
+    """AC-3 / AC-6 (TC-10, TC-28): front on C (#3) then on A (#2): accepted, the board follows, one audit row each."""
+    office, c = office_client
+    login(c)
+    h, a, b, cc, _k = _chain(office, c, tmp_path)
+    r = c.post(f"/api/tickets/{cc['key']}/control", json={"cmd": "front", "text": "gấp"}, headers=HEADERS)
+    assert r.status_code == 200, r.text
+    assert (r.json()["status"]["queue_position"], r.json()["status"]["status"]) == (1, "in_line")
+    assert _board_keys(c)[2:] == [cc["key"], a["key"], b["key"]]
+    assert c.get(f"/api/tickets/{h['key']}/stage", headers=HEADERS).json()["status"]["queue_position"] is None
+    assert c.post(f"/api/tickets/{a['key']}/control", json={"cmd": "front"}, headers=HEADERS).status_code == 200
+    assert _board_keys(c)[2:] == [a["key"], cc["key"], b["key"]]
+    audit = _audit_front(office, c)
+    assert [(x["target"], x["from"], x["reason"]) for x in audit] == [(cc["key"], 3, "gấp"), (a["key"], 2, "")]
+
+
+def test_ao15_control_front_rejected(office_client, tmp_path: Path) -> None:
+    """AC-7 (TC-21..23): not in line, #1, closed: 409 with a message; unknown: 404; nothing changes."""
+    office, c = office_client
+    login(c)
+    h, a, b, _cc, k = _chain(office, c, tmp_path)
+    before = _board_keys(c)
+    for ticket in (h, k, a):
+        r = c.post(f"/api/tickets/{ticket['key']}/control", json={"cmd": "front"}, headers=HEADERS)
+        assert r.status_code == 409 and ("không xếp hàng" in r.text or "đầu hàng" in r.text), r.text
+    assert _board_keys(c) == before and _audit_front(office, c) == []
+    _close(office, c, b["key"], "cancelled")
+    assert c.post(f"/api/tickets/{b['key']}/control", json={"cmd": "front"}, headers=HEADERS).status_code == 409
+    assert c.post("/api/tickets/AO-999/control", json={"cmd": "front"}, headers=HEADERS).status_code == 404
+    assert _audit_front(office, c) == []
+
+
+def test_ao15_board_done_and_cancelled_split(office_client) -> None:
+    """AC-8 (TC-24, 25, 27): counts apart; each page holds only its kind; no kind = both, as before; bad kind = 422."""
+    office, c = office_client
+    login(c)
+    keys = _make_closed(office, c, 5, cancelled={1, 3})
+    board = c.get("/api/board", headers=HEADERS).json()
+    assert (board["done_count"], board["cancelled_count"], board["closed_count"]) == (3, 2, 5)
+    done = c.get("/api/board?closed=true&kind=done", headers=HEADERS).json()
+    assert sorted(t["ticket"] for t in done["tickets"]) == sorted(keys[i] for i in (0, 2, 4))
+    assert {t["ticket_status"] for t in done["tickets"]} == {"done"} and done["done_count"] == 3
+    cancelled = c.get("/api/board?closed=true&kind=cancelled", headers=HEADERS).json()
+    assert sorted(t["ticket"] for t in cancelled["tickets"]) == sorted(keys[i] for i in (1, 3))
+    assert len(c.get("/api/board?closed=true", headers=HEADERS).json()["tickets"]) == 5
+    assert c.get("/api/board?closed=true&kind=abc", headers=HEADERS).status_code == 422
+
+
+def test_ao15_team_js_cancelled_section() -> None:
+    """AC-8 (TC-26): "Đã xong (done_count)" and "Đã huỷ (cancelled_count)", each loading its own kind; folded by default."""
+    js = _js()
+    side = _fn(js, "renderSidebar")
+    assert 'closedSection("done", state.board.done_count)' in side and 'closedSection("cancelled", state.board.cancelled_count)' in side
+    section = _fn(js, "closedSection")
+    assert 'kind === "cancelled" ? "Đã huỷ" : "Đã xong"' in section and "if (!count) return" in section
+    assert "cancelled: { open: false" in js and "closed: { open: false" in js
+    assert "/api/board?closed=true&kind=${kind}" in _fn(js, "loadClosed")
+
+
+def test_ao15_dot_title_and_in_line_grey() -> None:
+    """AC-1 / AC-2 (TC-9): the dot says its status on hover ("xếp hàng #N" when in line); in line is grey, not --danger."""
+    js = _js()
+    title = _fn(js, "dotTitle")
+    assert "xếp hàng #${t.queue_position}" in title and '"đang chạy"' in title and "STATUS_LABEL[t.status]" in title
+    assert 'in_line: "xếp hàng"' in js and 'blocked: "bị chặn"' in js and 'failed: "lỗi"' in js and 'needs_you: "cần người"' in js
+    assert 'title="${esc(dotTitle(t))}"' in _fn(js, "renderSidebar")
+    css = (TEAM_JS.parent / "team.css").read_text(encoding="utf-8")
+    rule = next(line for line in css.splitlines() if line.startswith(".dot.in_line"))
+    assert "--danger" not in rule and "var(--muted)" in rule
+    assert ".dot.failed, .dot.blocked { background: var(--danger); }" in css
+
+
+def test_ao15_pane_front_button_condition() -> None:
+    """AC-5 (TC-17/18): the "Đưa lên đầu hàng" button only for a ticket at #2 or further back."""
+    pane = _fn(_js(), "renderPane")
+    assert '${st.queue_position >= 2 ? `<button class="btn small" data-cmd="front"' in pane and "Đưa lên đầu hàng" in pane

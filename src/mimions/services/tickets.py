@@ -8,6 +8,7 @@ from typing import Any
 from mimions.core.events import EventBus
 from mimions.domain.errors import Conflict, InvalidTransition, NotFound
 from mimions.domain.ids import new_id, utcnow
+from mimions.domain.queue import positions
 from mimions.domain.run import WakeSource
 from mimions.domain.work import (
     CHECKOUT_FROM,
@@ -473,6 +474,43 @@ class TicketService:
         if moved:
             self.bus.publish("ticket.updated", ticket=ticket.model_dump(), previous=S.BLOCKED.value, by="office")
         return ticket
+
+    async def queue_positions(self) -> dict[int, tuple[int, int]]:
+        """{ticket id: (head id, #N)} of every ticket waiting in a project queue, from one read of the open edges (AO-15)."""
+        async with self.db.tx() as tx:
+            return positions(await self._queue_edges(tx))
+
+    async def _queue_edges(self, tx: Tx) -> list[tuple[int, int]]:
+        rows = await tx.fetchall(
+            "SELECT b.ticket_id, b.blocker_id FROM ticket_blockers b JOIN tickets t ON t.id = b.ticket_id JOIN tickets f ON f.id = b.blocker_id "
+            f"WHERE b.kind = 'queue' AND t.status NOT IN ({','.join('?' * len(CLOSED))}) AND f.status NOT IN ({','.join('?' * len(CLOSED))})",
+            (*CLOSED, *CLOSED),
+        )
+        return [(r["ticket_id"], r["blocker_id"]) for r in rows]
+
+    async def move_to_front(self, ref: int | str) -> tuple[int, Ticket]:
+        """Put a ticket waiting in line right behind the head of its chain (AO-15): it waits for the head, the tickets
+        that waited for the head wait for it, the ones that waited for it wait for what it waited for. Only queue edges
+        change: no status, no wake, the head keeps running. Returns (its old #N, the head)."""
+        ticket = await self.get(ref)
+        async with self.db.tx() as tx:
+            edges = await self._queue_edges(tx)
+            where = positions(edges).get(ticket.id)
+            if where is None:
+                raise Conflict(f"{ticket.key} không xếp hàng: không có gì để đưa lên")
+            head_id, old = where
+            if old == 1:
+                raise Conflict(f"{ticket.key} đã ở đầu hàng (#1)")
+            fronts = [f for t, f in edges if t == ticket.id]
+            behind = [t for t, f in edges if f == ticket.id]
+            first = [t for t, f in edges if f == head_id and t != ticket.id]
+            for t, f in [(ticket.id, f) for f in fronts] + [(t, ticket.id) for t in behind] + [(t, head_id) for t in first]:
+                await tx.execute("DELETE FROM ticket_blockers WHERE ticket_id = ? AND blocker_id = ? AND kind = 'queue'", (t, f))
+            new = [(ticket.id, head_id)] + [(t, ticket.id) for t in first] + [(t, f) for t in behind for f in fronts]
+            for t, f in new:
+                await tx.execute("INSERT OR IGNORE INTO ticket_blockers(ticket_id, blocker_id, kind) VALUES (?, ?, 'queue')", (t, f))
+            head = await self._get(tx, head_id)
+        return old, head
 
     async def _unblock_dependents(self, tx: Tx, closed_id: int) -> None:
         # A waiting ticket closed in the middle of a project queue: the tickets behind it wait for its own front now.

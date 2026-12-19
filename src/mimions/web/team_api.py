@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from mimions.app import Office
 from mimions.domain.errors import NotFound, OfficeError
+from mimions.domain.queue import order_board
 from mimions.domain.stage import TEMPLATE_TITLES, default_templates
 from mimions.domain.team import LOCAL_OWNER_ID, MCP_DEFAULT_ALLOWED, TeamSettings
 from mimions.domain.work import TicketStatus
@@ -208,14 +209,26 @@ def register(app: FastAPI, office: Office) -> None:
 
     @app.get("/api/board")
     async def board(
-        viewer: str = LOCAL_OWNER_ID, closed: bool = False, limit: int = CLOSED_PAGE, offset: int = 0
+        viewer: str = LOCAL_OWNER_ID, closed: bool = False, kind: str | None = None, limit: int = CLOSED_PAGE, offset: int = 0
     ) -> dict[str, Any]:
-        """Tickets running through stages, each with its derived status; "needs you" for the viewer.
-        `closed=true`: one page of done/cancelled tickets instead, read from the tickets table only (no derived status)."""
-        closed_where = f"stage IS NOT NULL AND status IN ({','.join('?' * len(CLOSED))})"
-        closed_args: list[Any] = [s.value for s in CLOSED]
-        count = await office.db.fetchone(f"SELECT COUNT(*) AS n FROM tickets WHERE {closed_where}", closed_args)
-        closed_count = count["n"] if count else 0
+        """Tickets running through stages, each with its derived status; "needs you" for the viewer. Tickets waiting in
+        a project queue come after the others, each chain in the order it runs (AO-15).
+        `closed=true`: one page of done/cancelled tickets instead (`kind=done|cancelled`: only that one), read from the
+        tickets table only (no derived status)."""
+        if kind is not None and kind not in (s.value for s in CLOSED):
+            raise HTTPException(422, "kind phải là done hoặc cancelled")
+        shown = [s.value for s in CLOSED if kind in (None, s.value)]
+        closed_where = f"stage IS NOT NULL AND status IN ({','.join('?' * len(shown))})"
+        closed_args: list[Any] = shown
+        counts = {
+            r["status"]: r["n"]
+            for r in await office.db.fetchall(
+                f"SELECT status, COUNT(*) AS n FROM tickets WHERE stage IS NOT NULL AND status IN ({','.join('?' * len(CLOSED))}) GROUP BY status",
+                [s.value for s in CLOSED],
+            )
+        }
+        done_count, cancelled_count = counts.get(TicketStatus.DONE.value, 0), counts.get(TicketStatus.CANCELLED.value, 0)
+        closed_count = done_count + cancelled_count
         if closed:
             limit = max(1, min(limit, CLOSED_MAX))
             offset = max(0, offset)
@@ -237,23 +250,28 @@ def register(app: FastAPI, office: Office) -> None:
                 "limit": limit,
                 "offset": offset,
                 "closed_count": closed_count,
+                "done_count": done_count,
+                "cancelled_count": cancelled_count,
             }
         statuses = [s for s in TicketStatus if s not in CLOSED]
         rows = await office.db.fetchall(
             f"SELECT id FROM tickets WHERE stage IS NOT NULL AND status IN ({','.join('?' * len(statuses))}) ORDER BY updated_at DESC LIMIT 300",
             [s.value for s in statuses],
         )
+        queue = await office.tickets.queue_positions()
         items = []
         for row in rows:
             ticket = await office.tickets.get(row["id"])
-            st = await office.stages.status(ticket, viewer=viewer)
+            st = await office.stages.status(ticket, viewer=viewer, queue=queue)
             last = await office.runs.last_activity(st["run_id"]) if st["run_id"] else None
             items.append({**st, "id": ticket.id, "team_id": ticket.team_id, "updated_at": ticket.updated_at, "activity": last})
         backlog_count, backlog = await office.proposals.backlog()
         return {
-            "tickets": items,
+            "tickets": order_board(items, queue),
             "needs_you": sum(1 for i in items if i["needs_viewer"]),
             "closed_count": closed_count,
+            "done_count": done_count,
+            "cancelled_count": cancelled_count,
             "backlog_count": backlog_count,
             "backlog": backlog,
             "projects": [{"id": p.id, "name": p.name} for p in await office.projects.list()],  # choices on proposal cards
@@ -479,6 +497,9 @@ def register(app: FastAPI, office: Office) -> None:
             if body.status not in TicketStatus._value2member_map_:
                 raise HTTPException(422, f"Không có trạng thái '{body.status}' (có: {', '.join(s.value for s in TicketStatus)})")
             ticket = await stages.force_status(key, TicketStatus(body.status), body.text, by=by)
+        elif cmd == "front":  # text = the reason (optional): to #1 of its project queue
+            await stages.front(key, body.text, by=by)
+            ticket = await office.tickets.get(key)
         else:
             raise HTTPException(422, f"không rõ lệnh {body.cmd}")
         office.scheduler.kick()

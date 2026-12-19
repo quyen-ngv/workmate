@@ -343,6 +343,21 @@ async def test_ac5_time_over_the_cap_stops_the_case_and_the_next_case_runs(tmp_p
     assert (results[0].passed, results[0].reason) == (False, "vượt trần: thời gian 1 giây")
 
 
+async def test_ac4_build_failing_its_checks_up_to_the_round_limit_fails_at_once_naming_the_stage(tmp_path: Path, sample: Sample) -> None:
+    path = write_case(tmp_path / "cases", "vip", sample)
+
+    async def build_without_handoff(ctx: TurnCtx) -> TurnResult:
+        for _ in range(3):
+            await ctx.office("stage_complete", {"summary": "chưa có handoff"})
+        return finished(ctx)
+
+    runtime = FakeRuntime(scripts=[understand(), plan(), build_without_handoff])
+
+    [result] = await EvalRunner(config(tmp_path, time_cap_s=60.0), runtime).run_files([path])
+
+    assert (result.passed, result.reason) == (False, "hết vòng check ở giai đoạn build (3 vòng)")
+
+
 # ---- AC-6 / AC-7: isolation ---------------------------------------------------------------------------
 
 

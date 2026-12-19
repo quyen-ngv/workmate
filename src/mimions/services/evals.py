@@ -178,8 +178,9 @@ class EvalRunner:
                 return {"reason": f"vượt trần: thời gian {time_cap:.0f} giây"}
             if ticket.status in CLOSED:
                 return {"reason": f"ticket {ticket.status.value} trước gate {EVAL_GATE}"}
-            if await self._answer_cards(office, ticket_id):
-                return {"gate": EVAL_GATE}
+            ended = await self._answer_cards(office, ticket_id)
+            if ended is not None:
+                return ended
             if (await office.stages.status(ticket))["status"] == "failed":
                 if retried:
                     return {"reason": f"run lỗi ở giai đoạn {ticket.stage}"}
@@ -188,11 +189,14 @@ class EvalRunner:
             office.scheduler.kick()
             await asyncio.sleep(self.config.poll_s)
 
-    async def _answer_cards(self, office: Office, ticket_id: int) -> bool:
-        """Answer what waits for a person; True when the card of the eval gate is open."""
+    async def _answer_cards(self, office: Office, ticket_id: int) -> dict[str, Any] | None:
+        """Answer what waits for a person; the outcome of the case when a card ends it (the eval gate is open, or the AI
+        failed the checks as many rounds as allowed: no run would start again), else None."""
         for item in await office.interactions.pending(ticket_id=ticket_id):
             if item.kind == InteractionKind.APPROVE_STAGE and item.payload.get("gate") == EVAL_GATE:
-                return True
+                return {"gate": EVAL_GATE}
+            if item.kind == InteractionKind.ROUND_LIMIT:
+                return {"reason": f"hết vòng check ở giai đoạn {item.payload.get('stage')} ({item.payload.get('limit')} vòng)"}
             response = people_answer(item)
             if response is None:
                 continue
@@ -200,7 +204,7 @@ class EvalRunner:
                 await office.answer(item.id, response, by=PERSON)
             except OfficeError as exc:  # the card went stale meanwhile (the ticket moved on): the next look sees the new one
                 log.info("eval: card %s not answered: %s", item.id, exc)
-        return False
+        return None
 
     # ---- checking the cases themselves --------------------------------------------------------------------
 

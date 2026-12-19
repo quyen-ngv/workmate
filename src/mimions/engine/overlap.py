@@ -34,12 +34,12 @@ def plan_paths(body: str) -> set[str]:
     return {m.group(1).removeprefix("./") for m in _PATH.finditer(body or "")}
 
 
-def changed_paths(ws: Path) -> set[str]:
-    """Files the worktree changed against main: committed on its branch, staged, modified or new."""
+def changed_paths(ws: Path, main: str = "main") -> set[str]:
+    """Files the worktree changed against the project's main branch: committed on its branch, staged, modified or new."""
     if not (ws / ".git").exists():
         return set()
     out: set[str] = set()
-    for args in (["diff", "--name-only", "main...HEAD"], ["status", "--porcelain", "--untracked-files=all"]):
+    for args in (["diff", "--name-only", f"{main}...HEAD"], ["status", "--porcelain", "--untracked-files=all"]):
         try:
             res = subprocess.run(["git", "-C", str(ws), *args], capture_output=True, text=True, encoding="utf-8", timeout=20, check=False)
         except (OSError, subprocess.TimeoutExpired):
@@ -58,7 +58,8 @@ async def footprint(office: Office, ticket: Ticket) -> set[str]:
     row = await office.db.fetchone("SELECT body FROM documents WHERE ticket_id = ? AND key = 'plan' ORDER BY revision DESC LIMIT 1", (ticket.id,))
     paths = plan_paths(row["body"]) if row else set()
     ws = office.settings.workspaces_dir / ticket.key
-    return paths | await asyncio.to_thread(changed_paths, ws)
+    project = await office.projects.get(ticket.project_id) if ticket.project_id else None
+    return paths | await asyncio.to_thread(changed_paths, ws, project.main_branch if project else "main")
 
 
 def shared(a: set[str], b: set[str]) -> list[str]:

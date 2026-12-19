@@ -1624,6 +1624,11 @@ async function pageSetup() {
     <h3>AI</h3>
     ${aiForm(s.ai)}
 
+    <h3>Kiểm tra</h3>
+    <div class="form"><label class="check"><input type="checkbox" data-test-scope ${s.tests?.scope === "all" ? "" : "checked"}> Chỉ chạy test liên quan tới thay đổi</label></div>
+    <p class="hint">Bật (mặc định): mỗi vòng kiểm tra, office chỉ chạy các file test bị sửa và các file test có nhắc tới file code bị sửa, nên nhanh hơn nhiều. Office vẫn chạy toàn bộ khi thay đổi đụng file mà mọi test phụ thuộc (conftest.py, pyproject.toml, package.json…), khi không tìm ra test liên quan, và một lần lúc merge.
+      Tắt: chạy toàn bộ test ở mọi vòng. Project dùng lệnh test không nhận danh sách file thì khai thêm <code>test_changed</code> có <code>{tests}</code> trong profile.</p>
+
     <h3>Repo / dự án</h3>
     <p class="hint">Thư mục repo trên máy này (để trống nếu repo chỉ nằm trên code host: office đọc qua kết nối). AI làm trên git worktree riêng cho mỗi việc, không sửa thẳng nhánh của bạn. Lệnh test/build để AI tự kiểm tra (để trống nếu chưa có).</p>
     ${s.projects.map((p) => projectForm(p, projectOpts)).join("")}
@@ -2108,6 +2113,11 @@ document.addEventListener("toggle", (e) => {
 document.addEventListener("change", (e) => {
   proposalInput(e);
   draftInput(e);
+  if (e.target.dataset?.testScope !== undefined) act(async () => {
+    const scope = e.target.checked ? "changed" : "all";
+    await api("/api/setup/tests", { method: "POST", body: { scope } });
+    toast(scope === "changed" ? "Office chỉ chạy test liên quan tới thay đổi" : "Office chạy toàn bộ test ở mọi vòng");
+  });
   const id = e.target.dataset?.permMode;
   if (id) act(async () => { await api(`/api/projects/${id}/permissions`, { method: "POST", body: { mode: e.target.value } }); toast("Đã đổi quyền của AI cho dự án"); await pageSetup(); });
   const queue = e.target.dataset?.oneAtATime;

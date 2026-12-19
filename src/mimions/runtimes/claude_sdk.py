@@ -328,7 +328,7 @@ class ClaudeSdkRuntime:
             mcp_servers=mcp_servers,
             strict_mcp_config=True,
             verbatim_prompts=True,  # chat content must not trigger @file expansion or slash commands
-            max_turns=spec.max_turns,
+            max_turns=spec.max_turns or None,  # 0 = no limit on the steps of one run
             include_partial_messages=live,  # a live chat streams its answer as it is written (text_delta events)
             max_buffer_size=MAX_MESSAGE_BYTES,  # a big file read or tool result must not kill the run
             # The model decides when to think; "summarized" returns readable thinking so the user can follow it.

@@ -55,4 +55,4 @@ policy:
     - "ls*"
   web: ask
   external: ask
-  max_turns: 80
+  max_turns: 0  # no limit: the watchdog and the quota stop a run that goes wrong, not a step count

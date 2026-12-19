@@ -22,7 +22,7 @@ def test_check_start_is_a_running_line_the_result_replaces() -> None:
     tracker = ActivityTracker()
     start = tracker.classify("r", "check_start", {"id": "repo:test", "n": 10, "of": 13, "call_id": "check:repo:test:1"})
     assert start is not None and start.status == "running" and start.call_id == "check:repo:test:1"
-    assert "repo:test (10/13)" in start.title and "toàn bộ test" in start.title
+    assert "repo:test (10/13)" in start.title and "chạy test của project" in start.title
     mutant = tracker.classify("r", "check_start", {"id": "tests_catch_change", "n": 13, "of": 13, "call_id": "c2"})
     assert mutant is not None and "bản main" in mutant.title
     done = tracker.classify("r", "check", {**CheckResult(id="repo:test", status="passed", summary="ok").model_dump(), "call_id": "check:repo:test:1"})

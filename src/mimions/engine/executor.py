@@ -21,6 +21,7 @@ from mimions.runtimes.router import is_kiro
 from mimions.services.chat import handle
 from mimions.services.checks import command_list
 from mimions.services.runs import ticket_session_key
+from mimions.tools import groups as tool_groups
 from mimions.tools.atlassian_tools import ATLASSIAN_TOOLS
 from mimions.tools.chat_tools import CHAT_TOOLS
 from mimions.tools.code_tools import CODE_TOOLS
@@ -163,6 +164,12 @@ class Executor:
                 replaced = {t.name for t in INFRA_TOOLS}
                 tools = [t for t in tools if t.name not in replaced] + STAGE_TOOLS + ATLASSIAN_TOOLS + INFRA_TOOLS + SELF_TOOLS
                 tools = await self._offered(tools, ticket)  # no Jira / wiki / code host for this ticket: no such tools
+                stage_def = (await office.stages.template_of(ticket)).stage(stage_run.stage)
+                every = tools
+                tools = tool_groups.for_stage(every, ticket.stage_template, stage_run.stage, stage_def.tools if stage_def else None)
+                if len(tools) != len(every):  # the measure AO-29 asks for: what the stage's tool list saves each turn
+                    title = f"Tool của stage {stage_run.stage}: {len(tools)}/{len(every)}, khoảng {tool_groups.weight(tools)}/{tool_groups.weight(every)} token mô tả"
+                    await office.runs.event(run_id, "tools", {"title": title, "offered": len(tools), "of": len(every)})
                 # the outside MCP servers (Kết nối, and any still in the team's settings), secrets merged in; one line
                 # in the run for each one left out
                 attached = await office.mcp_servers.for_run(team, office.sourcehub.scope(ticket))

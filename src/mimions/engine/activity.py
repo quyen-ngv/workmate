@@ -164,6 +164,8 @@ class ActivityTracker:
             )
         if kind == "health":
             return Activity(kind="health", title=str(payload.get("title") or payload.get("state")), status="error", fields=payload)
+        if kind == "tools":  # how many tools the stage was offered (AO-29)
+            return Activity(kind="narration", title=str(payload.get("title") or ""), fields=payload)
         if kind == "compacted":
             return Activity(kind="compacted", title="Gọn lại ngữ cảnh để làm tiếp")
         if kind == "change":

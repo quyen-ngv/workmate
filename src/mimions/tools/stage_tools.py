@@ -24,6 +24,22 @@ async def _stage_ctx(ctx: ToolCtx) -> Any:
     return ticket
 
 
+_OPTION_LABEL = re.compile(r"^\s*([A-Za-z0-9]{1,2})\s*[.):\-]\s+")
+
+
+def _recommended_option(recommended: str, options: list[str]) -> str:
+    """The option the AI recommends. An AI often gives only the label ("A") of an option written "A. ...":
+    take the one option with that label; anything else is an error that says how to fix it."""
+    if not recommended or not options or recommended in options:
+        return recommended
+    label = recommended.rstrip(".):-").strip().casefold()
+    matches = [o for o in options if (m := _OPTION_LABEL.match(o)) and m.group(1).casefold() == label]
+    if len(matches) == 1:
+        return matches[0]
+    listed = "; ".join(f'"{o}"' for o in options)
+    raise ToolError(f"recommended must be one of the options, copied exactly. Options: {listed}")
+
+
 async def ask_human(args: dict[str, Any], ctx: ToolCtx) -> str:
     office = ctx.office
     ticket = await _stage_ctx(ctx)
@@ -31,9 +47,7 @@ async def ask_human(args: dict[str, Any], ctx: ToolCtx) -> str:
     if not question:
         raise ToolError("question is empty")
     options = [str(o).strip() for o in args.get("options") or [] if str(o).strip()][:6]
-    recommended = str(args.get("recommended") or "").strip()
-    if recommended and options and recommended not in options:
-        raise ToolError("recommended must be one of the options")
+    recommended = _recommended_option(str(args.get("recommended") or "").strip(), options)
     blocking = bool(args.get("blocking", True))
     item = await office.interactions.create(
         InteractionKind.QUESTION,

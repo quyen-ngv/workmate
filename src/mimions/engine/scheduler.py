@@ -13,6 +13,7 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any
 
+from mimions.domain.errors import OfficeError
 from mimions.domain.ids import new_id
 from mimions.domain.org import ActorStatus
 from mimions.domain.run import RunStatus, WakeRequest
@@ -23,6 +24,8 @@ from mimions.services.wakes import only_comments
 if TYPE_CHECKING:
     from mimions.app import Office
 
+FINISH_STAGES = ("pr", "close")
+FINISH_SLOTS = 2  # runs of finishing stages allowed beyond max_concurrent_runs
 log = logging.getLogger(__name__)
 CLOSED = {TicketStatus.DONE, TicketStatus.CANCELLED}
 FOOTPRINT_TTL_S = 30.0
@@ -108,6 +111,15 @@ class Scheduler:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._kick.wait(), poll_s)
 
+    async def _finishing(self, wake: WakeRequest) -> bool:
+        """A ticket at stage pr or close: a short turn that edits no code (the dossier, the pr-description), so it does
+        not wait behind new tickets for a slot; up to FINISH_SLOTS of them run beyond the cap."""
+        if wake.ticket_id is None:
+            return False
+        with contextlib.suppress(OfficeError):
+            return (await self.office.tickets.get(wake.ticket_id)).stage in FINISH_STAGES
+        return False
+
     async def tick(self) -> list[str]:
         started: list[str] = []
         if self.hold:
@@ -116,7 +128,7 @@ class Scheduler:
             kind = "chat" if wake.ticket_id is None else "ticket"
             # One extra slot is reserved for chat so the user always gets an answer.
             limit = self.capacity + (1 if kind == "chat" and self.capacity > 0 else 0)
-            if len(self._running) >= limit:
+            if len(self._running) >= limit and not (self.capacity > 0 and len(self._running) < self.capacity + FINISH_SLOTS and await self._finishing(wake)):
                 continue
             if (wake.actor_id, _slot(wake)) in self._busy:
                 continue  # that ticket (or the actor's chat) already has a run: never two on the same work

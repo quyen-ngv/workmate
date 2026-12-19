@@ -27,6 +27,7 @@ from typing import Any
 from .store import IndexStore
 
 CHUNK = 500  # ids per `IN (...)`
+MAX_PREFILTER = 100  # changed names SQLite filters the raw rows by before Python splits them into tokens
 TOKEN = re.compile(r"[\w$]+")
 PACKAGE_FILES = {"index", "__init__", "mod", "main", "lib"}  # a file named after its folder: the folder is imported
 Signature = tuple[str, str, str, str]  # name, qualified, sub_kind, qualified of the parent
@@ -108,13 +109,14 @@ def affected(store: IndexStore, repo_id: int, dirty: Dirty) -> set[int]:
             found.update(int(r[0]) for r in store.all(f"SELECT DISTINCT file_id FROM edges WHERE {column} IN ({marks})", part) if r[0] is not None)
     names = dirty.names
     if names:
-        for sql in (
-            "SELECT file_id, name FROM raw_calls WHERE repo_id = ?",
-            "SELECT file_id, base FROM raw_bases WHERE repo_id = ?",
-            "SELECT file_id, module || ' ' || names_json || ' ' || alias_json FROM raw_imports WHERE repo_id = ?",
-        ):
-            for file_id, text in store.conn.execute(sql, (repo_id,)):
-                if file_id not in found and not names.isdisjoint(TOKEN.findall(text)):
+        listed = sorted(names)
+        for table, text in (("raw_calls", "name"), ("raw_bases", "base"), ("raw_imports", "module || ' ' || names_json || ' ' || alias_json")):
+            # SQLite keeps the rows that hold one of the names somewhere (fast, in C); the tokens decide
+            sql = f"SELECT file_id, {text} FROM {table} WHERE repo_id = ?"
+            if len(listed) <= MAX_PREFILTER:
+                sql += " AND (" + " OR ".join(f"instr({text}, ?) > 0" for _ in listed) + ")"
+            for file_id, value in store.conn.execute(sql, (repo_id, *listed) if len(listed) <= MAX_PREFILTER else (repo_id,)):
+                if file_id not in found and not names.isdisjoint(TOKEN.findall(value)):
                     found.add(file_id)
     return found
 

@@ -8,6 +8,7 @@ worktree already changed against main.
 from __future__ import annotations
 
 import asyncio
+import fnmatch
 import re
 import subprocess
 from pathlib import Path
@@ -62,10 +63,23 @@ async def footprint(office: Office, ticket: Ticket) -> set[str]:
     return paths | await asyncio.to_thread(changed_paths, ws, project.main_branch if project else "main")
 
 
+TEST_DIRS = {"test", "tests", "__tests__", "spec"}
+TEST_NAMES = ("test_*", "*_test.*", "*.test.*", "*.spec.*", "*Test.*", "*Tests.*")
+
+
+def is_test_path(path: str) -> bool:
+    parts = path.replace("\\", "/").split("/")
+    return bool(TEST_DIRS & set(parts[:-1])) or any(fnmatch.fnmatchcase(parts[-1], pat) for pat in TEST_NAMES)
+
+
 def shared(a: set[str], b: set[str]) -> list[str]:
-    """Paths both sets name; a partial path (services/x.py) matches the full one (src/mimions/services/x.py)."""
+    """Code files both sets name; a partial path (services/x.py) matches the full one (src/mimions/services/x.py).
+    Test files do not count: each ticket builds on its own branch, and two tickets adding tests to one file is at
+    most a merge to settle later, not a reason to hold a build."""
     hits = set()
     for p in a:
+        if is_test_path(p):
+            continue
         for q in b:
             if p == q or p.endswith("/" + q) or q.endswith("/" + p):
                 hits.add(p if len(p) >= len(q) else q)

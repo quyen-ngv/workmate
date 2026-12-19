@@ -343,11 +343,11 @@ async def test_ac9_host_without_ci_reading_is_no_ci(office: Office) -> None:
 HOOK_SECRET = "hook-secret-0123456789"
 
 
-async def deliver_check_run(office: Office, secret: str = HOOK_SECRET) -> dict[str, Any] | None:
+async def deliver_check_run(office: Office, signed_with: str = HOOK_SECRET) -> dict[str, Any] | None:
     spec = ConnectionSpec(id="gh", use="github", config={"org": "acme"})
     await office.connections.save(spec, secret={"token": "ghp_x", "webhook_secret": HOOK_SECRET})
     body = json.dumps({"action": "completed", "check_run": {"head_sha": "a1b2c3"}, "repository": {"full_name": "acme/billing"}}).encode()
-    sign = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+    sign = "sha256=" + hmac.new(signed_with.encode(), body, hashlib.sha256).hexdigest()
     received = await office.webhooks.receive("gh", {"X-GitHub-Event": "check_run", "X-Hub-Signature-256": sign}, body)
     await office.webhooks.wait()
     return received
@@ -367,7 +367,7 @@ async def test_ac10_check_run_with_a_wrong_signature_reads_no_pull_request(offic
     ticket = await ticket_at_pr(office)
     push_red("a1b2c3")
 
-    received = await deliver_check_run(office, secret="somebody-else")
+    received = await deliver_check_run(office, signed_with=HOOK_SECRET.upper())  # another key than the connection's
 
     assert (received, await ci_reasons(office, ticket)) == (None, [])
 

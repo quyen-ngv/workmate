@@ -163,11 +163,11 @@ def _derive(pack: StandardPack) -> tuple[StandardPack, dict[str, StageTemplate],
         for cfg in stages:
             base = code.get(cfg.id)
             if base is not None and not cfg.outputs and not cfg.checks:
-                built.append(base.model_copy(update={"gate": cfg.gate or base.gate, "instructions": cfg.instructions or base.instructions}))
+                built.append(base.model_copy(update={"gate": cfg.gate or base.gate, "instructions": cfg.instructions or base.instructions, "tools": list(cfg.tools) or base.tools}))
             else:
                 built.append(
                     StageDef(id=cfg.id, title=cfg.title, outputs=list(cfg.outputs), checks=list(cfg.checks), gate=cfg.gate,
-                             requires_steps=cfg.requires_steps, instructions=cfg.instructions)
+                             requires_steps=cfg.requires_steps, instructions=cfg.instructions, tools=list(cfg.tools))
                 )  # fmt: skip
         templates[name] = StageTemplate(name=name, stages=built)
     gates = {

@@ -165,6 +165,8 @@ class Scheduler:
             return False
         if ticket.paused:
             return False  # stays pending until someone resumes the ticket
+        if await office.budget.over(ticket):
+            return False  # a cost cap is reached (AO-24): paused again until a person raises the cap
         if ticket.status == TicketStatus.BLOCKED and await office.tickets.queue_blockers(ticket.id):
             # waits its turn in the project's queue (SI-31): no run may make its worktree before the ticket in front
             # is closed; the wake runs when BLOCKERS_RESOLVED is coalesced into it

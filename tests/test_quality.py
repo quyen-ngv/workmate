@@ -41,7 +41,9 @@ def runtime() -> FakeRuntime:
 
 @pytest.fixture
 async def office(tmp_path, runtime) -> AsyncIterator[Office]:
-    o = Office(Settings(data_dir=tmp_path / "home", approval_wait_s=0.05), runtime=runtime)
+    # these tests finish a stage many times over to test the checks themselves; the round limit has tests of its own
+    # (test_check_rounds.py), so it is off here (AO-23). flaky_rerun, off by default in the settings, is tested here
+    o = Office(Settings(data_dir=tmp_path / "home", approval_wait_s=0.05, check_round_limit=0, checks_off=[]), runtime=runtime)
     seed_db(o.settings.db_path)
     await o.open()
     await o.start_notifier()
@@ -1045,6 +1047,9 @@ async def test_ac2_repo_test_records_head_and_clean(office: Office, tmp_path: Pa
     passed, _ = await run_checks(office, ticket_id, repo, "repo:test")
     whole = {"scope": "all", "tests": 0}  # the branch has no change yet: nothing to narrow the suite to
     assert passed.status == "passed" and without_note(passed.data) == {"head": head, "clean": True, **whole}
+    # a new commit: on the same commit the office keeps the result it has (AO-25) and would not run the tests again
+    git(repo, "commit", "--allow-empty", "-m", "retry")
+    head = git(repo, "rev-parse", "HEAD")
     fake_test.will_exit(3)
     failed, _ = await run_checks(office, ticket_id, repo, "repo:test")
     assert failed.status == "failed" and without_note(failed.data) == {"exit": 3, "head": head, "clean": True, **whole}

@@ -25,6 +25,8 @@ WHOLE_SUITE = (
 )  # fmt: skip
 RUNNABLE = ("test_*", "*_test.*", "*.test.*", "*.spec.*", "*Test.*", "*Tests.*")  # a file the runner collects tests from
 TAKES_FILES = ("pytest", "py.test", "jest", "vitest")  # runners that take test files as trailing arguments
+JS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")
+RUNNER_FILES = {"pytest": (".py",), "py.test": (".py",), "jest": JS, "vitest": JS}  # the files each runner collects
 PLACEHOLDER = "{tests}"
 GENERIC = {"index", "main", "mod", "utils", "util", "types", "base", "common", "core", "app"}  # too common to search by
 MAX_TESTS = 120
@@ -51,10 +53,12 @@ class Plan:
 # (the whole suite on the merge result) as the only one for that ticket
 # merge_test is not a stage check: the test run on the merge result, before main moves (services/merges.py)
 OPTIONAL = ("repo:test", "tests_catch_change", "flaky_rerun", "merge_test")
+DEFAULT_ROUND_LIMIT = 3
 
 
 def ticket_options(ticket: Any) -> dict[str, Any]:
-    """The choices a ticket made for itself: {"test_scope": "changed"|"all", "<optional check>": bool}; {} = none."""
+    """The choices a ticket made for itself: {"test_scope": "changed"|"all", "<optional check>": bool, "round_limit": int};
+    {} = none."""
     raw = getattr(ticket, "checks_json", None)
     if not raw:
         return {}
@@ -73,10 +77,21 @@ def clean_options(data: dict[str, Any]) -> dict[str, Any]:
     for check in OPTIONAL:
         if isinstance(data.get(check), bool):
             out[check] = data[check]
+    limit = data.get("round_limit")
+    if isinstance(limit, int) and not isinstance(limit, bool) and limit >= 0:
+        out["round_limit"] = limit
     cap = data.get("cost_cap_usd")  # this ticket's own cost cap in USD (services/budget.py); 0 = no cap for it
     if isinstance(cap, (int, float)) and not isinstance(cap, bool) and cap >= 0:
         out["cost_cap_usd"] = float(cap)
     return out
+
+
+def round_limit(settings: Any, ticket: Any) -> int:
+    """Failed stage_complete rounds allowed before a person is called (AO-23): the ticket's own, then the office's; 0 = none."""
+    own = ticket_options(ticket).get("round_limit")
+    if own is not None:
+        return int(own)
+    return max(int(getattr(settings, "check_round_limit", DEFAULT_ROUND_LIMIT)), 0)
 
 
 def scope_of(settings: Any, profile: dict[str, Any], ticket: Any = None) -> str:
@@ -162,7 +177,17 @@ def commands_for(profile: dict[str, Any], full: list[list[str]], tests: list[str
     takes = [any(tool in arg for arg in argv for tool in TAKES_FILES) for argv in full]
     if not any(takes):
         return None
-    return [[*argv, *tests] if t else list(argv) for argv, t in zip(full, takes, strict=True)]
+    out = []
+    for argv, t in zip(full, takes, strict=True):
+        if not t:
+            out.append(list(argv))
+            continue
+        # a runner gets only the files of its language: pytest exits 5 on a .mjs file before running any test (AO-16)
+        tool = next(tool for arg in argv for tool in TAKES_FILES if tool in arg)
+        own = [f for f in tests if f.lower().endswith(RUNNER_FILES[tool])]
+        if own:
+            out.append([*argv, *own])
+    return out or None
 
 
 def _git_lines(ws: Path, *args: str) -> list[str] | None:

@@ -12,6 +12,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from .work import Ticket, TicketStatus
+
 
 class GatePolicy(BaseModel):
     """A gate: anyone may pass it, and one approval is enough. Who approved is kept in the card's history."""
@@ -86,6 +88,23 @@ class StageOutcome(StrEnum):
     SKIPPED = "skipped"  # the ticket was forced to done before this stage ran or finished
 
 
+def stage_marks(stage_ids: list[str], ticket: Ticket, runs: list[StageRun]) -> dict[str, str]:
+    """How the stepper shows each stage: "past", "cur", "skipped" or "" (not reached). A ticket forced to done keeps
+    the stage it stood at, whose run and the ones after were marked skipped: none of them is current (AO-19)."""
+    done = ticket.status == TicketStatus.DONE
+    at = stage_ids.index(ticket.stage) if ticket.stage in stage_ids else -1
+    last = {run.stage: run.outcome for run in sorted(runs, key=lambda run: run.id)}
+    marks: dict[str, str] = {}
+    for index, stage_id in enumerate(stage_ids):
+        if last.get(stage_id) == StageOutcome.SKIPPED.value and (done or index <= at):
+            marks[stage_id] = "skipped"
+        elif index < at or (index == at and done):
+            marks[stage_id] = "past"
+        else:
+            marks[stage_id] = "cur" if index == at else ""
+    return marks
+
+
 # Checks nobody may waive.
 UNWAIVABLE = frozenset({"no_secrets"})
 
@@ -113,6 +132,7 @@ class StageRun(BaseModel):
     steps: list[Step] = Field(default_factory=list)
     review: dict[str, Any] = Field(default_factory=dict)  # review findings with ids and replies (services/review.py)
     waivers: list[dict[str, Any]] = Field(default_factory=list)  # checks people waived in this run (services/stages.py waive)
+    rounds: list[dict[str, Any]] = Field(default_factory=list)  # failed stage_complete rounds since the last reset (AO-23)
 
 
 STAGE_TITLES = {
@@ -134,13 +154,14 @@ def _code() -> StageTemplate:
         name="code",
         stages=[
             StageDef(id="understand", outputs=["requirements", "dossier"], checks=["outputs", "ac_testable", "sources_read"], gate="requirement"),
-            StageDef(id="plan", outputs=["plan"], checks=["outputs", "plan_has_ac_map", "test_design", "plan_has_options"], gate="plan"),
+            StageDef(id="plan", outputs=["plan"], checks=["outputs", "gate_notes_addressed", "plan_has_ac_map", "test_design", "plan_has_options"], gate="plan"),
             StageDef(
                 id="build",
                 outputs=["handoff"],
                 checks=[
                     "main_synced",  # first: the checks below run on the branch merged with main's new commits
                     "outputs",
+                    "gate_notes_addressed",  # AO-18: each binding directive CD-n is answered in the summary
                     "steps_done",
                     "tests_changed",
                     "ac_coverage",
@@ -171,8 +192,8 @@ def _quick() -> StageTemplate:
     return StageTemplate(
         name="quick",
         stages=[
-            StageDef(id="scope", outputs=["plan"], checks=["outputs", "plan_ac", "sources_read"], gate="plan"),
-            StageDef(id="build", checks=["main_synced", "ui_evidence", "no_secrets", "log_lint", "repo:setup", "repo:build", "repo:test", "repo:lint", "review_clean"]),
+            StageDef(id="scope", outputs=["plan"], checks=["outputs", "gate_notes_addressed", "plan_ac", "sources_read"], gate="plan"),
+            StageDef(id="build", checks=["main_synced", "gate_notes_addressed", "ui_evidence", "no_secrets", "log_lint", "repo:setup", "repo:build", "repo:test", "repo:lint", "review_clean"]),
             StageDef(id="pr", checks=["pr_linked"], gate="merge"),
         ],
     )
@@ -236,4 +257,3 @@ def default_gates() -> dict[str, GatePolicy]:
         "proposal": GatePolicy(),  # tickets the AI proposes become real
         "env_access": GatePolicy(),  # time-limited access to a shared environment
     }
-

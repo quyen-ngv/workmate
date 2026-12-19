@@ -1,0 +1,12 @@
+{
+  "_source": "kiro-cli 2.37.0, engine v3, captured by spikes/p7_capture.py; path anonymised",
+  "sessionId": "sess_fixture",
+  "toolCall": {"toolCallId": "tooluse_edit", "status": "pending", "title": "Replace in File"},
+  "options": [
+    {"optionId": "accept", "name": "Allow", "kind": "allow_once"},
+    {"optionId": "always-accept", "name": "Always allow", "kind": "allow_always"},
+    {"optionId": "reject", "name": "Deny", "kind": "reject_once"},
+    {"optionId": "always-reject", "name": "Always deny", "kind": "reject_always"}
+  ],
+  "_meta": {"kiro": {"toolId": "str_replace", "consent": {"capability": "fs_write", "resource": "a.txt", "askType": "implicit", "workspaceRoot": "C:\\ws\\proj"}, "consentRound": 1}}
+}

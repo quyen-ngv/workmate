@@ -11,6 +11,7 @@ from typing import Any
 from mimions.domain.dossier import DOSSIER_SECTION_BUDGET, DOSSIER_SECTIONS, SYNC_SECTION, keep_sync_line, parse_dossier, render_dossier
 from mimions.domain.errors import OfficeError
 from mimions.domain.work import InteractionKind
+from mimions.services.check_errors import log_path, render_failed
 
 from .registry import ToolCtx, ToolDef, ToolError, schema
 
@@ -122,8 +123,8 @@ async def stage_complete(args: dict[str, Any], ctx: ToolCtx) -> str:
     except OfficeError as exc:
         raise ToolError(str(exc)) from exc
     if not result["ok"]:
-        lines = [f"- {c['id']}: {c['summary']}" for c in result["failed"]]
-        text = "The stage cannot finish yet. Failed checks:\n" + "\n".join(lines)
+        failed = [{**c, "log": log_path(office.settings.runs_dir, ctx.run_id, c.get("output_ref"))} for c in result["failed"]]
+        text = f"The stage cannot finish yet. {_round_line(result.get('round'))}Failed checks:\n" + render_failed(failed)
         if result.get("waive_refused"):
             text += "\nWaive request refused: " + "; ".join(result["waive_refused"])
         if result.get("waive_requested"):
@@ -131,6 +132,8 @@ async def stage_complete(args: dict[str, Any], ctx: ToolCtx) -> str:
                 text + f"\nYour request to skip {', '.join(result['waive_requested'])} waits for a person (a card). The check stays "
                 "failed until someone approves. End your turn now; you are woken with the answer."
             )
+        if (result.get("round") or {}).get("card"):
+            return text + "\nThat was the last round allowed: a person now looks at the failing checks (a card). End your turn now."
         return text + "\nFix them, then call stage_complete again."
     if result.get("interaction_id"):
         who = "the team"
@@ -140,6 +143,14 @@ async def stage_complete(args: dict[str, Any], ctx: ToolCtx) -> str:
     if result.get("done"):
         return "Checks passed. The ticket's workflow is complete. End your turn now."
     return f"Checks passed. Next stage: {result['advanced_to']} (a fresh session starts it). End your turn now."
+
+
+def _round_line(round_info: dict[str, Any] | None) -> str:
+    """How many failed rounds this stage run has used of its limit, e.g. 'Round 2/3. '."""
+    if not round_info or not round_info.get("n"):
+        return ""
+    limit = round_info.get("limit") or 0
+    return f"Round {round_info['n']}/{limit}. " if limit else f"Round {round_info['n']} (no limit). "
 
 
 async def review_reply(args: dict[str, Any], ctx: ToolCtx) -> str:

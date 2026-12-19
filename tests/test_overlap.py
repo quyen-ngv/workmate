@@ -48,12 +48,12 @@ def test_a_partial_path_matches_the_full_one() -> None:
     assert overlap.shared(a, overlap.plan_paths(PLAN_C)) == []
 
 
-def test_code_stages_start_at_the_first_stage_with_code_checks() -> None:
+def test_only_a_stage_with_code_checks_edits_code() -> None:
     tpl = StageTemplate(
         name="code",
         stages=[StageDef(id="understand"), StageDef(id="plan"), StageDef(id="build", checks=["repo:test"]), StageDef(id="pr")],
     )
-    assert [s.id for s in tpl.stages if overlap.edits_code(tpl, s.id)] == ["build", "pr"]
+    assert [s.id for s in tpl.stages if overlap.edits_code(tpl, s.id)] == ["build"]  # pr only writes the pr-description (AO-27)
 
 
 async def _ticket(office: Office, actor_id: str, title: str, stage: str, plan: str) -> int:
@@ -80,7 +80,7 @@ async def test_builds_on_the_same_file_wait_others_run_in_parallel(office: Offic
     running = {int(s.split(":")[1]) for (_, s) in office.scheduler._busy}
     assert running == {a, c, d}
     key_a = (await office.tickets.get(a)).key
-    assert office.scheduler.waiting[b] == (key_a, f"chờ {key_a} vì cùng sửa src/mimions/services/codeintel.py")
+    assert office.scheduler.waiting[b] == (key_a, f"chờ {key_a} vì cùng sửa một đoạn code trong src/mimions/services/codeintel.py")
     status = await office.stages.status(b)
     assert status["status"] == "queued" and status["waiting_for"] == key_a and "cùng sửa" in status["status_label"]
 
@@ -113,3 +113,15 @@ def test_changed_paths_follow_the_projects_own_main_branch(tmp_path) -> None:
 
     assert overlap.changed_paths(tmp_path, "trunk") == {"b.py"}
     assert overlap.changed_paths(tmp_path) == set()  # no branch called main here: the committed file is not seen
+
+
+def test_one_file_waits_only_when_the_same_part_is_edited() -> None:
+    a = overlap.plan_refs("sửa `src/app/team.js:120-140`")
+    assert overlap.clashing(a, overlap.plan_refs("thêm nút ở src/app/team.js:900")) == []
+    assert overlap.clashing(a, overlap.plan_refs("sửa src/app/team.js:150")) == ["src/app/team.js"]  # within MARGIN
+
+
+def test_a_file_edited_at_unknown_lines_holds_a_build_only_when_it_is_short() -> None:
+    a, b = overlap.plan_refs("sửa src/app/team.js"), overlap.plan_refs("sửa src/app/team.js:10")
+    assert overlap.clashing(a, b, {"src/app/team.js": 5000}) == []
+    assert overlap.clashing(a, b, {"src/app/team.js": 80}) == ["src/app/team.js"]

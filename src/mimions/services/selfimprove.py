@@ -267,7 +267,31 @@ class SelfImproveService:
             long = time_mid > 0 and seconds >= max(3 * time_mid, 1800)
             if dear or long:
                 heavy.append(f"- {keys.get(row['ticket_id'], '?')} ({row['id']}): ${cost:.2f}, {seconds / 60:.0f} phút (thường: ${cost_mid:.2f}, {time_mid / 60:.0f} phút)")
+        # where the AI stood still waiting on a person or on another ticket, and what the policy refused it
+        asked: dict[str, list[str]] = {}
+        for row in await db.fetchall(
+            f"SELECT ticket_id, payload_json FROM interactions WHERE kind = 'approve_tool' AND created_at >= ? AND {own} ORDER BY created_at DESC LIMIT 200",
+            (since,),
+        ):
+            card = json.loads(row["payload_json"] or "{}")
+            asked.setdefault(keys.get(row["ticket_id"], "?"), []).append(cut((card.get("input") or {}).get("command") or card.get("target") or card.get("tool"), 120))
+        tool_asks = [f"- {key} ×{len(cmds)}, ví dụ: `{cmds[0]}`" for key, cmds in asked.items()]
+        denied = [
+            f"- {keys.get(row['ticket_id'], '?')}: `{cut(row['target'], 140)}` — {cut(json.loads(row['detail_json'] or '{}').get('detail'), 160)}"
+            for row in await db.fetchall(
+                f"SELECT ticket_id, target, detail_json FROM audit_log WHERE outcome = 'denied' AND ts >= ? AND {own} ORDER BY id DESC LIMIT 50",
+                (since,),
+            )
+        ]
+        waits: dict[str, list[str]] = {}
+        for row in await db.fetchall(
+            f"SELECT ticket_id, body FROM comments WHERE created_at >= ? AND {own} AND body LIKE '⏸ Tạm chờ%' ORDER BY id DESC LIMIT 200",
+            (since,),
+        ):
+            waits.setdefault(keys.get(row["ticket_id"], "?"), []).append(cut(row["body"], 160))
+        queued = [f"- {key} phải chờ {len(lines)} lần, gần nhất: {lines[0]}" for key, lines in waits.items() if len(lines) >= 2]
         groups = [
+            ("AI phải chờ người duyệt lệnh", tool_asks, 8), ("Lệnh bị policy chặn", denied, 8), ("Ticket xếp hàng chờ ticket khác nhiều lần", queued, 6),
             ("Cổng bị người từ chối", rejected, 10), ("Ghi chú của người khi duyệt cổng", notes, 10), ("Người phải chỉ dẫn giữa chừng", steers, 10),
             ("Stage bị mở lại", reopened, 8), ("Check được miễn", waived, 8), ("Trạng thái bị ép", forced, 8), ("Run tốn hoặc lâu bất thường", heavy, 6),
         ]  # fmt: skip

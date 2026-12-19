@@ -685,6 +685,7 @@ class TestsBody(BaseModel):
     scope: str | None = None  # "changed" | "all"
     tests_catch_change: bool | None = None
     flaky_rerun: bool | None = None
+    merge_test: bool | None = None  # the test run on the merge result
 
 
 class TicketChecksBody(BaseModel):
@@ -694,6 +695,7 @@ class TicketChecksBody(BaseModel):
     repo_test: bool | None = None  # the check "repo:test"
     tests_catch_change: bool | None = None
     flaky_rerun: bool | None = None
+    merge_test: bool | None = None
 
 
 def _tests_setup(settings: Any) -> dict[str, Any]:

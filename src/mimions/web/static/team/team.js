@@ -1269,8 +1269,9 @@ async function pageTicketChecks(key) {
       ${flagSel("repo:test", "Chạy test ở bước Làm (repo:test)")}
       ${flagSel("tests_catch_change", "Check mutant (tests_catch_change)")}
       ${flagSel("flaky_rerun", "Check flaky (flaky_rerun, bước PR)")}
+      ${flagSel("merge_test", "Chạy test lúc merge")}
     </div>
-    <p class="hint">Chỉ áp cho ticket này, từ vòng kiểm tra kế tiếp. Check đang chạy dở không bị dừng. Lúc merge office vẫn chạy toàn bộ test một lần.</p>
+    <p class="hint">Chỉ áp cho ticket này, từ vòng kiểm tra kế tiếp. Check đang chạy dở không bị dừng.</p>
     <div><button class="btn primary" data-save-ticket-checks="${esc(key)}">Lưu</button></div>`);
   body.dataset.page = "ticket-checks";
 }
@@ -1652,7 +1653,8 @@ async function pageSetup() {
     <h3>Kiểm tra</h3>
     <div class="form"><label class="check"><input type="checkbox" data-test-scope ${s.tests?.scope === "all" ? "" : "checked"}> Chỉ chạy test liên quan tới thay đổi</label>
       <label class="check"><input type="checkbox" data-test-check="tests_catch_change" ${s.tests?.tests_catch_change ? "checked" : ""}> Check mutant (tests_catch_change): đặt code đã sửa về bản gốc rồi chạy lại test, test phải đỏ</label>
-      <label class="check"><input type="checkbox" data-test-check="flaky_rerun" ${s.tests?.flaky_rerun ? "checked" : ""}> Check flaky (flaky_rerun): chạy lại test ở bước PR để xem kết quả có ổn định không</label></div>
+      <label class="check"><input type="checkbox" data-test-check="flaky_rerun" ${s.tests?.flaky_rerun ? "checked" : ""}> Check flaky (flaky_rerun): chạy lại test ở bước PR để xem kết quả có ổn định không</label>
+      <label class="check"><input type="checkbox" data-test-check="merge_test" ${s.tests?.merge_test ? "checked" : ""}> Chạy toàn bộ test trên kết quả merge trước khi đưa vào nhánh chính (tắt: merge xong ngay, không test lại)</label></div>
     <p class="hint">Ba lựa chọn này là mặc định chung. Từng ticket đổi riêng được bằng nút "Kiểm tra" trên ticket.</p>
     <p class="hint">Bật (mặc định): mỗi vòng kiểm tra, office chỉ chạy các file test bị sửa và các file test có nhắc tới file code bị sửa, nên nhanh hơn nhiều. Office vẫn chạy toàn bộ khi thay đổi đụng file mà mọi test phụ thuộc (conftest.py, pyproject.toml, package.json…), khi không tìm ra test liên quan, và một lần lúc merge.
       Tắt: chạy toàn bộ test ở mọi vòng. Project dùng lệnh test không nhận danh sách file thì khai thêm <code>test_changed</code> có <code>{tests}</code> trong profile.</p>
@@ -1880,7 +1882,7 @@ document.addEventListener("click", (e) => {
   if (ds.saveTicketChecks !== undefined) return act(async () => {
     const pick = (n) => $(`[data-tc="${n}"]`).value;
     const flag = (n) => (pick(n) === "" ? null : pick(n) === "on");
-    await api(`/api/tickets/${ds.saveTicketChecks}/checks`, { method: "POST", body: { test_scope: pick("test_scope") || null, repo_test: flag("repo:test"), tests_catch_change: flag("tests_catch_change"), flaky_rerun: flag("flaky_rerun") } });
+    await api(`/api/tickets/${ds.saveTicketChecks}/checks`, { method: "POST", body: { test_scope: pick("test_scope") || null, repo_test: flag("repo:test"), tests_catch_change: flag("tests_catch_change"), flaky_rerun: flag("flaky_rerun"), merge_test: flag("merge_test") } });
     $("#overlay").hidden = true;
     toast("Đã lưu; áp dụng từ vòng kiểm tra kế tiếp của ticket");
     await refresh(ds.saveTicketChecks);

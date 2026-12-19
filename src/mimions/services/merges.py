@@ -23,6 +23,7 @@ from mimions.domain.stage import StageOutcome
 from mimions.domain.work import Project, ProjectAccess, Ticket
 from mimions.engine.workspace import branch_name
 from mimions.proctree import kill_tree
+from mimions.services import test_scope
 from mimions.services.atlassian import has_code_host
 from mimions.services.checks import IDENTITY, command_list, merge_failure, project_env
 
@@ -242,7 +243,10 @@ class MergeService:
                                       detail={"by": by, "reason": reason[:1000]})
             raise
         branch, main, commit = result["branch"], result["main"], result["commit"]
-        tested = f"test `{result['tested']}` pass trên kết quả merge" if result["tested"] else "không có lệnh test, kết quả merge chưa được test"
+        if result.get("test_off"):
+            tested = f"không chạy test trên kết quả merge ({result['test_off']})"
+        else:
+            tested = f"test `{result['tested']}` pass trên kết quả merge" if result["tested"] else "không có lệnh test, kết quả merge chưa được test"
         try:
             await office.tickets.add_comment(root.id, f"Đã merge {branch} vào {main} ({commit}) bởi {await self._name(by)}; {tested}.",
                                              author_kind="system", author_id=None)
@@ -278,7 +282,8 @@ class MergeService:
                     raise MergeError(f"Merge bị {why}. Cần xử lý trên nhánh {branch} rồi merge lại.")
                 raise MergeError(f"Merge {branch} vào {main} {why}.")
             sha = (await _git(scratch, "rev-parse", "HEAD"))[1].strip()
-            tested = await self._test(project, scratch)
+            skip = test_scope.check_off(office.settings, root, "merge_test")
+            tested = None if skip else await self._test(project, scratch)
             if await office.runs.for_tree_running(root.id):
                 raise MergeError("Có nhân viên vừa bắt đầu làm trên nhánh này; merge lại sau")
             if (await _git(repo, "rev-parse", f"refs/heads/{main}"))[1].strip() != m0:
@@ -289,7 +294,7 @@ class MergeService:
                 raise MergeError(f"Không fast-forward được {main} tới commit merge:\n{out[-500:]}")
         finally:
             await _drop_worktree(repo, scratch)
-        return {"merged": True, "commit": sha[:7], "sha": sha, "branch": branch, "main": main, "tested": tested}
+        return {"merged": True, "commit": sha[:7], "sha": sha, "branch": branch, "main": main, "tested": tested, "test_off": skip}
 
     async def _test(self, project: Project, cwd: Path) -> str | None:
         """Run the project's test command on the merge result: profile "test" (the old `test_command` is read as

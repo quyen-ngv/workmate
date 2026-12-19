@@ -48,7 +48,8 @@ class Plan:
 
 # test checks the office settings or one ticket can turn off. repo:test off = the owner takes the merge's test run
 # (the whole suite on the merge result) as the only one for that ticket
-OPTIONAL = ("repo:test", "tests_catch_change", "flaky_rerun")
+# merge_test is not a stage check: the test run on the merge result, before main moves (services/merges.py)
+OPTIONAL = ("repo:test", "tests_catch_change", "flaky_rerun", "merge_test")
 
 
 def ticket_options(ticket: Any) -> dict[str, Any]:

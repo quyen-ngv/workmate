@@ -335,6 +335,16 @@ def _describe(tool: str, args: dict[str, Any]) -> Activity | None:
         return Activity(kind="office", title=f"Viết tài liệu `{args.get('key')}`", fields={"key": args.get("key")})
     if tool == "stage_complete":
         return Activity(kind="stage", title="Nộp giai đoạn để kiểm tra", fields={})
+    if tool == "StructuredOutput" and isinstance(args.get("findings"), list):
+        # the reviewer's answer: shown by what it found, not by the name of the tool (it looked empty)
+        new = [f for f in args["findings"] if isinstance(f, dict)]
+        sev = ", ".join(f"{n} {s}" for s in ("high", "medium", "low") if (n := sum(1 for f in new if f.get("severity") == s)))
+        prev = [f for f in args.get("previous") or [] if isinstance(f, dict)]
+        fixed = sum(1 for f in prev if f.get("status") == "resolved")
+        parts = [f"{len(new)} lỗi mới" + (f" ({sev})" if sev else "")]
+        if prev:
+            parts.append(f"{fixed}/{len(prev)} lỗi cũ đã sửa")
+        return Activity(kind="office", title="Kết quả review: " + " · ".join(parts), fields={"tool": tool, "findings": len(new)})
     if tool == "stage_reopen":
         return Activity(kind="stage", title=f"Quay lại giai đoạn {args.get('stage')}", fields={"to": args.get("stage")})
     from mimions.core.activity import describe_tool

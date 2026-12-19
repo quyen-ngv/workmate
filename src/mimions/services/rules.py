@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from mimions.app import Office
 
 FILES_TTL = 600  # seconds: how long a project's file list is kept for language rules
-GUIDELINE_BUDGET = 10000  # characters of guideline text in a prompt; the rest is listed for rule_search
+GUIDELINE_BUDGET = 14000  # characters of guideline text in a prompt; the rest is listed for rule_search
 CONVENTION_FILES = ("CLAUDE.md", "AGENTS.md", ".github/copilot-instructions.md")
 URL_HOST = re.compile(r"https?://([^/\s:\"']+)", re.IGNORECASE)
 

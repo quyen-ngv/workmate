@@ -1361,7 +1361,7 @@ async function pageRule(id, edit = false) {
       <label>Bước (any, hoặc understand,plan,build,pr,close)<input data-re="stage" value="${esc(r.stage)}"></label>
       ${guide ? `<label>Chỉ áp cho repo có file (vd. *.py, *.java; để trống = mọi repo)<input data-re="paths" value="${esc(rulePaths(r))}"></label>` : ""}
     </div>
-    ${guide ? `<label>Nội dung (AI đọc tối đa 1.600 ký tự đầu)<textarea data-re="body" rows="20">${esc(r.body || "")}</textarea></label>`
+    ${guide ? `<label>Nội dung (AI đọc tối đa 2.200 ký tự đầu)<textarea data-re="body" rows="20">${esc(r.body || "")}</textarea></label>`
       : `<label>Spec JSON<textarea data-re="spec" rows="12">${esc(JSON.stringify(r.spec, null, 2))}</textarea></label>`}
     <div>${back} <button class="btn primary" data-rule-save="${esc(r.id)}" data-rule-kind="${esc(r.kind)}">Lưu bản mới</button></div>`);
 }

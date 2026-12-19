@@ -2311,7 +2311,13 @@ document.addEventListener("change", (e) => {
     toast(`Test mỗi vòng: ${e.target.selectedOptions[0].textContent}`);
   });
   if (e.target.dataset?.roundLimit !== undefined) act(async () => {
-    const r = await api("/api/setup/tests", { method: "POST", body: { round_limit: Number(e.target.value) } });
+    const limit = Number(e.target.value);
+    if (e.target.value.trim() === "" || !Number.isInteger(limit) || limit < 0) {
+      // an emptied box must not turn the limit off: 0 (no limit) is only saved when typed
+      toast("Nhập số nguyên ≥ 0 (0 = không giới hạn); chưa lưu gì");
+      return pageSetup();
+    }
+    const r = await api("/api/setup/tests", { method: "POST", body: { round_limit: limit } });
     toast(`Số vòng sửa check tối đa: ${roundLimitText(r.round_limit)} (mặc định chung)`);
   });
   const id = e.target.dataset?.permMode;

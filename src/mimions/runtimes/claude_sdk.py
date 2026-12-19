@@ -69,6 +69,7 @@ class _TurnState:
     assistant_error: str | None = None
     model: str = ""
     session_id: str | None = None
+    seen_usage: dict[str, dict[str, int]] = field(default_factory=dict)  # message_id → tokens already sent (AO-16)
 
 
 @dataclass
@@ -199,6 +200,8 @@ class ClaudeSdkRuntime:
                         await sink("thinking", {"text": block.thinking[:THINKING_LIMIT], "subagent": msg.parent_tool_use_id is not None})
                     elif isinstance(block, ToolUseBlock):
                         await sink("tool_use", {"tool": block.name, "input": block.input, "id": block.id})
+                if (grown := _usage_growth(msg, state.seen_usage)) is not None:
+                    await sink("usage", grown)
             elif isinstance(msg, UserMessage) and isinstance(msg.content, list):
                 for block in msg.content:
                     if isinstance(block, ToolResultBlock):
@@ -403,6 +406,22 @@ def _main_model(model_usage: dict[str, Any] | None) -> str:
         return int(entry.get("outputTokens") or 0) if isinstance(entry, dict) else 0
 
     return max(model_usage, key=output) if model_usage else ""
+
+
+USAGE_KEYS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+
+
+def _usage_growth(msg: AssistantMessage, seen: dict[str, dict[str, int]]) -> dict[str, int] | None:
+    """The tokens a message adds to the turn while it runs (AO-16 BR-5). The CLI sends one message per content block,
+    each with the usage of the whole API message so far: count a message_id once, then only what it grew by.
+    A subagent's messages are left out, as the turn's final usage leaves them out."""
+    if msg.parent_tool_use_id is not None or not msg.message_id or not msg.usage:
+        return None
+    now = Usage.from_sdk(msg.usage).model_dump(include=set(USAGE_KEYS))
+    before = seen.get(msg.message_id) or {}
+    grown = {k: max(0, now[k] - before.get(k, 0)) for k in USAGE_KEYS}
+    seen[msg.message_id] = {k: max(now[k], before.get(k, 0)) for k in USAGE_KEYS}
+    return grown if any(grown.values()) else None
 
 
 def _to_turn_result(

@@ -1073,6 +1073,10 @@ class StageService:
             if last and last[0].status.value == "failed":
                 status = StageStatus.FAILED
         steps = srun.steps if srun else []
+        usage = dict(srun.usage) if srun else {}
+        if running:  # the tokens of the turn going now, before its end adds them to the stage (AO-16)
+            for key, n in (await office.runs.live_usage(ticket.id)).items():
+                usage[key] = int(usage.get(key) or 0) + n
         return {
             "ticket": ticket.key,
             "title": ticket.title,
@@ -1089,7 +1093,7 @@ class StageService:
             "attempt": srun.attempt if srun else 0,
             "steps": [s.model_dump() for s in steps],
             "steps_done": sum(1 for s in steps if s.done),
-            "usage": srun.usage if srun else {},
+            "usage": usage,
             "paused": ticket.paused,
             "jira_key": ticket.jira_key,
             "pr_url": ticket.pr_url,

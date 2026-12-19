@@ -2,6 +2,7 @@
 // panel with Files / Changes / Dossier / Nguồn / Rules / Access. Everything is live through the office's WebSocket.
 
 import { mountIde } from "./ide.js";
+import { addUsage, lineText, nextWaiting, nowText, waitView, waitingOf } from "./live.js";
 
 const HEADERS = { "X-Requested-With": "mimions", "Content-Type": "application/json" };
 const ICON = {
@@ -338,6 +339,21 @@ function closedSection(kind, count) {
         ${box.has_more && !box.loading ? `<button class="btn small closed-more" data-closed-more="${kind}">Xem thêm</button>` : ""}` : ""}`;
 }
 
+// A working ticket's dot turns to the warning colour while its run waits too long for a tool (tickNow, AO-16 AC-2).
+function dotWait(t) {
+  return t.status === "working" && t.waiting ? t.waiting : null;
+}
+
+function dotWarn(t) {
+  const wait = dotWait(t);
+  return wait && waitView(wait.tool, wait.since).level === "warn" ? " warn" : "";
+}
+
+function dotWaitAttrs(t) {
+  const wait = dotWait(t);
+  return wait ? ` data-wait-tool="${esc(wait.tool)}" data-wait-since="${esc(wait.since)}"` : "";
+}
+
 function renderSidebar() {
   const { tickets, needs_you, closed_count } = state.board;
   const closedSections = closedSection("done", state.board.done_count) + closedSection("cancelled", state.board.cancelled_count);
@@ -359,9 +375,9 @@ function renderSidebar() {
       <div class="side-title">Việc <button data-new title="Việc mới">+</button></div>
       ${tickets.map((t) => `
           <button class="tk ${state.focus === t.ticket ? "on" : ""}" data-open="${esc(t.ticket)}" title="${esc(t.title)}">
-            <span class="dot ${esc(t.status)}" title="${esc(dotTitle(t))}"></span>
+            <span class="dot ${esc(t.status)}${dotWarn(t)}" title="${esc(dotTitle(t))}"${dotWaitAttrs(t)}></span>
             <span class="col"><span class="name">${esc(t.title)}</span>
-              <span class="sub">${esc(t.ticket)} · ${esc(t.stage_title)}${t.waiting_for ? " · " + esc(t.status_label) : t.activity ? " · " + esc(t.activity.title) : ""}</span></span>
+              <span class="sub">${esc(t.ticket)} · ${esc(t.stage_title)}${t.waiting_for ? " · " + esc(t.status_label) : t.doing ? " · " + esc(t.doing) : ""}</span></span>
             ${t.needs_viewer ? `<span class="badge">Cần bạn</span>` : `<span class="meta">${ago(t.activity?.at || t.updated_at)}</span>`}
           </button>`).join("") || (closed_count ? `<div class="empty">Không có việc đang làm.</div>` : `<div class="empty">Chưa có việc. Bấm + để giao việc cho AI.</div>`)}
       ${backlogSection}
@@ -548,7 +564,7 @@ function renderTimeline(items) {
     const id = a.run && a.seq ? `${a.run}:${a.call_id || a.seq}` : "";
     const view = id ? state.views[id] : null;
     if (view?.open && view.seq !== a.seq) loadView(id, a.run, a.seq);  // the call ended since: show its result too
-    return `<div class="ev ${cls} ${id ? "viewable" : ""} ${view?.open ? "open" : ""}" ${id ? `data-view="${esc(id)}" data-run="${esc(a.run)}" data-seq="${a.seq}"` : ""}><span class="ic">${a.status === "running" ? "◌" : ICON[a.kind] || "·"}</span><span class="tx">${esc(a.title)}</span></div>${view?.open ? viewBlock(view) : ""}`;
+    return `<div class="ev ${cls} ${id ? "viewable" : ""} ${view?.open ? "open" : ""}" ${id ? `data-view="${esc(id)}" data-run="${esc(a.run)}" data-seq="${a.seq}"` : ""}><span class="ic">${a.status === "running" ? "◌" : ICON[a.kind] || "·"}</span><span class="tx">${esc(lineText(a))}</span></div>${view?.open ? viewBlock(view) : ""}`;
   }
 }
 
@@ -586,34 +602,48 @@ function viewBlock(view) {
 
 // While a run is going, the last line of the activity always says what is happening now and for how long: the
 // tool or office check that is running, or the AI thinking since its last step. The seconds tick on the page
-// (tickNow), so a long test run or a quiet model never looks like a frozen ticket (AO-19).
-const QUIET_WARN_S = 180;
+// (tickNow), so a long test run or a quiet model never looks like a frozen ticket (AO-19). A tool without a result
+// for over 60 s says so ("đang chờ Grep · 61s"), in the warning colour after 180 s (AO-16).
 function nowLine(key) {
   const run = (state.details[key]?.detail.runs || [])[0];
   if (!run || run.status !== "running") return "";
   const acts = timeline(key).filter((a) => a.kind !== "comment");
   const busy = [...acts].reverse().find((a) => a.status === "running");
   const last = acts[acts.length - 1];
-  const since = busy?.at || last?.at || run.started_at || "";
-  const what = busy ? busy.title : last ? "AI đang nghĩ / chuẩn bị bước tiếp theo" : "Đang khởi động AI";
-  return `<div class="ev now ${busy ? "busy" : "quiet"}" data-now-since="${esc(since)}" data-now-busy="${busy ? 1 : 0}">
-    <span class="ic spin">◌</span><span class="tx">${esc(what)} · <b data-now-elapsed>${esc(elapsedText(since))}</b><span data-now-warn></span></span></div>`;
+  const wait = waitingOf(acts);
+  const line = {
+    what: busy ? busy.title : last ? "AI đang nghĩ / chuẩn bị bước tiếp theo" : "Đang khởi động AI",
+    since: busy?.at || last?.at || run.started_at || "", busy: Boolean(busy), waitTool: wait?.tool || "", waitSince: wait?.since || "",
+  };
+  const shown = nowText(line);
+  return `<div class="ev now ${busy ? "busy" : "quiet"}${shown.warn ? " warn" : ""}" data-now="${esc(JSON.stringify(line))}">
+    <span class="ic spin">◌</span><span class="tx">${esc(shown.text)}</span></div>`;
 }
 
-function elapsedText(since) {
-  const s = Math.max(0, Math.round((Date.now() - (Date.parse(since) || Date.now())) / 1000));
-  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
+// The wait of a running ticket's turn for its header chip (AO-16 AC-1): from its timeline, like the last line.
+function paneWait(key) {
+  const run = (state.details[key]?.detail.runs || [])[0];
+  return run?.status === "running" ? waitingOf(timeline(key).filter((a) => a.kind !== "comment")) : null;
+}
+
+// The chip after the status in the header: "đang chờ Grep · 61s" once the turn waits over 60 s (tickNow shows it).
+function waitChip(wait) {
+  if (!wait) return "";
+  const shown = waitView(wait.tool, wait.since);
+  return `<span class="chip wait${shown.level === "warn" ? " warn" : ""}" data-wait-chip data-wait-tool="${esc(wait.tool)}" data-wait-since="${esc(wait.since)}" ${shown.text ? "" : "hidden"}>${esc(shown.text)}</span>`;
 }
 
 function tickNow() {
-  for (const el of document.querySelectorAll("[data-now-since]")) {
-    const since = el.dataset.nowSince;
-    const out = el.querySelector("[data-now-elapsed]");
-    if (out) out.textContent = elapsedText(since);
-    const quiet = el.dataset.nowBusy !== "1" && (Date.now() - (Date.parse(since) || Date.now())) / 1000 > QUIET_WARN_S;
-    el.classList.toggle("warn", quiet);
-    const warn = el.querySelector("[data-now-warn]");
-    if (warn) warn.textContent = quiet ? " · lâu không có hoạt động mới, có thể đang kẹt" : "";
+  for (const el of document.querySelectorAll("[data-now]")) {
+    const shown = nowText(JSON.parse(el.dataset.now));
+    el.classList.toggle("warn", shown.warn);
+    el.querySelector(".tx").textContent = shown.text;
+  }
+  // the header chip and the sidebar dot of a ticket whose turn waits for a tool
+  for (const el of document.querySelectorAll("[data-wait-tool]")) {
+    const wait = waitView(el.dataset.waitTool, el.dataset.waitSince);
+    el.classList.toggle("warn", wait.level === "warn");
+    if (el.hasAttribute("data-wait-chip")) { el.hidden = !wait.text; el.textContent = wait.text; }
   }
 }
 
@@ -1040,7 +1070,7 @@ function renderPane(key) {
       <div class="pane-title"><span class="key">${esc(t.key)}</span><span class="title">${esc(t.title)}</span>
         <button class="btn small" data-ide-open="ticket:${esc(t.key)}" title="Mở thư mục làm việc của ticket: xem, sửa, xem thay đổi">💻 Code</button>
         ${closed ? `<span class="chip ${esc(t.status)}">${t.status === "cancelled" ? "Đã huỷ" : "Đã xong"} · ${esc(st.stage_title || "")}</span>`
-          : `<span class="chip ${esc(st.status)}">${esc(st.stage_title || "")} · ${esc(st.waiting_for ? st.status_label : STATUS_LABEL[st.status] || st.status || "")}</span>`}</div>
+          : `<span class="chip ${esc(st.status)}">${esc(st.stage_title || "")} · ${esc(st.waiting_for ? st.status_label : STATUS_LABEL[st.status] || st.status || "")}</span>${waitChip(paneWait(key))}`}</div>
       <div class="stepper">${stages.map((s, i) => `<span class="${i === idx ? "cur" : i < idx ? "past" : ""}">${esc(s.id)}${s.gate ? ' <b class="gate">✋</b>' : ""}</span>`).join("→")}</div>
       <div class="pane-meta">
         ${st.who?.length ? `<span>chờ ${esc(st.who.join(", "))}</span>` : ""}
@@ -2282,7 +2312,17 @@ function connect() {
       act(async () => { await loadChat(); renderChat(); renderSidebar(); });
       return;
     }
+    if (kind === "run.usage") {
+      const key = state.runTicket[data.run_id] || keyOfTicketId(data.ticket_id);
+      const st = key && !data.purpose ? state.details[key]?.stage?.status : null;
+      if (st) { st.usage = addUsage(st.usage, data.delta); if (paneKeys().includes(key)) renderPane(key); }
+      return;
+    }
     if (kind === "run.event" && data.activity) {
+      // the sidebar dot follows the tool its run waits for between two loads of the board (AO-16 AC-5)
+      const item = state.board.tickets.find((t) => t.run_id === data.run_id);
+      const waiting = item ? nextWaiting(item.waiting, data.activity, data.at) : null;
+      if (item && waiting !== item.waiting) { item.waiting = waiting; renderSidebar(); }
       const key = state.runTicket[data.run_id];
       if (key) {
         (state.acts[data.run_id] ||= []).push({ seq: data.seq, at: data.at, ...data.activity });

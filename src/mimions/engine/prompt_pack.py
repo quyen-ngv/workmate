@@ -23,7 +23,7 @@ from mimions.domain.org import Actor
 from mimions.domain.run import WakeRequest
 from mimions.domain.stage import StageDef, StageRun, StageTemplate
 from mimions.domain.work import Comment, Interaction, InteractionKind, Ticket
-from mimions.engine.context import active_first, skill_line
+from mimions.engine.context import active_first, skill_line, thinking_line
 
 DOSSIER_LIMIT = 12_000
 RULES_LIMIT = 8_000
@@ -363,7 +363,7 @@ def build(
     parts["base"] = "\n\n".join(
         [
             f"You are {actor.name}, AI Engineer{team}.",
-            f"Use {language} for everything people read: questions, comments, documents, the dossier.",
+            f"Use {language} for everything people read: questions, comments, documents, the dossier. " + thinking_line(language),
             _base(stage),
         ]
     )

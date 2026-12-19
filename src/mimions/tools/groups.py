@@ -43,7 +43,7 @@ ALWAYS = "stage"
 _PR = ["pr_create", "pr_comments", "pr_reply", "pr_link"]
 _AUTOMATION = ["automation_save", "automation_list", "automation_run", "automation_stop"]
 _LIVE = ["redis_scan", "redis_get", "kafka_peek", "mq_queues", "mq_peek", "scenario_record", "scenario_load"]
-_BEFORE_CODE = [*_PR, *_AUTOMATION, "ui_screenshot", "scenario_record", "review_reply"]
+_BEFORE_CODE = [*_PR, *_AUTOMATION, "ui_screenshot", "scenario_record", "review_reply", "test_related"]
 # The flows that write code: no pull request before there is code; no new tickets or tracker searches while coding; no
 # poking at live systems once the work is a pull request. Other flows (automation, research, doc) get every tool.
 _CODE_FLOW = {

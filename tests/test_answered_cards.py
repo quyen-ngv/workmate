@@ -153,7 +153,9 @@ def card(page: Page, id_: str):
 
 
 async def top(page: Page, id_: str) -> float:
-    return await card(page, id_).evaluate("c => c.getBoundingClientRect().top")
+    """The card's top on screen, found and measured in one step (a re-render in between would detach it)."""
+    await card(page, id_).wait_for()
+    return await page.evaluate("id => document.querySelector(`[data-card=\"${id}\"]`).getBoundingClientRect().top", id_)
 
 
 async def reloaded(page: Page, office: FakeOffice, loads: int) -> None:
@@ -231,6 +233,19 @@ async def test_ac2_loi_mang_roi_bam_lai_lan_hai_thi_the_da_tra_loi(browser):
     await answer.click()
 
     await expect(card(page, "q1").locator(".card-done")).to_have_text("✓ Đã trả lời: Giữ AO-15 · Owner")
+
+
+@pytest.mark.parametrize(("item", "button"), [(waive_check("w1"), "Đồng ý miễn"), (round_limit("r1"), "Cho thêm vòng")])
+async def test_ac2_post_loi_ghi_chu_da_go_van_con_trong_the(browser, item, button):
+    office = FakeOffice([item])
+    office.fail = [(500, "office busy")]
+    page = await open_page(browser, office)
+    await card(page, item["id"]).locator("textarea").fill("Chỉ miễn lần này vì chưa có UI")
+
+    await card(page, item["id"]).get_by_role("button", name=button).click()
+
+    await expect(card(page, item["id"]).locator(".card-error")).to_have_text("⚠ office busy")
+    await expect(card(page, item["id"]).locator("textarea")).to_have_value("Chỉ miễn lần này vì chưa có UI")
 
 
 # ---- AC-3: every kind of card answered through /answer -----------------------------------------------------------

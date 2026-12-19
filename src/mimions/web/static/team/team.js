@@ -991,7 +991,7 @@ function card(item, key) {
     const failed = (p.failed || []).map((c) => `<li>❌ ${esc(c.id)}: ${esc(c.summary)}</li>`).join("");
     return `<div class="card" data-card="${esc(item.id)}"><div class="who">⚠️ AI xin miễn check <b>${esc(p.check)}</b> (${esc(p.stage_title)}) — ai cũng duyệt được</div>
       <div class="q">${esc(p.reason)}</div>${failed ? `<ul>${failed}</ul>` : ""}
-      <div class="composer inline"><textarea placeholder="Ghi chú khi đồng ý / không đồng ý…" data-text></textarea></div>
+      <div class="composer inline"><textarea placeholder="Ghi chú khi đồng ý / không đồng ý…" data-text data-d="note">${esc(cardDraft(item.id, key).note)}</textarea></div>
       <div class="opts"><button class="btn good" data-approve="1">Đồng ý miễn</button><button class="btn bad" data-approve="0">Không, sửa đi</button></div></div>`;
   }
   if (item.kind === "round_limit") {
@@ -999,7 +999,7 @@ function card(item, key) {
       ${r.summary ? `<div class="reply">AI ghi: ${esc(r.summary)}</div>` : ""}</li>`).join("");
     return `<div class="card" data-card="${esc(item.id)}"><div class="who">⛔ AI đã sửa check hết ${esc(p.limit)} vòng ở ${esc(p.stage_title)} mà vẫn fail — ai cũng trả lời được</div>
       <ul>${rounds}</ul>
-      <div class="composer inline"><textarea placeholder="Ghi chú cho AI khi cho thêm vòng (không bắt buộc)…" data-text></textarea></div>
+      <div class="composer inline"><textarea placeholder="Ghi chú cho AI khi cho thêm vòng (không bắt buộc)…" data-text data-d="note">${esc(cardDraft(item.id, key).note)}</textarea></div>
       <div class="opts"><button class="btn good" data-approve="1" title="Số vòng về 0, AI chạy tiếp và đọc ghi chú">Cho thêm vòng</button>
         <button class="btn bad" data-approve="0" title="Đóng thẻ, ticket ở lại chờ người, AI không chạy lại">Tôi tự xử lý</button></div></div>`;
   }

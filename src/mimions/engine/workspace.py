@@ -11,13 +11,12 @@ import asyncio
 import os
 import re
 import sys
-import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from mimions.domain.org import Position, WorkspaceKind
-from mimions.domain.work import Project, ProjectAccess, Ticket
+from mimions.domain.work import Project, ProjectAccess, Ticket, branch_name
 from mimions.security.shell import TICKET_TMP
 
 
@@ -207,16 +206,6 @@ async def changes(workspace: Path, base: str) -> dict:
             files.append({"path": path.strip(), "added": 0, "removed": 0, "untracked": True})
     _code, diff = await _git(workspace, "-c", "core.safecrlf=false", "diff", "--no-color", start, check=False)
     return {"git": True, "branch": branch.strip(), "base": base, "files": files, "diff": diff[:200_000], "truncated": len(diff) > 200_000}
-
-
-def branch_name(root: Ticket) -> str:
-    return f"t/{root.key.lower()}-{_slug(root.title)}"
-
-
-def _slug(text: str, limit: int = 24) -> str:
-    ascii_text = unicodedata.normalize("NFD", text.lower().replace("đ", "d")).encode("ascii", "ignore").decode()
-    slug = re.sub(r"[^a-z0-9]+", "-", ascii_text).strip("-")
-    return slug[:limit].rstrip("-") or "work"
 
 
 async def _git(repo: Path, *args: str, check: bool = True) -> tuple[int, str]:

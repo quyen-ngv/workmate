@@ -20,8 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from mimions.domain.errors import Conflict, OfficeError
 from mimions.domain.stage import StageOutcome
-from mimions.domain.work import Project, ProjectAccess, Ticket
-from mimions.engine.workspace import branch_name
+from mimions.domain.work import Project, ProjectAccess, Ticket, branch_name
 from mimions.proctree import kill_tree
 from mimions.services import test_scope
 from mimions.services.atlassian import has_code_host

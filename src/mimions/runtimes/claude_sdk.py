@@ -42,7 +42,7 @@ from .base import EventSink, GateDecision, RuntimeCaps, ToolGate, TurnSpec
 log = logging.getLogger(__name__)
 THINKING_LIMIT = 6000
 MAX_MESSAGE_BYTES = 32 * 1024 * 1024  # the SDK default (1 MB) is too small for large file reads
-RESULT_PREVIEW = 400
+RESULT_PREVIEW = 4000  # what a person opens under an activity line: enough of a command's output to read it
 # Windows caps a whole command line at 32,767 characters; the prompt shares it with every other argument.
 PROMPT_ARG_LIMIT = 8000
 

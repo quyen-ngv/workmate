@@ -32,6 +32,7 @@ const state = {
   // A label for the history, not authentication: anyone may approve anything, and who did is recorded.
   me: localStorage.getItem("mimions.name") || "user",
   acts: {}, // run id → activities
+  views: {}, // "run:call" → the opened view under an activity line
   runTicket: {}, // run id → ticket key
 };
 
@@ -468,6 +469,7 @@ function timeline(key) {
   for (const run of runs) {
     const byCall = new Map();
     for (const a of state.acts[run.id] || []) {
+      a.run = run.id;
       if (a.call_id && byCall.has(a.call_id)) items[byCall.get(a.call_id)] = a; // the call ended: replace "running"
       else { if (a.call_id) byCall.set(a.call_id, items.length); items.push(a); }
     }
@@ -520,8 +522,44 @@ function renderTimeline(items) {
       return `<div class="ev comment ${esc(a.by)}"><span class="ic">${COMMENT_ICON[a.by] || "💬"}</span><span class="tx"><span class="when">${esc(fmtTime(a.at))}${who ? ` · ${esc(who)}` : ""}</span> ${esc(a.title)}</span></div>`;
     }
     const cls = [a.kind, a.status === "running" ? "running" : "", a.status === "error" ? "error" : ""].join(" ");
-    return `<div class="ev ${cls}"><span class="ic">${a.status === "running" ? "◌" : ICON[a.kind] || "·"}</span><span class="tx">${esc(a.title)}</span></div>`;
+    // a line opens on a click: the whole command, edit or text behind it, and what came back
+    const id = a.run && a.seq ? `${a.run}:${a.call_id || a.seq}` : "";
+    const view = id ? state.views[id] : null;
+    if (view?.open && view.seq !== a.seq) loadView(id, a.run, a.seq);  // the call ended since: show its result too
+    return `<div class="ev ${cls} ${id ? "viewable" : ""} ${view?.open ? "open" : ""}" ${id ? `data-view="${esc(id)}" data-run="${esc(a.run)}" data-seq="${a.seq}"` : ""}><span class="ic">${a.status === "running" ? "◌" : ICON[a.kind] || "·"}</span><span class="tx">${esc(a.title)}</span></div>${view?.open ? viewBlock(view) : ""}`;
   }
+}
+
+// The view under an activity line (a click on the line opens it): the full input of the tool call and its result.
+function loadView(id, run, seq) {
+  const view = (state.views[id] ||= { open: true });
+  if (view.loading === seq) return;
+  view.loading = seq;
+  api(`/api/runs/${run}/events/${seq}/view`).then((data) => { Object.assign(view, { data, seq, error: "" }); }, (e) => { Object.assign(view, { seq, error: e.message }); })
+    .finally(() => { view.loading = 0; renderPanes(); });
+}
+
+function viewBlock(view) {
+  if (view.error) return `<div class="ev-view"><div class="v-note">${esc(view.error)}</div></div>`;
+  const d = view.data;
+  if (!d) return `<div class="ev-view"><div class="v-note">Đang tải…</div></div>`;
+  const pre = (text, cls = "") => `<pre class="${cls}">${esc(text)}</pre>`;
+  if (d.kind !== "call") {
+    const p = d.payload || {};
+    const text = p.text ?? p.summary ?? JSON.stringify(p, null, 2);
+    return `<div class="ev-view">${pre(String(text))}</div>`;
+  }
+  const inp = d.input || {};
+  const parts = [`<div class="v-head">${esc(d.tool || "")}${inp.description ? " · " + esc(inp.description) : ""}</div>`];
+  if (typeof inp.command === "string") parts.push(pre("$ " + inp.command, "cmd"));
+  else if (inp.old_string !== undefined || inp.new_string !== undefined) {
+    const lines = (text, sign) => String(text || "").split("\n").map((l) => `<span class="${sign === "-" ? "del" : "add"}">${esc(sign + " " + l)}</span>`).join("\n");
+    parts.push(`<div class="v-note">${esc(inp.file_path || "")}</div><pre class="diff">${lines(inp.old_string, "-")}\n${lines(inp.new_string, "+")}</pre>`);
+  } else if (typeof inp.content === "string" && inp.file_path) parts.push(`<div class="v-note">${esc(inp.file_path)}</div>` + pre(inp.content));
+  else parts.push(pre(JSON.stringify(inp, null, 2)));
+  if (d.done) parts.push(`<div class="v-head">${d.error ? "Lỗi" : "Kết quả"}</div>` + pre(d.result || "(không có nội dung)", d.error ? "err" : ""));
+  else parts.push(`<div class="v-note">Đang chạy, chưa có kết quả…</div>`);
+  return `<div class="ev-view">${parts.join("")}</div>`;
 }
 
 // While a run is going, the last line of the activity always says what is happening now and for how long: the
@@ -1693,7 +1731,7 @@ function openTicket(key) {
 }
 
 document.addEventListener("click", (e) => {
-  const t = e.target.closest("[data-close], button, a, [data-group]");
+  const t = e.target.closest("[data-close], button, a, [data-group], [data-view]");
   if (!t) return;
   const ds = t.dataset;
   if (ds.open) { e.preventDefault(); $("#overlay").hidden = true; openTicket(ds.open); return; }
@@ -1742,6 +1780,15 @@ document.addEventListener("click", (e) => {
   }
   if (ds.side) { state.side = state.side === ds.side ? "" : ds.side; save(); renderTabs(); renderSide(); return; }
   if (t.hasAttribute("data-group")) { t.classList.toggle("open"); return; }
+  if (ds.view) {
+    if (String(getSelection())) return;  // selecting text in a line is not a click on it
+    const view = state.views[ds.view];
+    if (view?.open) { view.open = false; renderPanes(); return; }
+    if (view) view.open = true;
+    loadView(ds.view, ds.run, Number(ds.seq));
+    renderPanes();
+    return;
+  }
   if (ds.closeSheet !== undefined) { closeSheet(); return; }
   if (ds.new !== undefined) return act(pageNewTask);
   if (ds.me !== undefined) {  // the name this browser acts as: optional, kept in this browser only
@@ -2109,6 +2156,9 @@ function keyOfTicketId(id) {
   return state.open.find((key) => ticketInfo(key)?.id === id || state.details[key]?.detail.ticket.id === id);
 }
 
+let wsDropped = false;
+const caughtUp = new Set();  // runs the page already reloaded a ticket for
+
 function connect() {
   const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/ws`);
   ws.onmessage = (msg) => {
@@ -2148,6 +2198,13 @@ function connect() {
       if (key) {
         (state.acts[data.run_id] ||= []).push({ seq: data.seq, at: data.at, ...data.activity });
         if (paneKeys().includes(key)) renderPane(key);
+        // the AI is working but the page still says queued / waiting (its "started" was missed): load the ticket again
+        if (state.details[key] && state.details[key].stage?.status !== "working" && !caughtUp.has(data.run_id)) { caughtUp.add(data.run_id); soon(key); }
+      } else if (!caughtUp.has(data.run_id)) {
+        // a run this page never heard of (it started while the page was not connected): load the open tickets again
+        caughtUp.add(data.run_id);
+        for (const k of state.open) refreshing.add(k);
+        soon(null);
       }
       return;
     }
@@ -2168,7 +2225,12 @@ function connect() {
       soon(id ? keyOfTicketId(id) : null);
     }
   };
-  ws.onclose = () => setTimeout(connect, 2000);
+  ws.onopen = () => {
+    // connected again after the office restarted or the network dropped: what happened meanwhile was not heard
+    if (wsDropped) { for (const k of state.open) refreshing.add(k); soon(null); }
+    wsDropped = false;
+  };
+  ws.onclose = () => { wsDropped = true; setTimeout(connect, 2000); };
 }
 
 // Selects and text fields that act on change.

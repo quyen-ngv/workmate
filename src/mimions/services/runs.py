@@ -15,6 +15,7 @@ from mimions.security.redact import Redactor
 from mimions.store import Database
 
 EVENT_TEXT_LIMIT = 8000
+LIVE_KEYS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
 
 
 class RunService:
@@ -206,7 +207,11 @@ class RunService:
         return row["started_at"] if row else None
 
     async def event(self, run_id: str, kind: str, payload: dict[str, Any]) -> dict[str, Any] | None:
-        """Store one run event with its per-run sequence number and its normalized activity line (if any)."""
+        """Store one run event with its per-run sequence number and its normalized activity line (if any).
+        `usage` (the tokens of one message while the run goes) is no event: it adds up on the run instead."""
+        if kind == "usage":
+            await self._add_live(run_id, payload)
+            return None
         text = self.redact(json.dumps(payload, ensure_ascii=False, default=str))
         if len(text) > EVENT_TEXT_LIMIT:
             text = json.dumps({"truncated": text[:EVENT_TEXT_LIMIT]}, ensure_ascii=False)
@@ -226,6 +231,38 @@ class RunService:
         activity_data = json.loads(act) if act else None
         self.bus.publish("run.event", run_id=run_id, seq=seq, kind=kind, payload=json.loads(text), activity=activity_data, at=now)
         return activity_data
+
+    async def _add_live(self, run_id: str, payload: dict[str, Any]) -> None:
+        """Tokens spent so far by a running run, on its row until `take_live` / `finish` puts the final ones there (AO-16):
+        a page loaded mid-run shows them too."""
+        delta = {k: int(payload.get(k) or 0) for k in LIVE_KEYS}
+        async with self.db.tx() as tx:
+            row = await tx.fetchone("SELECT usage_json, ticket_id, purpose FROM runs WHERE id = ? AND status = 'running'", (run_id,))
+            if row is None:
+                return
+            usage = json.loads(row["usage_json"] or "{}")
+            for key, n in delta.items():
+                usage[key] = int(usage.get(key) or 0) + n
+            await tx.execute("UPDATE runs SET usage_json = ? WHERE id = ?", (json.dumps(usage), run_id))
+        # purpose: a review or cross-check run, whose tokens are not the stage's (the page adds only those without one)
+        self.bus.publish("run.usage", run_id=run_id, ticket_id=row["ticket_id"], purpose=row["purpose"], delta=delta, usage=usage)
+
+    async def take_live(self, run_id: str) -> Usage:
+        """Clear the tokens counted while the run went, just before its final ones are added to the stage."""
+        async with self.db.tx() as tx:
+            row = await tx.fetchone("SELECT usage_json FROM runs WHERE id = ?", (run_id,))
+            await tx.execute("UPDATE runs SET usage_json = '{}' WHERE id = ?", (run_id,))
+        return Usage.model_validate_json(row["usage_json"] or "{}") if row else Usage()
+
+    async def live_usage(self, ticket_id: int) -> dict[str, int]:
+        """Tokens of the ticket's running stage runs so far (review and cross-check runs are not the stage's)."""
+        rows = await self.db.fetchall("SELECT usage_json FROM runs WHERE ticket_id = ? AND status = 'running' AND purpose IS NULL", (ticket_id,))
+        total = dict.fromkeys(LIVE_KEYS, 0)
+        for row in rows:
+            usage = json.loads(row["usage_json"] or "{}")
+            for key in LIVE_KEYS:
+                total[key] += int(usage.get(key) or 0)
+        return total
 
     async def events(self, run_id: str, *, since_seq: int = 0) -> list[dict[str, Any]]:
         rows = await self.db.fetchall(

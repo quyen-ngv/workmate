@@ -24,10 +24,12 @@ NEVER = {"services": ("engine", "runtimes", "tools", "channels", "web", "app")}
 KNOWN = {
     ("security/policy.py", "mimions.tools.registry"),
     ("services/approvals_recheck.py", "mimions.engine.gate"),
+    ("services/checks.py", "mimions.engine.workspace"),
     ("services/crosscheck.py", "mimions.runtimes.base"),
     ("services/crosscheck.py", "mimions.tools.code_tools"),
     ("services/crosscheck.py", "mimions.tools.registry"),
     ("services/doctor.py", "mimions.runtimes.kiro_acp"),
+    ("services/merges.py", "mimions.engine.workspace"),
     ("services/review.py", "mimions.runtimes.base"),
     ("services/runs.py", "mimions.engine.activity"),
     ("services/sources.py", "mimions.tools.registry"),

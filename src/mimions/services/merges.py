@@ -14,13 +14,13 @@ import asyncio
 import contextlib
 import logging
 import os
-import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from mimions.domain.errors import Conflict, OfficeError
 from mimions.domain.stage import StageOutcome
 from mimions.domain.work import Project, ProjectAccess, Ticket, branch_name
+from mimions.engine.workspace import drop_worktree
 from mimions.proctree import kill_tree
 from mimions.services import test_scope
 from mimions.services.atlassian import has_code_host
@@ -265,7 +265,7 @@ class MergeService:
         tip = await self._check(root, project)
         m0 = (await _git(repo, "rev-parse", f"refs/heads/{main}"))[1].strip()
         scratch = office.settings.workspaces_dir / f".merge-{root.key}"
-        await _drop_worktree(repo, scratch)  # left over by an office that stopped mid-merge
+        await drop_worktree(repo, scratch)  # left over by an office that stopped mid-merge
         scratch.parent.mkdir(parents=True, exist_ok=True)
         code, out = await _git(repo, "worktree", "add", "--detach", str(scratch), m0)
         if code != 0:
@@ -292,7 +292,7 @@ class MergeService:
             if code != 0:
                 raise MergeError(f"Không fast-forward được {main} tới commit merge:\n{out[-500:]}")
         finally:
-            await _drop_worktree(repo, scratch)
+            await drop_worktree(repo, scratch)
         return {"merged": True, "commit": sha[:7], "sha": sha, "branch": branch, "main": main, "tested": tested, "test_off": skip}
 
     async def _test(self, project: Project, cwd: Path) -> str | None:
@@ -315,14 +315,6 @@ class MergeService:
 
     async def _name(self, user_id: str) -> str:
         return await self.office.teams.name_of(user_id)
-
-
-async def _drop_worktree(repo: Path, path: Path) -> None:
-    if path.exists():
-        await _git(repo, "worktree", "remove", "--force", str(path))
-    if path.exists():
-        await asyncio.to_thread(shutil.rmtree, path, True)
-    await _git(repo, "worktree", "prune")
 
 
 def _env(cwd: Path) -> dict[str, str]:

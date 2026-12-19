@@ -158,7 +158,7 @@ async def test_ac3_tree_is_back_when_the_check_is_cancelled_mid_run(office: Offi
     monkeypatch.setattr(checks_mod, "run_argv", hang)
     task = asyncio.create_task(run_check(office, ticket, repo))
     await asyncio.wait_for(started.wait(), 30)
-    assert (repo / "src/app.py").exists() is False or snapshot(repo) != before  # the mutant is in place
+    assert snapshot(repo) == before  # the mutant is in a scratch worktree, not in the ticket's (AO-19)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task

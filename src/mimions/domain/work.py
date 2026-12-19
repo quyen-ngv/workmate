@@ -186,6 +186,7 @@ class InteractionKind(StrEnum):
     APPROVE_STAGE = "approve_stage"  # a stage gate: people with the right role approve the stage's documents
     PROPOSE_TICKETS = "propose_tickets"  # the AI proposes a list of tickets; an owner or lead approves it once
     WAIVE_CHECK = "waive_check"  # the AI asks to skip a failing check that does not apply; a person decides
+    ROUND_LIMIT = "round_limit"  # the AI failed the stage's checks as many rounds as allowed; a person takes over or gives more
 
 
 class InteractionStatus(StrEnum):

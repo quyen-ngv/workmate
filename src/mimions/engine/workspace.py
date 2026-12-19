@@ -208,6 +208,31 @@ async def changes(workspace: Path, base: str) -> dict:
     return {"git": True, "branch": branch.strip(), "base": base, "files": files, "diff": diff[:200_000], "truncated": len(diff) > 200_000}
 
 
+async def drop_worktree(repo: Path, path: Path) -> None:
+    """Remove a scratch worktree of `repo` (a merge, a mutant run) and forget it in git; nothing to do when it is gone.
+    `repo` may be any worktree of the repository or its git folder."""
+    import shutil
+
+    if path.exists():
+        await _git(repo, "worktree", "remove", "--force", str(path), check=False)
+    if path.exists():
+        await asyncio.to_thread(shutil.rmtree, path, True)
+    await _git(repo, "worktree", "prune", check=False)
+
+
+def worktree_git_dir(path: Path) -> Path | None:
+    """The git folder of the repository a linked worktree belongs to, read from its `.git` file
+    ("gitdir: <repo>/.git/worktrees/<name>"); None when `path` is not a linked worktree."""
+    try:
+        text = (path / ".git").read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    if not text.startswith("gitdir:"):
+        return None
+    own = Path(text.removeprefix("gitdir:").strip())
+    return own.parent.parent if own.parent.name == "worktrees" else None
+
+
 async def _git(repo: Path, *args: str, check: bool = True) -> tuple[int, str]:
     proc = await asyncio.create_subprocess_exec(
         "git", "-C", str(repo), *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT

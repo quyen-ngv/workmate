@@ -1012,6 +1012,11 @@ async def run_checks(office: Office, ticket_id: int, workspace: Path, check_id: 
     return result, srun.id
 
 
+def without_note(data: dict) -> dict:
+    """A check's data without the sentence that says which tests ran (services/test_scope.py words it)."""
+    return {k: v for k, v in data.items() if k != "scope_note"}
+
+
 async def finish_build(office: Office, tmp_path: Path, fake_test: FakeTest, *, build_exit: int = 0, dirty: bool = False) -> tuple[int, Path, CheckResult]:
     """A code ticket whose build stage ran repo:test and finished; the ticket is now at the pr stage."""
     project = await repo_project(office, tmp_path, profile={"test": fake_test.argv})
@@ -1038,10 +1043,11 @@ async def test_ac2_repo_test_records_head_and_clean(office: Office, tmp_path: Pa
     head = git(repo, "rev-parse", "HEAD")
     fake_test.will_exit(0)
     passed, _ = await run_checks(office, ticket_id, repo, "repo:test")
-    assert passed.status == "passed" and passed.data == {"head": head, "clean": True}
+    whole = {"scope": "all", "tests": 0}  # the branch has no change yet: nothing to narrow the suite to
+    assert passed.status == "passed" and without_note(passed.data) == {"head": head, "clean": True, **whole}
     fake_test.will_exit(3)
     failed, _ = await run_checks(office, ticket_id, repo, "repo:test")
-    assert failed.status == "failed" and failed.data == {"exit": 3, "head": head, "clean": True}
+    assert failed.status == "failed" and without_note(failed.data) == {"exit": 3, "head": head, "clean": True, **whole}
     (repo / "notes.txt").write_text("x", encoding="utf-8")
     dirty, _ = await run_checks(office, ticket_id, repo, "repo:test")
     assert dirty.data["head"] == head and dirty.data["clean"] is False
@@ -1055,7 +1061,7 @@ async def test_ac3_flaky_rerun_reuses_build_result_when_code_unchanged(office: O
     assert fake_test.runs == 1
     assert result.status == "passed"
     assert "bước Làm" in result.summary and head[:7] in result.summary
-    assert result.data == {"runs": 1, "reused_head": head}
+    assert without_note(result.data) == {"runs": 1, "reused_head": head, "scope": "all", "tests": 0}
 
 
 async def test_ac4_flaky_rerun_single_run_fails_as_flaky(office: Office, tmp_path: Path, fake_test: FakeTest) -> None:
@@ -1085,7 +1091,7 @@ async def test_ac5_flaky_rerun_runs_twice_when_head_moved(office: Office, tmp_pa
     assert fake_test.runs == 2
     assert result.status == "failed"
     assert result.summary == "test cho kết quả khác nhau giữa 2 lần chạy (exit 0 rồi 1): có test flaky"
-    assert result.data == {"runs": 2}
+    assert result.data["runs"] == 2
 
 
 @pytest.mark.parametrize("when", ["build", "pr"])

@@ -1,7 +1,7 @@
 """Turns pending wake requests into runs, within the concurrency and quota limits.
 
-Limits: one run per actor, one run per ticket (enforced by checkout), at most `max_runs`
-in total. A rate-limit warning drops the cap to 1; a rejection pauses until the reset.
+Limits: one run per ticket (here, and enforced again by checkout), one chat run per actor, at most `max_runs`
+in total: an actor works several tickets at once, each in its own worktree. A rate-limit warning drops the cap to 1; a rejection pauses until the reset.
 """
 
 from __future__ import annotations
@@ -16,7 +16,8 @@ from typing import TYPE_CHECKING, Any
 from mimions.domain.ids import new_id
 from mimions.domain.org import ActorStatus
 from mimions.domain.run import RunStatus, WakeRequest
-from mimions.domain.work import ProjectAccess, TicketStatus
+from mimions.domain.work import ProjectAccess, Ticket, TicketStatus
+from mimions.engine import overlap
 from mimions.services.wakes import only_comments
 
 if TYPE_CHECKING:
@@ -24,6 +25,11 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 CLOSED = {TicketStatus.DONE, TicketStatus.CANCELLED}
+FOOTPRINT_TTL_S = 30.0
+
+
+def _slot(wake: WakeRequest) -> str:
+    return "chat" if wake.ticket_id is None else f"ticket:{wake.ticket_id}"
 
 
 class Scheduler:
@@ -33,8 +39,10 @@ class Scheduler:
         self._running: dict[str, asyncio.Task[RunStatus]] = {}
         # (actor_id, "ticket" | "chat") → run_id. Chat turns are read-only, so an actor may answer a chat
         # while working on a ticket; each kind still runs one at a time per actor.
-        self._busy: dict[tuple[str, str], str] = {}
+        self._busy: dict[tuple[str, str], str] = {}  # (actor_id, slot) → run_id; slot is "ticket:<id>" or "chat"
         self._direct_busy: dict[str, str] = {}  # run_id → project_id, for projects edited in place
+        self.waiting: dict[int, tuple[str, str]] = {}  # ticket_id → (ticket key it waits for, why): same files
+        self._prints: dict[int, tuple[float, set[str]]] = {}  # ticket_id → (read at, files it touches)
         self._paused_until = 0.0
         self.hold: str | None = None  # why no new run starts now (a restart waits for the runs in progress)
         self._quota_file = office.settings.data_dir / "quota.json"
@@ -75,15 +83,15 @@ class Scheduler:
 
     @property
     def running(self) -> dict[str, str]:
-        """actor_id → run_id of its ticket run (or chat run when it has no ticket run)."""
+        """actor_id → run_id of one of its ticket runs (or its chat run when it has no ticket run)."""
         out: dict[str, str] = {}
-        for (actor_id, kind), run_id in self._busy.items():
-            if kind == "ticket" or actor_id not in out:
+        for (actor_id, slot), run_id in self._busy.items():
+            if slot != "chat" or actor_id not in out:
                 out[actor_id] = run_id
         return out
 
     def busy(self) -> list[dict[str, str]]:
-        return [{"actor_id": a, "kind": k, "run_id": r} for (a, k), r in self._busy.items()]
+        return [{"actor_id": a, "kind": "chat" if s == "chat" else "ticket", "run_id": r} for (a, s), r in self._busy.items()]
 
     # ---- loop -----------------------------------------------------------------------------
 
@@ -110,8 +118,8 @@ class Scheduler:
             limit = self.capacity + (1 if kind == "chat" and self.capacity > 0 else 0)
             if len(self._running) >= limit:
                 continue
-            if (wake.actor_id, kind) in self._busy:
-                continue
+            if (wake.actor_id, _slot(wake)) in self._busy:
+                continue  # that ticket (or the actor's chat) already has a run: never two on the same work
             if not await self._eligible(wake):
                 continue
             direct_project = await self._direct_project(wake)
@@ -121,7 +129,7 @@ class Scheduler:
             async with self.office.db.tx() as tx:
                 if not await self.office.wakes.claim(wake.id, run_id, tx):
                     continue
-            self._busy[(wake.actor_id, kind)] = run_id
+            self._busy[(wake.actor_id, _slot(wake))] = run_id
             if direct_project:
                 self._direct_busy[run_id] = direct_project
             self._running[run_id] = asyncio.create_task(self._execute(wake, run_id, kind), name=run_id)
@@ -162,7 +170,50 @@ class Scheduler:
             # is closed; the wake runs when BLOCKERS_RESOLVED is coalesced into it
             return False
         # The stage is done and its gate card is open: the comments reach the AI after the answer.
-        return not (ticket.stage and only_comments(wake.payload.get("reasons", [])) and await office.stages.waits_for_card(ticket))
+        if ticket.stage and only_comments(wake.payload.get("reasons", [])) and await office.stages.waits_for_card(ticket):
+            return False
+        return not await self._collides(ticket)
+
+    async def _collides(self, ticket: Ticket) -> bool:
+        """A code stage waits while another ticket's code stage that touches one of the same files is running."""
+        why = await self._collision(ticket)
+        # set or cleared in one step, after the answer is known: the status page reads it between two ticks
+        if why is None:
+            self.waiting.pop(ticket.id, None)
+        else:
+            self.waiting[ticket.id] = why
+        return why is not None
+
+    async def _collision(self, ticket: Ticket) -> tuple[str, str] | None:
+        office = self.office
+        if not ticket.stage or not await self._edits_code(ticket):
+            return None
+        others = [int(slot.split(":", 1)[1]) for (_, slot) in self._busy if slot.startswith("ticket:")]
+        for other_id in others:
+            if other_id == ticket.id:
+                continue
+            other = await office.tickets.get(other_id)
+            if not other.stage or not await self._edits_code(other):
+                continue
+            files = overlap.shared(await self._footprint(ticket), await self._footprint(other))
+            if files:
+                shown = ", ".join(files[:3]) + (f" (+{len(files) - 3})" if len(files) > 3 else "")
+                if self.waiting.get(ticket.id, ("", ""))[0] != other.key:
+                    log.warning("%s waits for %s: both edit %s", ticket.key, other.key, shown)
+                return other.key, f"chờ {other.key} vì cùng sửa {shown}"
+        return None
+
+    async def _footprint(self, ticket: Ticket) -> set[str]:
+        """The files a ticket touches, read again at most every FOOTPRINT_TTL_S (it asks git: not on every tick)."""
+        at, paths = self._prints.get(ticket.id, (0.0, set()))
+        if time.monotonic() - at > FOOTPRINT_TTL_S:
+            paths = await overlap.footprint(self.office, ticket)
+            self._prints[ticket.id] = (time.monotonic(), paths)
+        return paths
+
+    async def _edits_code(self, ticket: Ticket) -> bool:
+        tpl = await self.office.teams.template(ticket)
+        return tpl is not None and overlap.edits_code(tpl, ticket.stage)
 
     async def _execute(self, wake: WakeRequest, run_id: str, kind: str) -> RunStatus:
         try:
@@ -172,8 +223,8 @@ class Scheduler:
         finally:
             self._running.pop(run_id, None)
             self._direct_busy.pop(run_id, None)
-            if self._busy.get((wake.actor_id, kind)) == run_id:
-                del self._busy[(wake.actor_id, kind)]
+            if self._busy.get((wake.actor_id, _slot(wake))) == run_id:
+                del self._busy[(wake.actor_id, _slot(wake))]
             self.kick()
 
     async def wait_idle(self, timeout: float | None = None) -> None:

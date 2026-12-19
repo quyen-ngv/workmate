@@ -42,7 +42,7 @@ from .base import EventSink, GateDecision, RuntimeCaps, ToolGate, TurnSpec
 log = logging.getLogger(__name__)
 THINKING_LIMIT = 6000
 MAX_MESSAGE_BYTES = 32 * 1024 * 1024  # the SDK default (1 MB) is too small for large file reads
-RESULT_PREVIEW = 400
+RESULT_PREVIEW = 4000  # what a person opens under an activity line: enough of a command's output to read it
 # Windows caps a whole command line at 32,767 characters; the prompt shares it with every other argument.
 PROMPT_ARG_LIMIT = 8000
 
@@ -328,7 +328,7 @@ class ClaudeSdkRuntime:
             mcp_servers=mcp_servers,
             strict_mcp_config=True,
             verbatim_prompts=True,  # chat content must not trigger @file expansion or slash commands
-            max_turns=spec.max_turns,
+            max_turns=spec.max_turns or None,  # 0 = no limit on the steps of one run
             include_partial_messages=live,  # a live chat streams its answer as it is written (text_delta events)
             max_buffer_size=MAX_MESSAGE_BYTES,  # a big file read or tool result must not kill the run
             # The model decides when to think; "summarized" returns readable thinking so the user can follow it.

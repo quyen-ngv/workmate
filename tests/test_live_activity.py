@@ -8,9 +8,11 @@ from pathlib import Path
 import pytest
 
 from mimions.app import Office
+from mimions.domain.run import Run, RunKind
 from mimions.engine.activity import ActivityTracker
 from mimions.services.checks import CheckResult
 
+from .seed import install_positions
 from .test_tests_catch_change import office, run_check, setup  # noqa: F401  (fixture)
 
 JS = Path(__file__).resolve().parents[1] / "src/mimions/web/static/team/team.js"
@@ -20,7 +22,7 @@ def test_check_start_is_a_running_line_the_result_replaces() -> None:
     tracker = ActivityTracker()
     start = tracker.classify("r", "check_start", {"id": "repo:test", "n": 10, "of": 13, "call_id": "check:repo:test:1"})
     assert start is not None and start.status == "running" and start.call_id == "check:repo:test:1"
-    assert "repo:test (10/13)" in start.title and "toàn bộ test" in start.title
+    assert "repo:test (10/13)" in start.title and "chạy test của project" in start.title
     mutant = tracker.classify("r", "check_start", {"id": "tests_catch_change", "n": 13, "of": 13, "call_id": "c2"})
     assert mutant is not None and "bản main" in mutant.title
     done = tracker.classify("r", "check", {**CheckResult(id="repo:test", status="passed", summary="ok").model_dump(), "call_id": "check:repo:test:1"})
@@ -50,3 +52,31 @@ def test_page_has_a_ticking_now_line() -> None:
     js = JS.read_text(encoding="utf-8")
     assert "function nowLine(" in js and "setInterval(tickNow, 1000)" in js
     assert "nowLine(key)" in js  # rendered at the end of the activity
+
+
+async def test_a_line_opens_on_the_whole_call_and_its_result(office: Office) -> None:  # noqa: F811
+    await install_positions(office)
+    actor = await office.org.hire((await office.org.find_position("writer")).id, "Lan")
+    run_id = (await office.runs.start(Run(id="run_view", actor_id=actor.id, kind=RunKind.CHAT))).id
+    await office.runs.event(run_id, "tool_use", {"tool": "Bash", "input": {"command": "uv run pytest -q", "description": "Run tests"}, "id": "t1"})
+    await office.runs.event(run_id, "text", {"text": "Chạy test."})
+    await office.runs.event(run_id, "tool_result", {"id": "t1", "error": False, "text": "12 passed"})
+    await office.runs.event(run_id, "tool_use", {"tool": "Edit", "input": {"file_path": "a.py", "old_string": "x", "new_string": "y"}, "id": "t2"})
+
+    for seq in (1, 3):  # the line of the running call and the line that replaced it open on the same view
+        view = await office.runs.view(run_id, seq)
+        assert view == {"kind": "call", "tool": "Bash", "input": {"command": "uv run pytest -q", "description": "Run tests"}, "result": "12 passed", "error": False, "done": True}
+    assert await office.runs.view(run_id, 2) == {"kind": "text", "payload": {"text": "Chạy test."}}
+    running = await office.runs.view(run_id, 4)
+    assert running is not None and running["done"] is False and running["input"]["new_string"] == "y"
+    assert await office.runs.view(run_id, 99) is None
+
+
+def test_page_opens_a_view_under_an_activity_line() -> None:
+    js = JS.read_text(encoding="utf-8")
+    assert "function viewBlock" in js and "data-view=" in js and "/events/${seq}/view" in js
+
+
+def test_page_catches_up_after_a_reconnect_or_an_unheard_run() -> None:
+    js = JS.read_text(encoding="utf-8")
+    assert "wsDropped" in js and "ws.onopen" in js and "caughtUp" in js

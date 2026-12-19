@@ -1,0 +1,72 @@
+"""Which files a ticket's code work touches, so two tickets that edit the same file never build at the same time.
+
+An actor works several tickets at once, each in its own worktree; reading and planning never collide, but two
+builds on one file would conflict at merge. A ticket's footprint is the files its plan names plus the files its
+worktree already changed against main.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import subprocess
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from mimions.domain.stage import StageTemplate
+
+if TYPE_CHECKING:
+    from mimions.app import Office
+    from mimions.domain.work import Ticket
+
+# a relative path with at least one folder and an extension: src/mimions/x.py, services/tickets.py:424
+_PATH = re.compile(r"(?<![\w/~.:-])((?:[\w.-]+/)+[\w.-]+\.[A-Za-z0-9]{1,6})(?::\d[\d,-]*)?(?![\w/])")
+
+
+def edits_code(tpl: StageTemplate, stage_id: str | None) -> bool:
+    """From the first stage that runs code checks on: that stage and the ones after it write to the worktree."""
+    ids = [s.id for s in tpl.stages]
+    first = next((i for i, s in enumerate(tpl.stages) if any(c.startswith("repo:") or c == "tests_catch_change" for c in s.checks)), None)
+    return first is not None and stage_id in ids and ids.index(stage_id) >= first
+
+
+def plan_paths(body: str) -> set[str]:
+    return {m.group(1).removeprefix("./") for m in _PATH.finditer(body or "")}
+
+
+def changed_paths(ws: Path, main: str = "main") -> set[str]:
+    """Files the worktree changed against the project's main branch: committed on its branch, staged, modified or new."""
+    if not (ws / ".git").exists():
+        return set()
+    out: set[str] = set()
+    for args in (["diff", "--name-only", f"{main}...HEAD"], ["status", "--porcelain", "--untracked-files=all"]):
+        try:
+            res = subprocess.run(["git", "-C", str(ws), *args], capture_output=True, text=True, encoding="utf-8", timeout=20, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if res.returncode != 0:
+            continue
+        for line in res.stdout.splitlines():
+            name = line[3:] if args[0] == "status" else line
+            name = name.split(" -> ")[-1].strip().strip('"')
+            if name:
+                out.add(name)
+    return out
+
+
+async def footprint(office: Office, ticket: Ticket) -> set[str]:
+    row = await office.db.fetchone("SELECT body FROM documents WHERE ticket_id = ? AND key = 'plan' ORDER BY revision DESC LIMIT 1", (ticket.id,))
+    paths = plan_paths(row["body"]) if row else set()
+    ws = office.settings.workspaces_dir / ticket.key
+    project = await office.projects.get(ticket.project_id) if ticket.project_id else None
+    return paths | await asyncio.to_thread(changed_paths, ws, project.main_branch if project else "main")
+
+
+def shared(a: set[str], b: set[str]) -> list[str]:
+    """Paths both sets name; a partial path (services/x.py) matches the full one (src/mimions/services/x.py)."""
+    hits = set()
+    for p in a:
+        for q in b:
+            if p == q or p.endswith("/" + q) or q.endswith("/" + p):
+                hits.add(p if len(p) >= len(q) else q)
+    return sorted(hits)

@@ -1057,6 +1057,8 @@ class StageService:
             status = StageStatus.WORKING
         elif ticket.assignee_actor_id and await office.wakes.pending_for(ticket.assignee_actor_id, ticket.id):
             status = StageStatus.QUEUED
+            if same := office.scheduler.waiting.get(ticket.id):  # another build touches the same files
+                waiting, label = [same[0]], same[1]
         elif ticket.status == S.BLOCKED or await office.tickets.open_blockers(ticket.id):
             status = StageStatus.BLOCKED
         elif srun is not None and srun.outcome == StageOutcome.COMPLETED.value and ticket.status == S.IN_REVIEW:

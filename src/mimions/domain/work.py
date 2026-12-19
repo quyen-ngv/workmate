@@ -141,6 +141,7 @@ class Ticket(BaseModel):
     jira_url: str | None = None
     pr_url: str | None = None
     confluence_url: str | None = None
+    checks_json: str | None = None  # this ticket's own choices for the test checks (services/test_scope.py)
 
 
 class Comment(BaseModel):

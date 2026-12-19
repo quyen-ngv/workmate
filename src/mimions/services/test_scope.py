@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import fnmatch
+import json
 import re
 import subprocess
 from dataclasses import dataclass, field
@@ -45,10 +46,46 @@ class Plan:
         return {"scope": self.scope, "scope_note": self.note, "tests": len(self.tests)}
 
 
-def scope_of(settings: Any, profile: dict[str, Any]) -> str:
-    """The project's own `test_scope` wins over the office setting."""
-    value = str(profile.get("test_scope") or getattr(settings, "test_scope", "changed") or "changed").lower()
+OPTIONAL = ("tests_catch_change", "flaky_rerun")  # test checks the office settings or one ticket can turn off
+
+
+def ticket_options(ticket: Any) -> dict[str, Any]:
+    """The choices a ticket made for itself: {"test_scope": "changed"|"all", "<optional check>": bool}; {} = none."""
+    raw = getattr(ticket, "checks_json", None)
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return {}
+    return clean_options(data) if isinstance(data, dict) else {}
+
+
+def clean_options(data: dict[str, Any]) -> dict[str, Any]:
+    """Only what a ticket may choose, in the right types; anything else (and None: "follow the settings") is dropped."""
+    out: dict[str, Any] = {}
+    if data.get("test_scope") in SCOPES:
+        out["test_scope"] = data["test_scope"]
+    for check in OPTIONAL:
+        if isinstance(data.get(check), bool):
+            out[check] = data[check]
+    return out
+
+
+def scope_of(settings: Any, profile: dict[str, Any], ticket: Any = None) -> str:
+    """The ticket's own choice wins, then the project's `test_scope`, then the office setting."""
+    value = str(ticket_options(ticket).get("test_scope") or profile.get("test_scope") or getattr(settings, "test_scope", "changed") or "changed").lower()
     return value if value in SCOPES else "changed"
+
+
+def check_off(settings: Any, ticket: Any, check_id: str) -> str | None:
+    """Why an optional check does not run for this ticket (words for its result), None when it runs."""
+    if check_id not in OPTIONAL:
+        return None
+    own = ticket_options(ticket).get(check_id)
+    if own is not None:
+        return None if own else "tắt cho riêng ticket này"
+    return "tắt trong Cài đặt (bật riêng cho ticket được)" if check_id in (getattr(settings, "checks_off", None) or []) else None
 
 
 def runnable(path: str) -> bool:
@@ -163,9 +200,9 @@ def _plan(ws: Path, main: str, profile: dict[str, Any], full: list[list[str]], c
     return Plan(commands, "changed", f"{len(tests)} file test liên quan tới {len(changed)} file đã đổi", tests)
 
 
-async def plan(settings: Any, ws: Path, main: str, profile: dict[str, Any], full: list[list[str]], command_list: Any) -> Plan:
+async def plan(settings: Any, ws: Path, main: str, profile: dict[str, Any], full: list[list[str]], command_list: Any, ticket: Any = None) -> Plan:
     """The test commands of this round. `full` is the project's whole test command."""
-    if scope_of(settings, profile) == "all":
+    if scope_of(settings, profile, ticket) == "all":
         return Plan(full, "all", "toàn bộ test (cài đặt)")
     if not (ws / ".git").exists():
         return Plan(full, "all", "toàn bộ test (không phải git worktree)")

@@ -139,6 +139,12 @@ class CheckRunner:
         check_ids = self._derived(ticket, stage, list(only if only is not None else stage.checks))
         for n, check_id in enumerate(check_ids, 1):
             call_id = None
+            off = test_scope.check_off(office.settings, ticket, check_id)
+            if off:  # an optional test check the settings or this ticket turned off: it says so, and holds nothing
+                results.append(CheckResult(id=check_id, status="skipped", summary=off))
+                if run_id:
+                    await office.runs.event(run_id, "check", results[-1].model_dump())
+                continue
             if run_id and _runs_code(check_id) and not not_synced:
                 # a check that runs the project's commands takes minutes: say so before, so the activity shows what
                 # the office is doing instead of a finished line and silence (AO-19); the result replaces this line
@@ -421,7 +427,7 @@ async def test_plan(ctx: CheckContext, full: list[list[str]]) -> test_scope.Plan
     """This round's test commands: the tests the change needs, or the whole suite (services/test_scope.py)."""
     profile = ctx.project.profile if ctx.project else {}
     main = ctx.project.main_branch if ctx.project else "main"
-    return await test_scope.plan(ctx.office.settings, ctx.workspace, main, profile, full, command_list)
+    return await test_scope.plan(ctx.office.settings, ctx.workspace, main, profile, full, command_list, ctx.ticket)
 
 
 async def run_argv(argv: list[str], cwd: Path, *, timeout: float, env: dict[str, str] | None = None) -> tuple[int, str, float]:

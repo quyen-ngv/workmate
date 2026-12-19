@@ -680,7 +680,25 @@ class OneAtATimeBody(BaseModel):
 
 
 class TestsBody(BaseModel):
-    scope: str  # "changed" | "all"
+    """The office's test checks. A field left out keeps its value."""
+
+    scope: str | None = None  # "changed" | "all"
+    tests_catch_change: bool | None = None
+    flaky_rerun: bool | None = None
+
+
+class TicketChecksBody(BaseModel):
+    """One ticket's own choices; None = follow the office settings."""
+
+    test_scope: str | None = None
+    tests_catch_change: bool | None = None
+    flaky_rerun: bool | None = None
+
+
+def _tests_setup(settings: Any) -> dict[str, Any]:
+    from mimions.services.test_scope import OPTIONAL
+
+    return {"scope": settings.test_scope, **{check: check not in settings.checks_off for check in OPTIONAL}}
 
 
 class AiBody(BaseModel):
@@ -823,7 +841,7 @@ def register_setup(app: FastAPI, office: Office) -> None:
                 "name": office.settings.ai_name, "model": office.settings.ai_model or office.settings.default_model,
                 "effort": office.settings.ai_effort or "", "efforts": list(EFFORTS), "kiro": KiroAcpRuntime.options(),
             },
-            "tests": {"scope": office.settings.test_scope},
+            "tests": _tests_setup(office.settings),
             "projects": [
                 {
                     **p.model_dump(), "test": _cmd(p.profile, "test"), "build": _cmd(p.profile, "build"), "lint": _cmd(p.profile, "lint"), "setup": _cmd(p.profile, "setup"),
@@ -989,18 +1007,39 @@ def register_setup(app: FastAPI, office: Office) -> None:
         """What the office's test checks run: the tests a change needs ("changed") or the whole suite ("all")."""
         import yaml
 
-        from mimions.services.test_scope import SCOPES
+        from mimions.services.test_scope import OPTIONAL, SCOPES
 
-        if body.scope not in SCOPES:
+        if body.scope is not None and body.scope not in SCOPES:
             raise HTTPException(422, f"scope: {', '.join(SCOPES)}")
-        before = office.settings.test_scope
-        office.settings.test_scope = body.scope
-        path = office.settings.config_path
+        settings = office.settings
+        before = _tests_setup(settings)
+        if body.scope is not None:
+            settings.test_scope = body.scope
+        off = set(settings.checks_off)
+        for check in OPTIONAL:
+            on = getattr(body, check)
+            if on is not None:
+                off.discard(check) if on else off.add(check)
+        settings.checks_off = sorted(off)
+        path = settings.config_path
         data = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.exists() else {}
-        data["test_scope"] = body.scope
+        data["test_scope"], data["checks_off"] = settings.test_scope, settings.checks_off
         path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
-        await office.audit.record("setup:test_scope", "changed", target="office", detail={"from": before, "to": body.scope})
-        return {"ok": True, "scope": body.scope}
+        after = _tests_setup(settings)
+        await office.audit.record("setup:tests", "changed", target="office", detail={"from": before, "to": after})
+        return {"ok": True, **after}
+
+    @app.post("/api/tickets/{key}/checks")
+    async def ticket_checks(key: str, body: TicketChecksBody) -> dict[str, Any]:
+        """This ticket's own test checks: which tests run (changed / all) and the optional checks, over the settings."""
+        from mimions.services.test_scope import clean_options, ticket_options
+
+        if body.test_scope is not None and body.test_scope not in ("changed", "all"):
+            raise HTTPException(422, "test_scope: changed, all")
+        before = await office.tickets.get(key)
+        ticket = await office.tickets.set_check_options(key, clean_options(body.model_dump()))
+        await office.audit.record("ticket:checks", "changed", target=ticket.key, detail={"from": ticket_options(before), "to": ticket_options(ticket)})
+        return {"ticket": ticket.model_dump(), "options": ticket_options(ticket), "office": _tests_setup(office.settings)}
 
     @app.post("/api/setup/ai/kiro-models")
     async def kiro_models() -> dict[str, Any]:

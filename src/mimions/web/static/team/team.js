@@ -1034,6 +1034,7 @@ function renderPane(key) {
           ${t.stage === "pr" ? `<button class="btn small" data-cmd="merged">PR đã merge</button>` : ""}
           ${t.stage_template === "code" && ["understand", "plan"].includes(t.stage) ? `<button class="btn small" data-cmd="quick" title="Việc nhỏ: 1 ghi chú ngắn, 1 lần duyệt">⇄ Sửa nhỏ</button>` : ""}
           ${t.stage_template === "quick" && ["scope", "build"].includes(t.stage) ? `<button class="btn small" data-cmd="full" title="Quy trình đầy đủ: requirements, plan, kiến thức">⇄ Đầy đủ</button>` : ""}
+          <button class="btn small" data-ticket-checks title="Ticket này chạy test liên quan hay toàn bộ, có chạy check mutant và flaky không">Kiểm tra${t.checks_json ? " •" : ""}</button>
           <button class="btn small" data-force title="Đặt trạng thái bất kỳ, bỏ qua quy tắc chuyển (cần lý do). Ép done: các giai đoạn còn lại được bỏ qua">Ép trạng thái</button>
         </span>`}
       </div>
@@ -1248,6 +1249,29 @@ async function pageNewTask() {
       dù việc thuộc loại nào, và đổi được quy trình giữa chừng bằng nút ⇄ trên ticket. Chưa biết chọn gì thì kể việc trong chat, AI chọn giúp.</p>
     <div><button class="btn primary" data-create-task>Giao cho AI</button> <button class="btn" data-chat-home>💬 Kể trong chat</button></div>`);
   body.dataset.page = "new";
+}
+
+// The test checks of one ticket: each choice follows the office settings unless the ticket sets its own.
+async function pageTicketChecks(key) {
+  const office = (await api("/api/setup")).tests || {};
+  let own = {};
+  try { own = JSON.parse(state.details[key]?.detail.ticket.checks_json || "{}"); } catch { own = {}; }
+  const onOff = (v) => (v ? "bật" : "tắt");
+  const flagSel = (name, label) => `<label>${label}<select data-tc="${name}">
+      <option value="" ${own[name] === undefined ? "selected" : ""}>Theo cài đặt chung (đang ${onOff(office[name])})</option>
+      <option value="on" ${own[name] === true ? "selected" : ""}>Bật cho ticket này</option>
+      <option value="off" ${own[name] === false ? "selected" : ""}>Tắt cho ticket này</option></select></label>`;
+  const body = sheet(`Kiểm tra của ${key}`, `<div class="form">
+      <label>Test chạy ở mỗi vòng<select data-tc="test_scope">
+        <option value="" ${own.test_scope ? "" : "selected"}>Theo cài đặt chung (đang ${office.scope === "all" ? "toàn bộ" : "chỉ test liên quan"})</option>
+        <option value="changed" ${own.test_scope === "changed" ? "selected" : ""}>Chỉ test liên quan tới thay đổi</option>
+        <option value="all" ${own.test_scope === "all" ? "selected" : ""}>Toàn bộ test</option></select></label>
+      ${flagSel("tests_catch_change", "Check mutant (tests_catch_change)")}
+      ${flagSel("flaky_rerun", "Check flaky (flaky_rerun, bước PR)")}
+    </div>
+    <p class="hint">Chỉ áp cho ticket này, từ vòng kiểm tra kế tiếp. Check đang chạy dở không bị dừng. Lúc merge office vẫn chạy toàn bộ test một lần.</p>
+    <div><button class="btn primary" data-save-ticket-checks="${esc(key)}">Lưu</button></div>`);
+  body.dataset.page = "ticket-checks";
 }
 
 // "Mở lại" a closed ticket: back to a stage (up to where it ended) with a required reason; default build.
@@ -1625,7 +1649,10 @@ async function pageSetup() {
     ${aiForm(s.ai)}
 
     <h3>Kiểm tra</h3>
-    <div class="form"><label class="check"><input type="checkbox" data-test-scope ${s.tests?.scope === "all" ? "" : "checked"}> Chỉ chạy test liên quan tới thay đổi</label></div>
+    <div class="form"><label class="check"><input type="checkbox" data-test-scope ${s.tests?.scope === "all" ? "" : "checked"}> Chỉ chạy test liên quan tới thay đổi</label>
+      <label class="check"><input type="checkbox" data-test-check="tests_catch_change" ${s.tests?.tests_catch_change ? "checked" : ""}> Check mutant (tests_catch_change): đặt code đã sửa về bản gốc rồi chạy lại test, test phải đỏ</label>
+      <label class="check"><input type="checkbox" data-test-check="flaky_rerun" ${s.tests?.flaky_rerun ? "checked" : ""}> Check flaky (flaky_rerun): chạy lại test ở bước PR để xem kết quả có ổn định không</label></div>
+    <p class="hint">Ba lựa chọn này là mặc định chung. Từng ticket đổi riêng được bằng nút "Kiểm tra" trên ticket.</p>
     <p class="hint">Bật (mặc định): mỗi vòng kiểm tra, office chỉ chạy các file test bị sửa và các file test có nhắc tới file code bị sửa, nên nhanh hơn nhiều. Office vẫn chạy toàn bộ khi thay đổi đụng file mà mọi test phụ thuộc (conftest.py, pyproject.toml, package.json…), khi không tìm ra test liên quan, và một lần lúc merge.
       Tắt: chạy toàn bộ test ở mọi vòng. Project dùng lệnh test không nhận danh sách file thì khai thêm <code>test_changed</code> có <code>{tests}</code> trong profile.</p>
 
@@ -1848,6 +1875,15 @@ document.addEventListener("click", (e) => {
     return act(async () => { await api(`/api/tickets/${key}/merge/start`, { method: "POST" }); toast("Đang merge, kết quả sẽ hiện ở timeline"); await refresh(key); });
   }
   if (ds.reopen !== undefined && key) { pageReopen(key); return; }
+  if (ds.ticketChecks !== undefined && key) return act(() => pageTicketChecks(key));
+  if (ds.saveTicketChecks !== undefined) return act(async () => {
+    const pick = (n) => $(`[data-tc="${n}"]`).value;
+    const flag = (n) => (pick(n) === "" ? null : pick(n) === "on");
+    await api(`/api/tickets/${ds.saveTicketChecks}/checks`, { method: "POST", body: { test_scope: pick("test_scope") || null, tests_catch_change: flag("tests_catch_change"), flaky_rerun: flag("flaky_rerun") } });
+    $("#overlay").hidden = true;
+    toast("Đã lưu; áp dụng từ vòng kiểm tra kế tiếp của ticket");
+    await refresh(ds.saveTicketChecks);
+  });
   if (ds.openTicket) return openTicket(ds.openTicket);
   if (ds.stdSave !== undefined || ds.stdClear !== undefined) return act(async () => {
     const form = document.querySelector("[data-std-form]");
@@ -2113,6 +2149,10 @@ document.addEventListener("toggle", (e) => {
 document.addEventListener("change", (e) => {
   proposalInput(e);
   draftInput(e);
+  if (e.target.dataset?.testCheck) act(async () => {
+    await api("/api/setup/tests", { method: "POST", body: { [e.target.dataset.testCheck]: e.target.checked } });
+    toast(`${e.target.dataset.testCheck}: ${e.target.checked ? "bật" : "tắt"} (mặc định chung)`);
+  });
   if (e.target.dataset?.testScope !== undefined) act(async () => {
     const scope = e.target.checked ? "changed" : "all";
     await api("/api/setup/tests", { method: "POST", body: { scope } });

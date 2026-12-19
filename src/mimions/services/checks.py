@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import fnmatch
+import json
 import logging
 import os
 import re
@@ -45,6 +46,22 @@ AC_RE = re.compile(r"\bAC[-\s]?(\d+)\b", re.IGNORECASE)
 GIVEN = re.compile(r"\b(given|cho|giả sử)\b", re.IGNORECASE)
 WHEN = re.compile(r"\b(when|khi)\b", re.IGNORECASE)
 THEN = re.compile(r"\b(then|thì)\b", re.IGNORECASE)
+# Words an AC must not use because no test can decide them (ISO/IEC/IEEE 29148 "requirements smells": subjective
+# language, loopholes, placeholders). Kept short on purpose: a longer list reports too many false alarms.
+VAGUE_TERMS = (
+    "fast", "scalable", "secure", "intuitive", "robust", "user friendly", "user-friendly", "easy to use", "cost effective",
+    "significant", "minimal", "almost always", "as far as possible", "if possible", "etc.", "tbd",
+    "nhanh", "dễ dùng", "dễ sử dụng", "thân thiện", "hợp lý", "linh hoạt", "tối ưu", "mượt", "nếu có thể", "khi cần thiết", "v.v.", "vân vân",
+    "todo", "???",
+)
+# A word counts only when it stands alone: no letter, digit or hyphen right before or after (works for accented
+# letters too), so a compound such as "fast-forward" is not judged
+VAGUE_RE = re.compile(
+    "(?<![\\w-])(?:" + "|".join(re.escape(t).replace("\\ ", " ") for t in sorted(VAGUE_TERMS, key=len, reverse=True)) + ")(?![\\w-])",
+    re.IGNORECASE,
+)
+# Verbatim text (a button label, code) written between quotes on one line is not judged; an unclosed quote hides nothing
+QUOTED = re.compile(r'"[^"\n]*"|“[^”\n]*”|`[^`\n]*`')
 OPTION = re.compile(r"(?im)^\s*(?:#+\s*|[-*]\s*|\d+[.)]\s*)?(?:\*\*)?(?:phương án|option|approach|cách)\s*[A-Z0-9]")
 # "AC-5 [review]: …": checked by a person at the gate instead of a test; only spaces may sit between id and tag.
 # "[ui]" (SI-23) may stand before or after it: "AC-5 [ui] [review]" and "AC-5 [review] [ui]".
@@ -52,6 +69,8 @@ REVIEW_TAG = re.compile(r"\bAC[-\s]?(\d+)(?!\d)[ \t]*(?:\[ui\][ \t]*)?\[review\]
 # "AC-3 [ui]: …": a UI criterion; when UI files changed, the build stage wants a screenshot of it (check ui_evidence)
 UI_TAG = re.compile(r"\bAC[-\s]?(\d+)(?!\d)[ \t]*(?:\[review\][ \t]*)?\[ui\]", re.IGNORECASE)
 NO_SHOT = re.compile(r"(?i)không chụp được[ \t]*:[ \t]*(.+)")
+NO_RED = re.compile(r"(?im)^[ \t]*(?:[-*>][ \t]+|\d+[.)][ \t]+)*(?:\*\*)?[ \t]*không cần test đỏ[ \t]*(?:\*\*)?[ \t]*:[ \t]*(?:\*\*)?[ \t]*([^\n]*)")
+NO_RED_REASON_MAX = 200
 AC_HEAD = re.compile(r"(?i)^AC[-\s]?\d+[ \t]*(?:\[\w+\][ \t]*)*[:.\-–]?[ \t]*")
 # Same line only: an empty "Cách kiểm:" must not take the text of the next line
 HOW_TO_CHECK = re.compile(r"(?im)\bcách kiểm[ \t]*(?:\*\*)?[ \t]*:[ \t]*(?:\*\*)?[ \t]*(.*)$")
@@ -104,7 +123,7 @@ class CheckRunner:
         ctx.results = results
         not_synced = False
         for check_id in self._derived(ticket, stage, list(only if only is not None else stage.checks)):
-            if not_synced and (check_id.startswith("repo:") or check_id == "coverage_changed_lines"):
+            if not_synced and (check_id.startswith("repo:") or check_id in ("coverage_changed_lines", "tests_catch_change")):
                 # The branch lacks main's new commits: building or testing it now would test old code (SI-21);
                 # coverage reads the report of the repo:test that did not run, so it would score an old one (SI-37)
                 result = CheckResult(id=check_id, status="skipped", summary=f"{NOT_SYNCED} (xem check main_synced)")
@@ -315,6 +334,23 @@ def check_profile(profile: dict[str, Any]) -> None:
         for key, seconds in timeouts.items():
             if isinstance(seconds, bool) or not isinstance(seconds, int | float) or seconds <= 0:
                 raise ProfileError(f"Timeout của '{key}' phải là số giây lớn hơn 0")
+    scopes = [profile]
+    if isinstance(profile.get("os"), dict):
+        scopes += [v for v in profile["os"].values() if isinstance(v, dict)]
+    for scope in scopes:
+        _check_on_edit(scope)
+
+
+def _check_on_edit(scope: dict[str, Any]) -> None:
+    on_edit = scope.get("on_edit")
+    if on_edit is not None:
+        if not (isinstance(on_edit, list) and on_edit and all(isinstance(v, str) for v in on_edit)):
+            raise ProfileError('profile.on_edit phải là một lệnh dạng danh sách chuỗi, vd. ["uv", "run", "ruff", "check", "{file}"]')
+        if not any("{file}" in part for part in on_edit):
+            raise ProfileError("profile.on_edit cần {file} trong một tham số: đó là chỗ đường dẫn file vừa sửa được điền vào")
+    files = scope.get("on_edit_files")
+    if files is not None and not (isinstance(files, list) and all(isinstance(v, str) for v in files)):
+        raise ProfileError('profile.on_edit_files phải là danh sách glob dạng chuỗi, vd. ["src/**/*.py"]')
 
 
 class ProfileError(OfficeError):
@@ -323,7 +359,7 @@ class ProfileError(OfficeError):
 
 # The profile keys that hold commands the office (or the AI, without asking) runs; `os.<platform>` may override each.
 # Other keys (ports, logs, env, timeouts, ui …) are settings, never commands.
-COMMAND_KEYS = ("setup", "build", "test", "lint", "run")
+COMMAND_KEYS = ("setup", "build", "test", "lint", "run", "on_edit")
 
 
 def command_list(profile: dict[str, Any], key: str) -> list[list[str]]:
@@ -513,6 +549,17 @@ def review_acs(requirements: str, handoff: str) -> list[dict[str, str]]:
     return items
 
 
+def vague_terms(body: str) -> list[str]:
+    """The vague terms of VAGUE_TERMS in `body` (lowercase, once each, in order of appearance), ignoring quoted text."""
+    text = " ".join(QUOTED.sub(" ", body).split())
+    found: list[str] = []
+    for match in VAGUE_RE.finditer(text):
+        term = match.group(0).lower()
+        if term not in found:
+            found.append(term)
+    return found
+
+
 async def check_ac_testable(ctx: CheckContext) -> CheckResult:
     text = ctx.docs.get("requirements", "")
     blocks = ac_blocks(text)
@@ -529,8 +576,15 @@ async def check_ac_testable(ctx: CheckContext) -> CheckResult:
         problems.append(f"AC [review] thiếu dòng 'Cách kiểm:': {', '.join(no_how)}")
     if 2 * len(review) > len(blocks):
         problems.append(f"quá nhiều AC [review]: {len(review)}/{len(blocks)} AC, tối đa {len(blocks) // 2} (không quá một nửa)")
+    vague = {k: terms for k, body in blocks.items() if (terms := vague_terms(body))}
+    if vague:
+        listed = "; ".join(f"{k} ({', '.join(json.dumps(t, ensure_ascii=False) for t in terms)})" for k, terms in vague.items())
+        problems.append(f"AC có từ mơ hồ, hãy thay bằng số đo hoặc kết quả quan sát được: {listed}")
     if problems:
-        return CheckResult(id="ac_testable", status="failed", summary="; ".join(problems), data={"weak": weak, "no_how": no_how, "review": review})
+        data: dict = {"weak": weak, "no_how": no_how, "review": review}
+        if vague:
+            data["vague"] = vague
+        return CheckResult(id="ac_testable", status="failed", summary="; ".join(problems), data=data)
     summary = f"{len(blocks)} AC đều kiểm thử được"
     if review:
         summary += f", {len(review)} AC kiểm bằng review ({', '.join(review)})"
@@ -560,6 +614,94 @@ async def check_plan_has_ac_map(ctx: CheckContext) -> CheckResult:
     if review:
         summary += f" ({', '.join(review)})"
     return CheckResult(id="plan_has_ac_map", status="passed", summary=summary, data={"review": review})
+
+
+TC_RE = re.compile(r"(?<![\w-])TC-(\d+)(?!\d)", re.IGNORECASE)
+CASE_KINDS = ("hợp lệ", "biên", "lỗi", "bảng", "trạng thái")
+CASE_SPLIT = re.compile(r"[|\[\](),:]")
+EXEMPT_RE = re.compile(r"^AC[-\s]?(\d+)\s*:\s*không có ca biên/lỗi\s*:(.*)$", re.IGNORECASE)
+
+
+def read_test_plan(plan: str) -> tuple[list[dict[str, str]], list[str], list[str], dict[str, str]]:
+    """(cases, unmapped TC ids, unclassified TC ids, exemptions AC-n → reason) read line by line from a plan.
+
+    A line is a case when it has TC-n, then the first AC id after it, then a kind label (one of CASE_KINDS)."""
+    cases: list[dict[str, str]] = []
+    unmapped: list[str] = []
+    unclassified: list[str] = []
+    exempt: dict[str, str] = {}
+    for line in plan.splitlines():
+        plain = line.replace("*", "").strip().lstrip("-+ \t").strip()
+        skip = EXEMPT_RE.match(plain)
+        if skip:
+            if skip.group(2).strip():
+                exempt[f"AC-{int(skip.group(1))}"] = skip.group(2).strip()
+            continue
+        tc = TC_RE.search(line)
+        if not tc:
+            continue
+        tc_id = f"TC-{int(tc.group(1))}"
+        ac = AC_RE.search(line, tc.end())
+        if not ac:
+            unmapped.append(tc_id)
+            continue
+        kind = next((p.strip().lower() for p in CASE_SPLIT.split(line[ac.end() :].replace("*", "")) if p.strip().lower() in CASE_KINDS), None)
+        if kind is None:
+            unclassified.append(tc_id)
+            continue
+        cases.append({"id": tc_id, "ac": f"AC-{int(ac.group(1))}", "kind": kind})
+    return cases, unmapped, unclassified, exempt
+
+
+def test_cases(plan: str) -> list[dict[str, str]]:
+    """The test cases (id, ac, kind) written as TC-n lines of a plan."""
+    return read_test_plan(plan)[0]
+
+
+async def check_test_design(ctx: CheckContext) -> CheckResult:
+    requirements = ctx.docs.get("requirements", "")
+    acs = list(ac_blocks(requirements))
+    tagged = review_ids(requirements)
+    needed = [a for a in acs if a not in tagged]
+    if not needed:
+        return CheckResult(id="test_design", status="skipped", summary="requirements không có AC đánh số cần ca kiểm" if not acs else "mọi AC đều kiểm bằng review")
+    cases, unmapped, unclassified, exempt = read_test_plan(ctx.docs.get("plan", ""))
+    ids = [c["id"] for c in cases]
+    duplicates = list(dict.fromkeys(i for i in ids if ids.count(i) > 1))
+    unknown = list(dict.fromkeys(c["ac"] for c in cases if c["ac"] not in acs))
+    unmapped = [i for i in dict.fromkeys(unmapped) if i not in ids]
+    unclassified = [i for i in dict.fromkeys(unclassified) if i not in ids]
+    mine = [c for c in cases if c["ac"] in needed]
+    missing: list[str] = []
+    problems: list[str] = []
+    for ac in needed:
+        kinds = [c["kind"] for c in mine if c["ac"] == ac]
+        if not kinds:
+            problems.append(f"{ac} chưa có ca kiểm nào")
+        elif "hợp lệ" not in kinds:
+            problems.append(f"{ac} chưa có ca hợp lệ")
+        elif set(kinds) == {"hợp lệ"} and ac not in exempt:
+            problems.append(f"{ac} chỉ có ca hợp lệ (thêm ca biên/lỗi, hoặc ghi '{ac}: không có ca biên/lỗi: <lý do>')")
+        else:
+            continue
+        missing.append(ac)
+    counts = {k: n for k in CASE_KINDS if (n := sum(1 for c in mine if c["kind"] == k))}
+    data = {
+        "cases": cases, "counts": counts, "missing": missing, "exempt": {a: r for a, r in exempt.items() if a in needed},
+        "unmapped": unmapped, "unclassified": unclassified, "duplicates": duplicates, "unknown_ac": unknown,
+    }
+    if missing or duplicates:
+        parts = problems + ([f"trùng id ca kiểm: {', '.join(duplicates)}"] if duplicates else [])
+        if unmapped:
+            parts.append(f"dòng thiếu id AC (không tính): {', '.join(unmapped)}")
+        if unclassified:
+            parts.append(f"dòng thiếu loại ca hợp lệ, dùng một trong {', '.join(CASE_KINDS)} (không tính): {', '.join(unclassified)}")
+        return CheckResult(id="test_design", status="failed", summary="; ".join(parts), data=data)
+    summary = f"{len(mine)} ca kiểm cho {len(needed)} AC: " + ", ".join(f"{n} {k}" for k, n in counts.items())
+    for ac in needed:
+        if ac in data["exempt"]:
+            summary += f"; {ac} không có ca biên/lỗi: {data['exempt'][ac]}"
+    return CheckResult(id="test_design", status="passed", summary=summary, data=data)
 
 
 async def check_plan_has_options(ctx: CheckContext) -> CheckResult:
@@ -748,6 +890,7 @@ BUILTIN = {
     "ac_testable": check_ac_testable,
     "plan_has_ac_map": check_plan_has_ac_map,
     "plan_ac": check_plan_ac,
+    "test_design": check_test_design,
     "plan_has_options": check_plan_has_options,
     "steps_done": check_steps_done,
     "tests_changed": check_tests_changed,
@@ -997,6 +1140,123 @@ async def check_coverage_changed_lines(ctx: CheckContext) -> CheckResult:
     return CheckResult(id="coverage_changed_lines", status=status, summary=f"{pct:.0f}% dòng thay đổi được test ({covered}/{total}, cần ≥ {minimum:.0f}%)", data={"pct": pct})
 
 
+async def _mutant_files(workspace: Path, base: str) -> dict[str, str] | None:
+    """path → A/M/D of what the branch changed since `base` (a rename is a delete and an add), None when git fails."""
+    code, out, _ = await run_argv(["git", "diff", "--name-status", "--no-renames", "-z", f"{base}...HEAD"], workspace, timeout=60)
+    if code != 0:
+        return None
+    parts = out.split("\0")
+    return {path: kind[:1] for kind, path in zip(parts[0::2], parts[1::2], strict=False) if kind and path}
+
+
+def no_red_reason(handoff: str) -> str | None:
+    """The reason of a handoff line "không cần test đỏ: <lý do>", None when there is no such line or its reason is empty."""
+    for m in NO_RED.finditer(handoff):
+        reason = re.sub(r"[\s*]+$", "", m.group(1)).strip()
+        if reason and not re.fullmatch(r"<[^>]*>", reason):  # the prompt's own "<lý do>" is no reason
+            return reason[:NO_RED_REASON_MAX]
+    return None
+
+
+async def check_tests_catch_change(ctx: CheckContext) -> CheckResult:
+    """One mutant, no library: put the files the branch changed (not the tests) back to the merge base, run the
+    project's test command once, and put the tree back at HEAD whatever happens. A red run proves the tests look at
+    the change; a green run means they pass without it (SELF-9)."""
+    cid = "tests_catch_change"
+
+    def skip(why: str) -> CheckResult:
+        return CheckResult(id=cid, status="skipped", summary=why)
+
+    git = _git_ctx(ctx)
+    if git is None:
+        return skip("không phải git worktree")
+    ws, main = git
+    profile = ctx.project.profile if ctx.project else {}
+    argv_list = command_list(profile, "test")
+    if not argv_list:
+        return skip("project chưa khai báo lệnh test (profile.test)")
+    test_result = next((r for r in ctx.results if r.id == "repo:test"), None)
+    if test_result is None or test_result.status != "passed":
+        return skip("repo:test của vòng này chưa qua nên chưa có gì để so")
+    head, clean = await git_state(ws)
+    if not head:
+        return skip("không đọc được HEAD của worktree")
+    if not clean:
+        return skip("cây làm việc chưa sạch (còn thay đổi chưa commit): commit trước, office không tự commit hay stash")
+    base = await merge_base(ws, main)
+    changes = await _mutant_files(ws, base) if base else None
+    if not base or changes is None:
+        return skip(f"không tìm được điểm chung với nhánh {main}")
+    globs = profile.get("test_glob") or DEFAULT_TEST_GLOBS
+    code_files = {f: k for f, k in changes.items() if not is_test(f, globs)}
+    if not any(is_test(f, globs) for f in changes):
+        return skip("diff không có file test")
+    if not code_files:
+        return skip("diff không có file code ngoài test")
+    timeout = float(profile.get("timeouts", {}).get("test", 900)) if isinstance(profile.get("timeouts"), dict) else 900.0
+    runner = ctx.office.stages.checks
+    outputs: list[str] = []
+    code = 0
+    problem = ""  # why the mutant could not be made or run: the verdict would be about the wrong tree
+    try:
+        for path, kind in code_files.items():
+            if kind == "A":
+                try:
+                    (ws / path).unlink(missing_ok=True)  # not there at the merge base
+                except OSError as exc:
+                    problem = f"không xoá được {path}: {exc}"
+            else:
+                put, out, _ = await run_argv(["git", "checkout", base, "--", path], ws, timeout=60)
+                if put != 0:
+                    problem = f"không đặt được {path} về điểm chung với {main}: {out.strip()[-150:]}"
+            if problem:
+                break
+        if not problem:
+            for argv in argv_list:
+                code, out, secs = await run_argv(argv, ws, timeout=timeout, env=runner._env(ctx))
+                outputs.append(f"$ {' '.join(argv)}\n{out}\n(exit {code}, {secs:.0f}s)")
+                if code != 0:  # the first command that does not pass decides
+                    break
+    except Exception as exc:  # the tree is still put back below, and then checked
+        problem = f"lệnh test ném lỗi: {type(exc).__name__}: {exc}"
+    finally:
+        back = [f for f, k in code_files.items() if k != "D"]
+        gone = [f for f, k in code_files.items() if k == "D"]  # the branch deleted them: absent at HEAD
+        restored = [0]
+        if back:
+            restored.append((await run_argv(["git", "checkout", "HEAD", "--", *back], ws, timeout=120))[0])
+        if gone:
+            restored.append((await run_argv(["git", "rm", "-q", "-f", "--ignore-unmatch", "--", *gone], ws, timeout=120))[0])
+    ref = runner._save(ctx, cid, "\n\n".join(outputs))
+    head_after, clean_after = await git_state(ws)
+    if head_after != head or not clean_after or any(restored):
+        status = (await run_argv(["git", "status", "--porcelain"], ws, timeout=30))[1].strip()
+        return CheckResult(
+            id=cid, status="failed", output_ref=ref, data={"exit": code},
+            summary=f"không trả được cây làm việc về HEAD sau khi thử bỏ phần code thay đổi, còn: {' '.join(status.split())[:200]}. "
+                    "Chạy `git checkout HEAD -- .` rồi xem lại",
+        )  # fmt: skip
+    if problem:
+        return CheckResult(id=cid, status="failed", output_ref=ref, summary=f"{problem} (cây đã trả về HEAD)", data={"exit": code})
+    data: dict[str, Any] = {"exit": code, "files": sorted(code_files)[:50]}
+    if code in (124, 127):
+        what = "hết giờ" if code == 124 else "không chạy được"
+        return CheckResult(id=cid, status="skipped", summary=f"lệnh test {what} (exit {code}) trên code cũ nên không cho kết luận", output_ref=ref, data=data)
+    if code != 0:
+        data["note"] = "module mới chưa có ở code cũ thì test đỏ vì lỗi import: tín hiệu yếu hơn"
+        return CheckResult(id=cid, status="passed", summary=f"test đỏ khi bỏ phần code thay đổi (exit {code})", output_ref=ref, data=data)
+    reason = no_red_reason(ctx.docs.get("handoff", ""))
+    if reason:
+        return CheckResult(
+            id=cid, status="passed", summary=f"⚠️ test vẫn qua khi bỏ phần code thay đổi, handoff miễn: {reason}", output_ref=ref, data={**data, "exempt": reason}
+        )
+    return CheckResult(
+        id=cid, status="failed", output_ref=ref, data=data,
+        summary="test vẫn qua khi bỏ phần code thay đổi: test chưa kiểm phần vừa sửa (thêm assert vào hành vi mới; "
+                "nếu là refactor thuần thì ghi 'không cần test đỏ: <lý do>' vào handoff)",
+    )  # fmt: skip
+
+
 async def check_flaky_rerun(ctx: CheckContext) -> CheckResult:
     argv_list = command_list(ctx.project.profile if ctx.project else {}, "test")
     if not argv_list or ctx.workspace is None:
@@ -1179,6 +1439,7 @@ BUILTIN.update(
         "log_lint": check_log_lint,
         "coverage_changed_lines": check_coverage_changed_lines,
         "flaky_rerun": check_flaky_rerun,
+        "tests_catch_change": check_tests_catch_change,
         "review_clean": check_review_clean,
     }
 )

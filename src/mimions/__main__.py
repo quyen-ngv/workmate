@@ -125,6 +125,35 @@ async def cmd_telegram(office: Office, args: argparse.Namespace) -> None:
         out("Lưu ý: bot phải là admin của group để đọc được mọi tin nhắn (hoặc tắt privacy mode bằng /setprivacy ở @BotFather).")
 
 
+async def cmd_skills(office: Office, args: argparse.Namespace) -> None:
+    """Skills the AI wrote: usage, stale and archived ones; restore and pin."""
+    from mimions.domain.knowledge import SkillRef, SkillScope
+
+    skills = office.skills
+    if args.action != "list" and not args.name:
+        raise OfficeError("Cần tên skill: mimions skills " + args.action + " <tên>")
+    ref = SkillRef(scope=SkillScope.ACTOR, owner=args.owner or office.settings.ai_name, name=getattr(args, "name", "") or "-")
+    if args.action == "list":
+        rows = skills.list() + skills.archived()
+        if not rows:
+            out("Chưa có skill nào.")
+        for s in rows:
+            own = f"/{s.ref.owner}" if s.ref.owner else ""
+            if s.state == "archived":
+                state, last = "đã lưu trữ", f"lưu trữ {s.archived_at[:10]}"
+            else:
+                state = {"active": "đang dùng", "stale": f"cũ {s.idle_days} ngày"}[s.state] + (" · ghim" if s.pinned else "")
+                last = f"dùng lần cuối {skills.last_used_at(s.ref) or '-'}"
+            out(f"{s.ref.scope.value}{own} · {s.ref.name} · {state} · {s.view_count} lượt đọc · {last}")
+    elif args.action == "restore":
+        skill = await skills.restore(ref, author="user")
+        out(f"Đã khôi phục skill '{skill.ref.name}' của {skill.ref.owner}.")
+    else:
+        pinned = args.action == "pin"
+        await skills.pin(ref, pinned)
+        out(f"Đã {'ghim' if pinned else 'bỏ ghim'} skill '{ref.name}'.")
+
+
 async def cmd_pack(office: Office, args: argparse.Namespace) -> None:
     """Check a standard pack before using it: is it valid, and what would it say about documents that already exist."""
     from mimions.doccore import PackError, load_default, load_pack, parse, run_rules
@@ -181,6 +210,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("path", nargs="?", help="folder with pack.yaml (default: the built-in pack)")
     p.add_argument("--against", help="a ticket key: run the pack's rules on its documents")
     p.set_defaults(fn=cmd_pack)
+
+    p = sub.add_parser("skills", help="skills the AI wrote: list (usage, stale, archived), restore, pin, unpin")
+    p.add_argument("action", choices=["list", "restore", "pin", "unpin"])
+    p.add_argument("name", nargs="?", help="the skill's name (restore, pin, unpin)")
+    p.add_argument("--owner", help="the AI that owns it (default: the office's AI engineer)")
+    p.set_defaults(fn=cmd_skills)
 
     p = sub.add_parser("mcp-token", help="create a personal token for the read-only MCP server (/mcp); it is printed once")
     p.add_argument("user", help="the name of the person the token is for")

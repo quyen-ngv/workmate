@@ -186,8 +186,13 @@ class OfficeGate:
         except Exception:  # statistics must never break a run
             log.debug("could not count %s", tool, exc_info=True)
 
-    async def after_tool(self, tool: str, args: dict[str, Any], result: Any) -> None:
-        return None
+    async def after_tool(self, tool: str, args: dict[str, Any], result: Any) -> str | None:
+        """A note for the AI about what the call just did (the project's on_edit command failed on the file), or None."""
+        from mimions.services.on_edit import EDIT_TOOLS, run_on_edit
+
+        if self.ticket_id is None or tool not in EDIT_TOOLS:
+            return None
+        return await run_on_edit(self.office, self.run_id, await self._project(), self.workspace, tool, args)
 
     async def _audit(self, tool: str, target: str, risk: Risk, outcome: str, detail: str = "") -> None:
         await self.office.audit.record(

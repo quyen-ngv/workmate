@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from mimions.domain.errors import OfficeError
+from mimions.domain.errors import NotFound, OfficeError
 from mimions.domain.knowledge import MemoryKind, MemoryScope, SkillRef, SkillScope
 from mimions.services.skills import slug
 
@@ -94,16 +94,30 @@ async def skill_list(_args: dict[str, Any], ctx: ToolCtx) -> str:
     skills = ctx.office.skills.for_actor(ctx.actor, ctx.position)
     if not skills:
         return "No skills yet."
-    return "\n".join(f"- {s.ref.name} ({s.ref.scope.value}): {s.description}" + (f" [files: {', '.join(s.files)}]" if s.files else "") for s in skills)
+    return "\n".join(
+        f"- {s.ref.name} ({s.ref.scope.value}): {s.description}"
+        + (f" [cũ: {s.idle_days} ngày chưa dùng]" if s.state == "stale" else "")
+        + (f" [files: {', '.join(s.files)}]" if s.files else "")
+        for s in skills
+    )
 
 
 async def skill_read(args: dict[str, Any], ctx: ToolCtx) -> str:
+    skills = ctx.office.skills
+    name = str(args["name"])
     try:
-        skill = ctx.office.skills.resolve(ctx.actor, ctx.position, str(args["name"]))
-        if args.get("file"):
-            return ctx.office.skills.read_file(skill.ref, str(args["file"]))
+        try:
+            skill = skills.resolve(ctx.actor, ctx.position, name)
+        except NotFound:
+            if archived := skills.archived_row(ctx.actor.name, name):
+                raise ToolError(f"Skill '{name}' đã lưu trữ ngày {str(archived['archived_at'])[:10]}, nhờ người khôi phục") from None
+            raise
+        text = skills.read_file(skill.ref, str(args["file"])) if args.get("file") else None
     except OfficeError as exc:
         raise ToolError(str(exc)) from exc
+    await skills.touch_view(skill.ref)
+    if text is not None:
+        return text
     files = f"\n\nSub-skill / reference files (read with file=...): {', '.join(skill.files)}" if skill.files else ""
     return f"# {skill.ref.name}\n{skill.description}\n\n{skill.body}{files}"
 

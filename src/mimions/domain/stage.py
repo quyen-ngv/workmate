@@ -125,7 +125,7 @@ def _code() -> StageTemplate:
         name="code",
         stages=[
             StageDef(id="understand", outputs=["requirements", "dossier"], checks=["outputs", "ac_testable", "sources_read"], gate="requirement"),
-            StageDef(id="plan", outputs=["plan"], checks=["outputs", "plan_has_ac_map", "plan_has_options"], gate="plan"),
+            StageDef(id="plan", outputs=["plan"], checks=["outputs", "plan_has_ac_map", "test_design", "plan_has_options"], gate="plan"),
             StageDef(
                 id="build",
                 outputs=["handoff"],
@@ -143,6 +143,9 @@ def _code() -> StageTemplate:
                     "repo:test",
                     "repo:lint",
                     "coverage_changed_lines",
+                    # SELF-9: the new tests go red when the changed code is put back to the merge base. After the coverage
+                    # check: this run writes the coverage report again, for the old code
+                    "tests_catch_change",
                     "review_clean",
                 ],
                 requires_steps=True,

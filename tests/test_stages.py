@@ -40,7 +40,13 @@ Khuyến nghị: A.
 | AC | Test |
 | AC-1 | test_ac1_refund_within_30_days |
 | AC-2 | test_ac2_refund_rejected_after_30_days |
+| TC | AC | Loại | Nội dung |
+| TC-1 | AC-1 | hợp lệ | đơn 10 ngày được hoàn |
+| TC-2 | AC-1 | biên | đơn đúng 30 ngày được hoàn |
+| TC-3 | AC-2 | hợp lệ | đơn 40 ngày bị từ chối |
+| TC-4 | AC-2 | biên | đơn 31 ngày bị từ chối |
 """
+PLAN_NO_EDGE_FOR_AC2 = PLAN_GOOD.replace("| TC-4 | AC-2 | biên | đơn 31 ngày bị từ chối |\n", "")
 
 
 def done(ctx: TurnCtx, text: str = "") -> TurnResult:
@@ -119,7 +125,10 @@ async def test_code_ticket_goes_through_stages_with_gates_anyone_passes(office: 
         await ctx.office("doc_put", {"key": "plan", "body": "Sửa RefundService.", "base_revision": None})
         out = await ctx.office("stage_complete", {"summary": "plan"})
         assert "plan_has_options" in out and "plan_has_ac_map" in out
-        await ctx.office("doc_put", {"key": "plan", "body": PLAN_GOOD, "base_revision": 1})
+        await ctx.office("doc_put", {"key": "plan", "body": PLAN_NO_EDGE_FOR_AC2, "base_revision": 1})
+        out = await ctx.office("stage_complete", {"summary": "thiếu ca biên"})
+        assert "test_design" in out and "AC-2 chỉ có ca hợp lệ" in out  # AC-15: the message names the AC
+        await ctx.office("doc_put", {"key": "plan", "body": PLAN_GOOD, "base_revision": 2})
         out = await ctx.office("stage_complete", {"summary": "2 phương án, khuyến nghị A"})
         assert "gate" in out
         return done(ctx)

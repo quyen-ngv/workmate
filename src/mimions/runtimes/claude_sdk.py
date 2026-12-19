@@ -271,16 +271,17 @@ class ClaudeSdkRuntime:
                 out["updatedInput"] = {**args, "command": ctx.guard.wrap(tool_use_id, str(args["command"]), SHELLS[tool])}
             return {"hookSpecificOutput": out}
 
-        def told(event: str, tool_use_id: str | None) -> dict[str, Any]:
-            notes = ctx.guard.tool_ended(tool_use_id) if ctx.guard is not None else None
+        def told(event: str, tool_use_id: str | None, *more: str | None) -> dict[str, Any]:
+            guard_note = ctx.guard.tool_ended(tool_use_id) if ctx.guard is not None else None
+            notes = "\n\n".join(n for n in (guard_note, *more) if n)  # one blank line between the notes
             return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": notes}} if notes else {}
 
         async def post_tool_use(data: Any, tool_use_id: str | None, _ctx: Any) -> dict[str, Any]:
             args = data.get("tool_input") or {}
             if ctx.guard is not None and isinstance(args.get("command"), str):
                 args = {**args, "command": ctx.guard.unwrap(args["command"])}
-            await ctx.gate.after_tool(data["tool_name"], args, data.get("tool_response"))
-            return told("PostToolUse", tool_use_id)
+            after = await ctx.gate.after_tool(data["tool_name"], args, data.get("tool_response"))
+            return told("PostToolUse", tool_use_id, after if isinstance(after, str) else None)
 
         async def post_tool_use_failure(_data: Any, tool_use_id: str | None, _ctx: Any) -> dict[str, Any]:
             return told("PostToolUseFailure", tool_use_id)

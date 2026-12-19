@@ -70,6 +70,7 @@ class Menus:
         self.office = bridge.office
         self.wizards: dict[int | None, Wizard] = {}
         self._skills: list[Any] = []
+        self._archived: list[Any] = []
 
     # ---- entry points (called by the bridge) --------------------------------------------------------
 
@@ -349,13 +350,43 @@ class Menus:
 
     async def skills(self, thread: int | None) -> None:
         self._skills = self.office.skills.list()
-        if not self._skills:
+        if not self._skills and not self.office.skills.archived():
             await self.bridge.send(thread, "📘 Chưa có skill nào.")
             return
         rows = [
-            [b(f"📘 {s.ref.name}" + (f" · {s.ref.owner}" if s.ref.owner else " · chung"), f"m:s:{i}")] for i, s in enumerate(self._skills[:60])
+            [
+                b(
+                    f"📘 {s.ref.name}" + (f" · {s.ref.owner}" if s.ref.owner else " · chung") + (f" · cũ {s.idle_days} ngày" if s.state == "stale" else ""),
+                    f"m:s:{i}",
+                )
+            ]
+            for i, s in enumerate(self._skills[:60])
         ]
+        if archived := self.office.skills.archived():
+            self._archived = archived
+            rows.append([b(f"🗄 Đã lưu trữ ({len(archived)})", "m:sa")])
         await self.bridge.send(thread, f"📘 <b>{len(self._skills)} skill</b> — chọn để đọc:", rows)
+
+    async def _b_sa(self, thread: int | None, _message_id: int) -> str:
+        self._archived = self.office.skills.archived()
+        if not self._archived:
+            return "Không có skill nào đã lưu trữ."
+        rows = [
+            [b(f"♻️ Khôi phục {s.ref.name} · {s.ref.owner}", f"m:sr:{i}")] for i, s in enumerate(self._archived[:60])
+        ]
+        await self.bridge.send(thread, f"🗄 <b>{len(self._archived)} skill đã lưu trữ</b> — không xoá, khôi phục được:", rows)
+        return "OK"
+
+    async def _b_sr(self, thread: int | None, _message_id: int, index: str) -> str:
+        try:
+            ref = self._archived[int(index)].ref
+        except (IndexError, ValueError):
+            return "Danh sách đã cũ, gõ /skills lại."
+        try:
+            await self.office.skills.restore(ref, author="user")
+        except OfficeError as exc:
+            return str(exc)[:190]
+        return f"Đã khôi phục skill {ref.name}"
 
     async def _b_s(self, thread: int | None, _message_id: int, index: str) -> str:
         try:

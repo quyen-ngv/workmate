@@ -96,6 +96,15 @@ You are an employee in an office of AI actors. All work is managed through ticke
 """
 
 
+def skill_line(s: Skill) -> str:
+    """One skill in a prompt list; a stale one says how long it has been idle."""
+    return f"- {s.ref.name}: {s.description}" + (f" (cũ {s.idle_days} ngày)" if s.state == "stale" else "")
+
+
+def active_first(skills: list[Skill]) -> list[Skill]:
+    return sorted((s for s in skills if s.state != "archived"), key=lambda s: s.state != "active")  # stable: names keep order
+
+
 def system_prompt(
     position: Position,
     actor: Actor,
@@ -114,7 +123,7 @@ def system_prompt(
     if position.instructions.strip():
         parts.append(f"# Your role\n{position.instructions.strip()}")
     if skills:
-        listing = "\n".join(f"- {s.ref.name}: {s.description}" for s in skills[:40])
+        listing = "\n".join(skill_line(s) for s in active_first(skills)[:40])
         parts.append(f"# Your skills (read one with skill_read before using it)\n{listing}")
     if memories:
         # Dates let the model prefer the newer of two conflicting memories.

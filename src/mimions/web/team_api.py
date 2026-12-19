@@ -640,6 +640,8 @@ class SetupProject(BaseModel):
     timeouts: dict[str, int] | None = None  # seconds per command: {"test": 1800}
     env: dict[str, str] | None = None  # the build's own variables, never a secret
     test_glob: list[str] | None = None  # which files are tests (checks tests_changed, coverage)
+    on_edit: str | None = None  # one command run after each file the AI edits, "{file}" = the path; its errors go back to the AI
+    on_edit_files: list[str] | None = None  # globs of the files on_edit is run for; empty = every file
     # UI evidence (SI-23): how the office runs the app for screenshots; all empty = no UI profile
     ui_seed: str = ""
     ui_start: str = ""
@@ -745,7 +747,14 @@ def _build_settings(body: SetupProject) -> dict[str, Any]:
         sent["env"] = {k.strip(): v for k, v in body.env.items() if k.strip()}
     if body.test_glob is not None:
         sent["test_glob"] = [g.strip() for g in body.test_glob if g.strip()]
-    check_profile(sent)
+    if body.on_edit is not None:
+        command = _argv(body.on_edit)
+        if command and not isinstance(command[0], str):
+            raise HTTPException(422, "Lệnh sau mỗi lần sửa file chỉ nhận một lệnh (một dòng)")
+        sent["on_edit"] = command
+    if body.on_edit_files is not None:
+        sent["on_edit_files"] = [g.strip() for g in body.on_edit_files if g.strip()]
+    check_profile({k: v for k, v in sent.items() if v})
     return sent
 
 
@@ -794,7 +803,10 @@ def register_setup(app: FastAPI, office: Office) -> None:
                 "effort": office.settings.ai_effort or "", "efforts": list(EFFORTS), "kiro": KiroAcpRuntime.options(),
             },
             "projects": [
-                {**p.model_dump(), "test": _cmd(p.profile, "test"), "build": _cmd(p.profile, "build"), "lint": _cmd(p.profile, "lint"), "setup": _cmd(p.profile, "setup"), **_ui_fields(p.profile)}
+                {
+                    **p.model_dump(), "test": _cmd(p.profile, "test"), "build": _cmd(p.profile, "build"), "lint": _cmd(p.profile, "lint"), "setup": _cmd(p.profile, "setup"),
+                    "on_edit": _plain_cmd(p.profile, "on_edit"), "on_edit_files": p.profile.get("on_edit_files") or [], **_ui_fields(p.profile),
+                }
                 for p in projects
             ],
             # team settings without any secret value: an old MCP entry may hold a token inline

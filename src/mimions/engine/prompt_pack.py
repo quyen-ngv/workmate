@@ -23,6 +23,7 @@ from mimions.domain.org import Actor
 from mimions.domain.run import WakeRequest
 from mimions.domain.stage import StageDef, StageRun, StageTemplate
 from mimions.domain.work import Comment, Interaction, InteractionKind, Ticket
+from mimions.engine.context import active_first, skill_line
 
 DOSSIER_LIMIT = 12_000
 RULES_LIMIT = 8_000
@@ -97,6 +98,9 @@ Goal: an exact, testable requirement the BA can approve.
   (process, documents) or a UI that is hard to automate: it is then checked by a person at the gate, not by a test.
   It still needs Given / When / Then and a line "Cách kiểm: …" saying how it will be checked. At most half of the
   ACs may be [review]. Inside an AC never write another AC's id: the text after it is counted as that other AC.
+- Do not use words that cannot be measured in an AC (fast, easy to use, reasonable, "nhanh", "thân thiện",
+  "hợp lý", "v.v.", "if possible"): write a number, a limit or what the user sees. Text shown verbatim in the
+  interface (a button label) stays: put it in quotes. The check ac_testable fails on these words.
 - Tag an AC "[ui]" right after its id (e.g. "AC-4 [ui]: …", with [review] too: "AC-4 [ui] [review]: …") when it
   is about what people see in the user interface: the build stage then needs a screenshot of it. [ui] does not
   change the test rule: an AC [ui] still needs a test unless it is also [review].
@@ -113,7 +117,13 @@ Goal: a plan a Dev can choose from and approve.
   1. Options: at least "Phương án A" and "Phương án B" with trade-offs, and which one you recommend and why.
   2. Files/modules to change and why. 3. Risks (schema, public API, other teams' services).
   4. Test plan: a table mapping every AC-n to the tests that prove it (unit / integration / e2e). An AC tagged
-     [review] is mapped to how it will be checked by review instead of a test.
+     [review] is mapped to how it will be checked by review instead of a test. Also list the test cases, one line
+     each: `| TC-n | AC-n | kind | content |` (or `- TC-n (AC-n) [kind] content`). Kind is exactly one of: `hợp lệ`
+     (a valid partition), `biên` (boundary value and its neighbour), `lỗi` (invalid partition / rejected input),
+     `bảng` (one rule of a decision table), `trạng thái` (one state transition, valid or not). Every AC not tagged
+     [review] needs at least one `hợp lệ` case and one case of another kind, or a line
+     `AC-n: không có ca biên/lỗi: <reason>` (reason not empty; it still needs a `hợp lệ` case). TC ids are unique.
+     Hints: ordered values → `biên`; several conditions combined → `bảng`; a life cycle → `trạng thái`.
   5. Access needs: environments, databases, services the build needs (or "none").
 - stage_complete: a Dev chooses and approves (they may edit the plan first: always follow the approved revision).""",
     "scope": """\
@@ -147,6 +157,9 @@ Goal: an automation design the people can approve.
 Goal: working, tested changes that follow the approved plan.
 - First call plan_steps. For code, test first: write failing tests for each AC (name or tag them with the AC id,
   e.g. test_ac1_…, @DisplayName("AC-1 …")), implement, make them pass, run the project's build/test/lint.
+- Commit before stage_complete: the office then runs the tests once more with the code you changed put back to the
+  merge base (the new tests must go red there). For a pure refactor whose tests stay green, write a line in the
+  `handoff`: "không cần test đỏ: <lý do>".
 - Work only in your working directory (the ticket's git worktree). Follow the approved `plan`; record any
   deviation with plan_deviation (major=true when it changes scope, design or risk).
 - After a few edits of one file, run a syntax check (e.g. `node --check`, `python -m py_compile`) or its related
@@ -328,7 +341,7 @@ def build(
             + "\n".join(f"- {s['key']} · {s['title']} ({s['status']})" for s in similar)
         )
     if skills:
-        known.append("Skills (read with skill_read before using):\n" + "\n".join(f"- {s.ref.name}: {s.description}" for s in skills[:30]))
+        known.append("Skills (read with skill_read before using):\n" + "\n".join(skill_line(s) for s in active_first(skills)[:30]))
     parts["known"] = "# What the team already knows\n" + "\n\n".join(known) if known else ""
     route = " → ".join(f"[{s.id}]" if s.id == stage.id else s.id for s in template.stages)
     gate = f"After it: gate '{stage.gate}'." if stage.gate else "No gate after it."

@@ -1557,6 +1557,8 @@ function projectForm(p, projectOpts) {
       <label>Lệnh test<textarea data-pf="test" rows="1" placeholder="vd. mvn -q test" title="Nhiều lệnh: mỗi dòng một lệnh">${esc(p.test)}</textarea></label>
       <label>Lệnh build<textarea data-pf="build" rows="1" placeholder="vd. mvn -q package -DskipTests" title="Nhiều lệnh: mỗi dòng một lệnh">${esc(p.build)}</textarea></label>
       <label>Lệnh lint<textarea data-pf="lint" rows="1" title="Nhiều lệnh: mỗi dòng một lệnh">${esc(p.lint)}</textarea></label>
+      <label>Lệnh sau mỗi lần sửa file<input data-pf="on_edit" value="${esc(p.on_edit || "")}" placeholder="vd. uv run ruff check {file}" title="Chạy sau mỗi lần AI sửa file; {file} là đường dẫn file vừa sửa. Báo lỗi (exit khác 0) quay lại cho AI ngay trong lượt (Claude); Kiro chỉ chạy lệnh và ghi sự kiện. Một lệnh, timeout 20 giây (timeouts: on_edit=...)"></label>
+      <label>Chỉ chạy cho file (glob)<input data-pf="on_edit_files" value="${esc((p.on_edit_files || []).join(", "))}" placeholder="vd. src/**/*.py, tests/**/*.py" title="Để trống = mọi file"></label>
       <label>Lệnh setup<textarea data-pf="setup" rows="1" placeholder="vd. npm ci" title="Chạy trước lệnh build (tải thư viện). Nhiều lệnh: mỗi dòng một lệnh">${esc(p.setup || "")}</textarea></label>
       <label>Timeout (giây) từng lệnh<textarea data-pf="timeouts" rows="1" placeholder="vd. test=1800" title="Mỗi dòng: LỆNH=SỐ GIÂY (setup, build, test, lint). Mặc định 900">${esc(kvLines((p.profile || {}).timeouts))}</textarea></label>
       <label>Biến môi trường build (không bí mật)<textarea data-pf="env" rows="1" placeholder="vd. MAVEN_OPTS=-Xmx2g" title="Mỗi dòng: TÊN=GIÁ TRỊ. Token, mật khẩu: đặt trong môi trường của máy hoặc dùng kết nối">${esc(kvLines((p.profile || {}).env))}</textarea></label>
@@ -1672,7 +1674,7 @@ document.addEventListener("click", (e) => {
     const v = (n) => ($(`[data-pf="${n}"]`, box)?.value || "").trim();
     const timeouts = Object.fromEntries(Object.entries(kvParse(v("timeouts"))).map(([name, s]) => [name, Number(s)]));
     if (Object.values(timeouts).some((s) => !Number.isInteger(s) || s <= 0)) throw new Error("Timeout: mỗi dòng LỆNH=SỐ GIÂY, vd. test=1800");
-    const build = { setup: v("setup"), timeouts, env: kvParse(v("env")) };
+    const build = { setup: v("setup"), timeouts, env: kvParse(v("env")), on_edit: v("on_edit"), on_edit_files: v("on_edit_files").split(/[\s,]+/).filter(Boolean) };
     const r = await api("/api/setup/project", { method: "POST", body: { id: ds.saveProject === "new" ? null : ds.saveProject, name: v("name"), path: v("path"), repo_url: v("repo_url") || null, code_connection: v("code_connection"), main_branch: v("main_branch"), test: v("test"), build: v("build"), lint: v("lint"), ui_seed: v("ui_seed"), ui_start: v("ui_start"), ui_url: v("ui_url"), ui_paths: v("ui_paths"), ...build } });
     toast(r.imported_rules.length ? `Đã lưu · nhập ${r.imported_rules.length} quy ước từ repo` : "Đã lưu");
     await pageSetup();

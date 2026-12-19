@@ -71,6 +71,10 @@ class Settings(BaseModel):
     docs_pull_s: float = 120  # how often the remote is fetched (0 = only when a code host announces a push)
     index_sweep_s: float = 300  # how often the code index is brought up to the main branches in the background (0 = off)
     code_api_connections: list[str] = []  # code-host connections that must not be cloned: read through the API instead
+    # Skills the AI wrote (services/skills.py): idle more than skill_stale_days = stale; idle more than
+    # skill_archive_days = moved to the archive (never deleted, restorable). skill_archive_days 0 = never archive.
+    skill_stale_days: int = 14
+    skill_archive_days: int = 30
     ai_review: bool = True  # an independent reviewer session reads the diff before a build stage finishes
     # The office as a read-only MCP server at /mcp for developers' IDEs, each with a personal token (web/mcp_api.py).
     # Off unless asked for: it lets code and documents be read from outside the office's own runs.

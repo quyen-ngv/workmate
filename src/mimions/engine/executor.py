@@ -879,8 +879,8 @@ class _CountingGate:
         self.calls += 1
         return await self.gate.before_tool(tool, args, tool_use_id)
 
-    async def after_tool(self, tool: str, args: dict[str, Any], result: Any) -> None:
-        await self.gate.after_tool(tool, args, result)
+    async def after_tool(self, tool: str, args: dict[str, Any], result: Any) -> str | None:
+        return await self.gate.after_tool(tool, args, result)
 
 
 def _model_for(office: Office, actor: Actor, position: Position) -> str:

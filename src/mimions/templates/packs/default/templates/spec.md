@@ -24,6 +24,8 @@ Quy tắc kiểm được bằng một ví dụ cụ thể. Quy tắc trái vớ
 
 ### BR-1: <quy tắc>
 Điều kiện, giá trị, ngoại lệ.
+Ví dụ 1: <giá trị vào cụ thể, trường hợp áp dụng> → <kết quả mong đợi>
+Ví dụ 2: <giá trị tại ngưỡng, hoặc trường hợp quy tắc không áp dụng> → <kết quả mong đợi>
 Truy vết: REQ-1
 
 ## 5. Thay đổi so với hiện trạng

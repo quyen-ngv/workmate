@@ -59,22 +59,41 @@ class CodeIntelService:
     def __init__(self, office: Office) -> None:
         self.office = office
         self._store: IndexStore | None = None
+        self._reader: IndexStore | None = None
         self._lock = asyncio.Lock()  # one indexing pass at a time; fair: a waiting tool goes before the sweep's next repo
+        self._passes = 0  # passes running or waiting for the lock (the lock alone says free while a waiter is next)
         self._pending: set[str] = set()  # repos read as they are while a background pass waits to bring them up to date
         self._tasks: set[asyncio.Task[Any]] = set()
         self.options = IndexOptions()
 
     @property
     def store(self) -> IndexStore:
+        """The connection passes write with (in a worker thread)."""
         if self._store is None:
             self._store = IndexStore(self.office.settings.data_dir / "index.db")
         return self._store
 
     @property
+    def reader(self) -> IndexStore:
+        """A connection of its own for the tools: in WAL mode it reads what is committed, never the half-written
+        transaction of a running pass, and a long statement of that pass (DELETE, VACUUM) does not hold it."""
+        if self._reader is None:
+            path = self.store.path
+            self._reader = IndexStore(path) if path != ":memory:" else self.store
+        return self._reader
+
+    @property
     def query(self) -> CodeQuery:
-        return CodeQuery(self.store)
+        return CodeQuery(self.reader)
+
+    @property
+    def busy(self) -> bool:
+        return self._lock.locked() or self._passes > 0
 
     def close(self) -> None:
+        if self._reader is not None and self._reader is not self._store:
+            self._reader.close()
+        self._reader = None
         if self._store is not None:
             self._store.close()
             self._store = None
@@ -161,6 +180,13 @@ class CodeIntelService:
     # ---- indexing --------------------------------------------------------------------------------------------
 
     async def index(self, repo: Repo, *, options: IndexOptions | None = None) -> IndexState:
+        self._passes += 1
+        try:
+            return await self._index(repo, options)
+        finally:
+            self._passes -= 1
+
+    async def _index(self, repo: Repo, options: IndexOptions | None) -> IndexState:
         async with self._lock:
             try:
                 try:
@@ -183,22 +209,24 @@ class CodeIntelService:
         `git rev-parse` and `git ls-tree`."""
         states = []
         for repo in repos:
-            row = self.store.repo(repo.slug)
-            ready = row is not None and row["state"] == "ready"
-            if ready and repo.slug in self._pending:
-                states.append(self._state(repo.slug))
+            row = self.reader.repo(repo.slug)
+            indexed = row is not None and row["indexed_commit"] is not None and row["state"] in ("ready", "indexing")
+            if indexed and (repo.slug in self._pending or (row["state"] == "indexing" and self.busy)):  # type: ignore[index]
+                # its own pass is queued or running: read what was committed before it
+                states.append(self._state(repo.slug, updating=True))
                 continue
+            ready = indexed and row["state"] == "ready"  # type: ignore[index]
             head = None
             if ready and repo.path is not None:
-                # a plain folder walks every file for its commit: while a pass holds the lock a tool waits for it a little only
-                wait = HEAD_WAIT_S if self._lock.locked() else None
+                # a plain folder walks every file for its commit: while a pass runs a tool waits for it a little only
+                wait = HEAD_WAIT_S if self.busy else None
                 try:
                     head = await asyncio.wait_for(asyncio.to_thread(lambda r=repo: local_source(r.path, r.branch).commit()), wait)  # type: ignore[arg-type]
                 except (SyncError, TimeoutError):
                     head = None
             if ready and head is not None and head == row["indexed_commit"]:  # type: ignore[index]
                 states.append(self._state(repo.slug))
-            elif ready and self._lock.locked():
+            elif ready and self.busy:
                 # another pass holds the lock (a background sweep of a big repo takes minutes): an AI's code tool
                 # reads the index it has, a little behind, and the repo is brought up to date behind it (AO-13, 19/12)
                 self._refresh_later(repo)
@@ -225,9 +253,10 @@ class CodeIntelService:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    def _state(self, slug: str) -> IndexState:
-        state = state_of(self.store, slug)
-        return state.model_copy(update={"updating": True}) if slug in self._pending else state
+    def _state(self, slug: str, *, updating: bool = False) -> IndexState:
+        state = state_of(self.reader, slug)
+        updating = updating or slug in self._pending or (state.state == "indexing" and state.indexed_commit is not None and self.busy)
+        return state.model_copy(update={"updating": True}) if updating else state
 
     async def status(self, repos: list[Repo]) -> list[IndexState]:
         return [self._state(r.slug) for r in repos]

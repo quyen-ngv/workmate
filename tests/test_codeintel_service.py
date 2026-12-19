@@ -69,7 +69,7 @@ async def test_a_ready_index_is_read_while_another_pass_holds_the_lock() -> None
 
     service = CodeIntelService(SimpleNamespace())  # type: ignore[arg-type]
     rows = {"ready": {"state": "ready", "indexed_commit": "old"}, "new": None}
-    service._store = SimpleNamespace(repo=lambda slug: rows[slug])  # type: ignore[assignment]
+    service._store = service._reader = SimpleNamespace(repo=lambda slug: rows[slug])  # type: ignore[assignment]
     indexed: list[str] = []
 
     async def index(repo, **_kw):
@@ -204,6 +204,69 @@ async def test_ac1_three_calls_queue_one_background_pass(tmp_path: Path) -> None
     await wait_until(lambda: not service._pending)
     assert calls == ["a"]
     assert [s.updating for s in await service.status([a])] == [False]
+
+
+def slow_passes(service: CodeIntelService, delays: dict[str, float]) -> dict[str, threading.Event]:
+    """Real passes, slowed down inside their write transaction: after each file is written the worker thread
+    sleeps `delays[slug]`. The returned events say a repo's write transaction is open."""
+    in_tx = {slug: threading.Event() for slug in delays}
+    real = service.source
+
+    async def source(repo: Repo) -> Any:
+        src = await real(repo)
+        read = src.read_many
+
+        def read_many(files: Any) -> Any:
+            for item in read(files):
+                yield item
+                in_tx[repo.slug].set()
+                time.sleep(delays[repo.slug])
+
+        src.read_many = read_many  # type: ignore[method-assign]
+        return src
+
+    service.source = source  # type: ignore[method-assign]
+    return in_tx
+
+
+async def test_ac12_ac1_code_outline_answers_while_a_real_pass_of_a_big_repo_writes_the_db(tmp_path: Path) -> None:
+    service = service_in(tmp_path)
+    a, big = git_repo(tmp_path, "a"), git_repo(tmp_path, "big", 300)
+    await service.index(a)
+    add_function(a)
+    in_tx = slow_passes(service, {"big": 0.02, "a": 3.0})
+    sweep = asyncio.create_task(service.index(big))  # ~6 s with its write transaction open
+    await wait_until(in_tx["big"].is_set)
+    ctx = tool_ctx(service, [a])
+    started = time.monotonic()
+    text = await asyncio.wait_for(code_tools.code_outline({"path": "gen/m1.py"}, ctx), timeout=5)
+    assert time.monotonic() - started <= 5 and not sweep.done()
+    assert "đang cập nhật" in text and "f_1" in text
+    await asyncio.wait_for(sweep, timeout=60)
+    # A's own background pass: what it has written but not committed yet is never read
+    await wait_until(in_tx["a"].is_set)
+    text = await asyncio.wait_for(code_tools.code_outline({"path": "gen/m1.py"}, ctx), timeout=5)
+    assert "f_1" in text and "added" not in text and "đang cập nhật" in text
+    await wait_until(lambda: not service._pending, timeout=30)
+    text = await code_tools.code_outline({"path": "gen/m1.py"}, ctx)
+    assert "added" in text and "đang cập nhật" not in text
+
+
+async def test_ac1_a_pass_waiting_for_the_lock_counts_as_busy(tmp_path: Path) -> None:
+    """The lock says free between one pass and the waiter it woke: a tool must not queue behind that waiter."""
+    service = service_in(tmp_path)
+    a, other = git_repo(tmp_path, "a"), git_repo(tmp_path, "other")
+    await service.index(a)
+    add_function(a)
+    await service._lock.acquire()
+    queued = asyncio.create_task(service.index(other))
+    await asyncio.sleep(0.05)
+    service._lock.release()
+    assert not service._lock.locked() and service.busy
+    states = await asyncio.wait_for(service.ensure([a]), timeout=5)
+    assert states[0].updating is True
+    await queued
+    await wait_until(lambda: not service._pending)
 
 
 @pytest.fixture

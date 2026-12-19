@@ -149,9 +149,10 @@ class ActivityTracker:
                 kind="usage",
                 title=f"{TURN_END.get(status, f'Kết thúc lượt ({status})')} · {tokens / 1000:.1f}k tok"
                 + (f" · ${payload['cost_usd']:.3f}" if payload.get("cost_usd") else "")
-                + (f" · {usage['model']}" if usage.get("model") else ""),
+                + (f" · {usage['model']}" if usage.get("model") else "")
+                + (f" · {payload['effort']}" if payload.get("effort") else ""),
                 status="error" if status in ("error", "max_turns") else "ok",
-                fields={"tokens": tokens, "status": status, "model": usage.get("model") or ""},
+                fields={"tokens": tokens, "status": status, "model": usage.get("model") or "", "effort": payload.get("effort") or ""},
             )
         if kind == "retry":
             return Activity(

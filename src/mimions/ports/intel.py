@@ -116,6 +116,7 @@ class IndexState(BaseModel):
     edges: int = 0
     took_s: float = 0.0
     error: str | None = None
+    updating: bool = False  # read as it is while a pass in the background brings it up to its source
 
 
 class Fact(BaseModel):

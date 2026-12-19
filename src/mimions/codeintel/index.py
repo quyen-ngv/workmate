@@ -1,7 +1,7 @@
 """The indexing pipeline: source at a commit → manifest → text chunks → symbols → raw graph facts → resolved graph.
 
-Only files whose blob changed since the last pass are read and parsed again. The graph edges are resolved again for
-the whole repository after every pass (cheap: names and imports are already in the raw tables).
+Only files whose blob changed since the last pass are read and parsed again, and only the part of the graph they reach
+is resolved again (graph.Dirty). A source at the commit already indexed is left alone: nothing is written.
 """
 
 from __future__ import annotations
@@ -101,15 +101,18 @@ def index_repo(store: IndexStore, slug: str, source: Source, options: IndexOptio
         level = "text"  # tree-sitter is not installed
     started = time.monotonic()
     repo_id = store.ensure_repo(slug, **repo_fields)
+    before = store.repo(slug)
+    assert before is not None
+    relevel = before["level"] != level  # another level: every file is derived again
     try:
         commit = source.commit()
+        if not relevel and before["state"] == "ready" and before["indexed_commit"] == commit:
+            return state_of(store, slug)  # nothing changed: not one write (a pass of the sweep costs a read)
         listed = source.files()
     except SyncError as exc:
         store.update_repo(repo_id, state="error", error=str(exc), updated_at=_now())
         return state_of(store, slug)
-    before = store.repo(slug)
-    assert before is not None
-    relevel = before["level"] != level  # another level: every file is derived again
+    partial = not relevel and before["state"] == "ready"  # else (first pass, a failed one, another level) all edges again
     store.update_repo(repo_id, state="indexing", head_commit=commit, error=None)
 
     wanted: dict[str, tuple[SourceFile, str, str]] = {}
@@ -132,6 +135,8 @@ def index_repo(store: IndexStore, slug: str, source: Source, options: IndexOptio
     )
     active = [e for e in active if e.applies(facts)]
     errors: list[str] = []
+    old_ids = [int(r["id"]) for r in removed] + [int(known[v[0].path]["id"]) for v in changed if v[0].path in known]
+    shapes_before = graph.shapes(store, old_ids) if partial and level == "graph" else {}
     store.begin()
     try:
         for row in removed:
@@ -161,20 +166,30 @@ def index_repo(store: IndexStore, slug: str, source: Source, options: IndexOptio
             return state_of(store, slug)
         raise
 
+    resolved = 0
     if level == "graph":
-        store.begin()
-        try:
-            graph.resolve(store, repo_id)
-            store.commit()
-        except Exception as exc:
-            store.rollback()
-            errors.append(f"graph: {type(exc).__name__}: {exc}"[:200])
+        dirty = None
+        if partial:
+            new_ids = [int(r["id"]) for r in store.all("SELECT id FROM files WHERE repo_id = ? AND path IN (SELECT value FROM json_each(?))",
+                                                        (repo_id, json.dumps([v[0].path for v in changed])))]  # fmt: skip
+            dirty = graph.Dirty(files=set(new_ids), nodes={n for s in shapes_before.values() for n in s.nodes})
+            dirty.names = graph.changed_names(shapes_before, graph.shapes(store, new_ids))
+        for attempt in ((dirty, None) if dirty is not None else (None,)):
+            store.begin()
+            try:
+                resolved = graph.resolve(store, repo_id, attempt)
+                store.commit()
+                break
+            except Exception as exc:
+                store.rollback()
+                errors.append(f"graph: {type(exc).__name__}: {exc}"[:200])  # a partial resolve that broke: from scratch
     stats = {
         "files": int(store.one("SELECT count(*) FROM files WHERE repo_id = ?", (repo_id,))[0]),  # type: ignore[index]
         "symbols": int(store.one("SELECT count(*) FROM nodes WHERE repo_id = ? AND kind = 'symbol'", (repo_id,))[0]),  # type: ignore[index]
         "edges": int(store.one("SELECT count(*) FROM edges WHERE repo_id = ?", (repo_id,))[0]),  # type: ignore[index]
         "changed": len(changed),
         "removed": len(removed),
+        "resolved": resolved,
         "took_s": round(time.monotonic() - started, 2),
         "errors": errors[:20],
         "extractors": [e.name for e in active],

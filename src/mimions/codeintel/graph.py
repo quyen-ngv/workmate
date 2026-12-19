@@ -6,6 +6,13 @@ There is no type information, so every edge says how it was found:
   resolved   through an import, the same file or the same class
   heuristic  by name only (a unique name in the repository, `limitService` → class `LimitService`)
 A call to something that is not defined in the repository (a builtin, a library) gives no edge.
+
+After a pass that changed a few files only part of the graph is resolved again (`Dirty`): the changed files, the files
+with an edge to what the changed and removed files had, and the files whose calls, bases or imports name something
+those files defined or stopped defining. Every lookup of `_resolve_call` and of the bases ends on a name the calling
+file writes (a segment of a call, a base, an import), so a file that writes none of the changed names resolves to the
+same edges. One known difference with a resolve from scratch: two files that define the same qualified name (the
+first one by id wins) may swap after one of them is parsed again.
 """
 
 from __future__ import annotations
@@ -14,9 +21,104 @@ import json
 import posixpath
 import re
 from collections import defaultdict
+from dataclasses import dataclass, field
 from typing import Any
 
 from .store import IndexStore
+
+CHUNK = 500  # ids per `IN (...)`
+MAX_PREFILTER = 100  # changed names SQLite filters the raw rows by before Python splits them into tokens
+TOKEN = re.compile(r"[\w$]+")
+PACKAGE_FILES = {"index", "__init__", "mod", "main", "lib"}  # a file named after its folder: the folder is imported
+Signature = tuple[str, str, str, str]  # name, qualified, sub_kind, qualified of the parent
+
+
+@dataclass
+class Dirty:
+    """What one pass changed, for a partial resolve."""
+
+    files: set[int] = field(default_factory=set)  # ids of the files parsed again
+    names: set[str] = field(default_factory=set)  # names whose definitions changed (symbols, modules of added/removed files)
+    nodes: set[int] = field(default_factory=set)  # node ids the changed and removed files had before the pass
+
+
+@dataclass
+class FileShape:
+    """What other files can see of one file: its module and its symbols."""
+
+    module: str
+    symbols: set[Signature]
+    nodes: set[int]
+
+
+def _tokens(text: str) -> list[str]:
+    return TOKEN.findall(text)
+
+
+def _chunks(ids: list[int]) -> list[list[int]]:
+    return [ids[i : i + CHUNK] for i in range(0, len(ids), CHUNK)]
+
+
+def shapes(store: IndexStore, file_ids: list[int]) -> dict[str, FileShape]:
+    """path → shape of these files (read before they are dropped, or after they are written)."""
+    rows: list[Any] = []
+    for part in _chunks(file_ids):
+        marks = ",".join("?" * len(part))
+        rows += store.all(
+            f"SELECT n.id, n.kind, n.sub_kind, n.name, n.qualified, n.parent, n.meta_json, f.path FROM nodes n JOIN files f ON f.id = n.file_id "
+            f"WHERE n.file_id IN ({marks}) AND n.kind IN ('file', 'symbol')",
+            part,
+        )
+    qualified = {int(r["id"]): r["qualified"] for r in rows}
+    found: dict[str, FileShape] = {}
+    for r in rows:
+        shape = found.setdefault(r["path"], FileShape("", set(), set()))
+        shape.nodes.add(int(r["id"]))
+        if r["kind"] == "file":
+            shape.module = json.loads(r["meta_json"] or "{}").get("module", "")
+        else:
+            shape.symbols.add((r["name"], r["qualified"], r["sub_kind"], qualified.get(r["parent"], "")))
+    return found
+
+
+def changed_names(before: dict[str, FileShape], after: dict[str, FileShape]) -> set[str]:
+    """Names whose meaning for other files changed: symbols defined, dropped or moved; and the module and path of a
+    file that appeared, disappeared or changed its module."""
+    names: set[str] = set()
+    for path in before.keys() | after.keys():
+        old, new = before.get(path), after.get(path)
+        if old is None or new is None or old.module != new.module:
+            # an import names a module or a path by its last part: `from pkg import mod`, `./dir` for dir/index.ts
+            for shape in (old, new):
+                if shape is not None:
+                    names.update(_tokens(shape.module)[-1:])
+            parts = _tokens(path.rsplit(".", 1)[0] if "." in path.rsplit("/", 1)[-1] else path)
+            names.update(parts[-2:] if parts and parts[-1] in PACKAGE_FILES else parts[-1:])
+        for name, qualified, _, _ in (old.symbols if old else set()) ^ (new.symbols if new else set()):
+            names.update(_tokens(name))
+            names.update(_tokens(qualified.rsplit(".", 1)[-1]))
+    return names
+
+
+def affected(store: IndexStore, repo_id: int, dirty: Dirty) -> set[int]:
+    """The files whose edges a partial resolve rebuilds."""
+    found = set(dirty.files)
+    for part in _chunks(sorted(dirty.nodes)):
+        marks = ",".join("?" * len(part))
+        for column in ("dst", "src"):
+            found.update(int(r[0]) for r in store.all(f"SELECT DISTINCT file_id FROM edges WHERE {column} IN ({marks})", part) if r[0] is not None)
+    names = dirty.names
+    if names:
+        listed = sorted(names)
+        for table, text in (("raw_calls", "name"), ("raw_bases", "base"), ("raw_imports", "module || ' ' || names_json || ' ' || alias_json")):
+            # SQLite keeps the rows that hold one of the names somewhere (fast, in C); the tokens decide
+            sql = f"SELECT file_id, {text} FROM {table} WHERE repo_id = ?"
+            if len(listed) <= MAX_PREFILTER:
+                sql += " AND (" + " OR ".join(f"instr({text}, ?) > 0" for _ in listed) + ")"
+            for file_id, value in store.conn.execute(sql, (repo_id, *listed) if len(listed) <= MAX_PREFILTER else (repo_id,)):
+                if file_id not in found and not names.isdisjoint(TOKEN.findall(value)):
+                    found.add(file_id)
+    return found
 
 SELF = {"self", "this", "cls", "super"}
 CLASS_KINDS = {"class", "interface", "enum", "record"}
@@ -75,11 +177,11 @@ class _Symbols:
         return found if 0 < len(found) <= MAX_CANDIDATES else []
 
 
-def _import_table(store: IndexStore, repo_id: int, sym: _Symbols) -> tuple[dict[int, dict[str, str]], list[tuple[int, int, int]]]:
+def _import_table(store: IndexStore, repo_id: int, sym: _Symbols, only: str = "") -> tuple[dict[int, dict[str, str]], list[tuple[int, int, int]]]:
     """Per file: local name → qualified name (of a symbol or a module) it was imported as. And the file → file edges."""
     names: dict[int, dict[str, str]] = defaultdict(dict)
     file_edges: list[tuple[int, int, int]] = []
-    for r in store.all("SELECT * FROM raw_imports WHERE repo_id = ?", (repo_id,)):
+    for r in store.all(f"SELECT * FROM raw_imports WHERE repo_id = ?{only}", (repo_id,)):
         file_id = int(r["file_id"])
         lang = sym.file_lang.get(file_id, "")
         module = r["module"]
@@ -183,12 +285,36 @@ def _resolve_call(name: str, caller: int | None, file_id: int, sym: _Symbols, im
     return [(i, "heuristic") for i in sym.unique(last, {"method"})] if len(sym.by_name.get(last, [])) == 1 else []
 
 
-def resolve(store: IndexStore, repo_id: int) -> None:
-    """Rebuild every edge and every fact node of the repository (inside the caller's transaction)."""
-    store.run("DELETE FROM edges WHERE repo_id = ?", (repo_id,))
-    store.run("DELETE FROM nodes WHERE repo_id = ? AND kind NOT IN ('file', 'symbol')", (repo_id,))
+def resolve(store: IndexStore, repo_id: int, dirty: Dirty | None = None) -> int:
+    """Rebuild the edges and fact nodes of the repository (inside the caller's transaction): all of them, or with
+    `dirty` only those of the affected files (a resolve from scratch when they are more than half the repository).
+    Returns how many files were resolved again."""
+    only = ""
+    fact_nodes: dict[tuple[str, str], int] = {}
+    done: set[tuple[int, int]] = set()
+    total = int(store.one("SELECT count(*) FROM files WHERE repo_id = ?", (repo_id,))[0])  # type: ignore[index]
+    files = affected(store, repo_id, dirty) if dirty is not None else None
+    if files is not None and not files:
+        return 0  # a pass that changed no file the graph sees
+    if files is not None and len(files) * 2 <= total:
+        store.run("CREATE TEMP TABLE IF NOT EXISTS resolve_files (id INTEGER PRIMARY KEY)")
+        store.run("DELETE FROM resolve_files")
+        store.conn.executemany("INSERT INTO resolve_files(id) VALUES (?)", [(i,) for i in files])
+        only = " AND file_id IN (SELECT id FROM resolve_files)"
+        store.run(f"DELETE FROM edges WHERE repo_id = ?{only}", (repo_id,))
+        # what the other files keep: their fact nodes are shared, their calls from a node of these files are not repeated
+        for r in store.all("SELECT id, kind, name FROM nodes WHERE repo_id = ? AND kind NOT IN ('file', 'symbol') ORDER BY id", (repo_id,)):
+            fact_nodes.setdefault((r["kind"], r["name"]), int(r["id"]))
+        done = {
+            (int(r[0]), int(r[1]))
+            for r in store.all(f"SELECT src, dst FROM edges WHERE kind = 'calls' AND src IN (SELECT id FROM nodes WHERE repo_id = ?{only})", (repo_id,))
+        }
+    else:
+        store.run("DELETE FROM edges WHERE repo_id = ?", (repo_id,))
+        store.run("DELETE FROM nodes WHERE repo_id = ? AND kind NOT IN ('file', 'symbol')", (repo_id,))
+        files = None
     sym = _Symbols(store, repo_id)
-    imports, file_edges = _import_table(store, repo_id, sym)
+    imports, file_edges = _import_table(store, repo_id, sym, only)
 
     def add(src: int, dst: int, kind: str, confidence: str, file_id: int | None, line: int | None, source: str, meta: dict[str, Any] | None = None) -> None:
         store.run(
@@ -202,8 +328,7 @@ def resolve(store: IndexStore, repo_id: int) -> None:
             seen.add((src_file, dst_file))
             add(sym.file_node[src_file], sym.file_node[dst_file], "imports", "exact", src_file, line, "parse")
 
-    done: set[tuple[int, int]] = set()
-    for r in store.all("SELECT * FROM raw_calls WHERE repo_id = ?", (repo_id,)):
+    for r in store.all(f"SELECT * FROM raw_calls WHERE repo_id = ?{only}", (repo_id,)):
         file_id = int(r["file_id"])
         caller = sym.by_qualified.get(r["caller"]) if r["caller"] else None
         src = caller if caller is not None else sym.file_node.get(file_id)
@@ -214,7 +339,7 @@ def resolve(store: IndexStore, repo_id: int) -> None:
                 done.add((src, dst))
                 add(src, dst, "calls", confidence, file_id, int(r["line"]), "parse")
 
-    for r in store.all("SELECT * FROM raw_bases WHERE repo_id = ?", (repo_id,)):
+    for r in store.all(f"SELECT * FROM raw_bases WHERE repo_id = ?{only}", (repo_id,)):
         file_id = int(r["file_id"])
         src = sym.by_qualified.get(r["symbol"])
         if src is None:
@@ -228,8 +353,7 @@ def resolve(store: IndexStore, repo_id: int) -> None:
             if dst != src:
                 add(src, dst, "extends", confidence, file_id, int(r["line"]), "parse")
 
-    fact_nodes: dict[tuple[str, str], int] = {}
-    for r in store.all("SELECT * FROM raw_facts WHERE repo_id = ?", (repo_id,)):
+    for r in store.all(f"SELECT * FROM raw_facts WHERE repo_id = ?{only}", (repo_id,)):
         fact = json.loads(r["fact_json"])
         file_id = int(r["file_id"])
         key = (fact["node_kind"], fact["name"])
@@ -242,3 +366,11 @@ def resolve(store: IndexStore, repo_id: int) -> None:
         src = sym.by_qualified.get(fact.get("symbol") or "") or sym.file_node.get(file_id)
         if src is not None:
             add(src, fact_nodes[key], fact["edge"], fact.get("confidence", "exact"), file_id, int(fact.get("line") or 0), r["extractor"], fact.get("meta"))
+    if files is None:
+        return total
+    # a fact node no edge reaches any more (the last file that named it changed or went away)
+    store.run(
+        "DELETE FROM nodes WHERE repo_id = ? AND kind NOT IN ('file', 'symbol') AND NOT EXISTS (SELECT 1 FROM edges WHERE edges.dst = nodes.id)",
+        (repo_id,),
+    )
+    return len(files)

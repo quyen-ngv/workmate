@@ -94,6 +94,8 @@ class Executor:
             project = await office.projects.get(ticket.project_id) if ticket.project_id else None
             root = await office.tickets.root_of(ticket.id)
             ws = await office.workspaces.realize(ticket, project, position, root)
+            if ws.created or ws.notes:
+                await office.workspace_care.ready(ticket, project, ws)
             stage_run = await office.stages.ensure_run(ticket) if ticket.stage else None
             read_dirs = list(ws.read_dirs)
             if stage_run is not None:

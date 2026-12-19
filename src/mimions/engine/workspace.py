@@ -28,6 +28,8 @@ class Workspace:
     branch: str | None = None
     read_dirs: list[Path] = field(default_factory=list)  # readable, not writable
     direct: bool = False  # editing the user's real folder
+    created: bool = False  # the worktree was made by this call (the setup step runs once, then)
+    notes: tuple[str, ...] = ()  # what the office has to tell people about how the worktree was made
 
 
 class WorkspaceError(Exception):
@@ -59,20 +61,60 @@ class WorkspaceManager:
             elif path.with_name(f"{anchor}-draft").is_dir():
                 drafts = [path.with_name(f"{anchor}-draft")]
             branch = branch_name(root)
-            await self._ensure_worktree(project_dir, path, branch, project.main_branch)
-            return Workspace(path, WorkspaceKind.GIT_WORKTREE, branch, read_dirs=drafts)
+            created, notes = await self._ensure_worktree(project_dir, path, branch, project.main_branch)
+            return Workspace(path, WorkspaceKind.GIT_WORKTREE, branch, read_dirs=drafts, created=created, notes=tuple(notes))
         path.mkdir(parents=True, exist_ok=True)
         return Workspace(path, WorkspaceKind.FOLDER, read_dirs=[project_dir] if project_dir else [])
 
-    async def _ensure_worktree(self, repo: Path, path: Path, branch: str, base: str) -> None:
+    async def _ensure_worktree(self, repo: Path, path: Path, branch: str, base: str) -> tuple[bool, list[str]]:
+        """(made now, notes). A new branch starts from the newest main branch: the remote's when this machine is behind."""
         if (path / ".git").exists():
-            return
+            return False, []
         path.parent.mkdir(parents=True, exist_ok=True)
+        notes: list[str] = []
         exists = await _git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False)
-        args = ["worktree", "add", str(path), branch] if exists[0] == 0 else ["worktree", "add", "-b", branch, str(path), base]
+        if exists[0] == 0:
+            args = ["worktree", "add", str(path), branch]
+        else:
+            start, note = await fresh_base(repo, base)
+            if note:
+                notes.append(note)
+            # --no-track: the ticket's branch must never push to the main branch of the remote
+            args = ["worktree", "add", "--no-track", "-b", branch, str(path), start]
         code, out = await _git(repo, *args, check=False)
         if code != 0:
             raise WorkspaceError(f"git worktree add failed: {out.strip()}")
+        return True, notes
+
+
+FETCH_TIMEOUT_S = 60
+
+
+async def fresh_base(repo: Path, base: str, remote: str = "origin") -> tuple[str, str]:
+    """(the ref to cut a new worktree from, a note for people). With a remote, fetch the main branch first: when this
+    machine's copy is behind, the ticket starts from the remote's. A failed fetch (no network, no login) is a warning
+    and the local copy is used. A local branch that is ahead or has diverged is kept: its commits are not on the remote."""
+    code, remotes = await _git(repo, "remote", check=False)
+    if code != 0 or remote not in remotes.split():
+        return base, ""
+    proc = await asyncio.create_subprocess_exec(
+        "git", "-C", str(repo), "fetch", "--quiet", remote, base,
+        stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+    )  # fmt: skip
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), FETCH_TIMEOUT_S)
+        failed = "" if proc.returncode == 0 else (out.decode("utf-8", "replace").strip().splitlines() or ["lỗi không rõ"])[-1][:200]
+    except TimeoutError:
+        proc.kill()
+        failed = f"quá {FETCH_TIMEOUT_S} giây"
+    if failed:
+        return base, f"⚠️ Không fetch được {remote}/{base} ({failed}): worktree cắt từ bản {base} ở máy, có thể đã cũ."
+    behind, _ = await _git(repo, "merge-base", "--is-ancestor", base, f"{remote}/{base}", check=False)
+    _code, count = await _git(repo, "rev-list", "--count", f"{base}..{remote}/{base}", check=False)
+    if behind == 0 and count.strip().isdigit() and int(count.strip()) > 0:
+        return f"{remote}/{base}", f"Nhánh {base} ở máy chậm hơn {remote} {count.strip()} commit: worktree cắt từ {remote}/{base}."
+    return base, ""
 
 
 PORT_BASE = 20000

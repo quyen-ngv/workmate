@@ -35,7 +35,8 @@ async def office(tmp_path, monkeypatch) -> AsyncIterator[Office]:
     o = Office(Settings(data_dir=tmp_path / "home", self_improve={"enabled": True}), runtime=FakeRuntime(scripts=[]))
     seed_db(o.settings.db_path)
     await o.open()
-    await o.projects.create("mimions", path=str(repo), access=ProjectAccess.WORKTREE)
+    project = await o.projects.create("mimions", path=str(repo), access=ProjectAccess.WORKTREE)
+    await o.projects.configure(project.id, profile={"test": "python -c pass"})
     yield o
     await o.close()
 
@@ -66,6 +67,10 @@ async def test_it_says_why_it_cannot_run(office: Office) -> None:
     git(repo, "checkout", "--", "app.py")
     git(repo, "checkout", "-b", "feature")
     assert "đang chạy ở nhánh «feature»" in " ".join(await office.self_improve.problems())
+    git(repo, "checkout", "-q", "main")
+    project = await office.self_improve.project()
+    await office.projects.configure(project.id, profile={"build": "python -c pass"})
+    assert "chưa có lệnh test" in " ".join(await office.self_improve.problems())
     office.settings.self_improve.enabled = False
     assert "đang tắt" in (await office.self_improve.problems())[0]
 
@@ -271,3 +276,18 @@ async def test_the_driver_takes_a_queued_self_ticket_out_of_the_queue(office: Of
                             (ticket.id, utcnow(), utcnow()))
     await office.self_improve.tick()
     assert (await office.tickets.get(ticket.id)).status != TicketStatus.BLOCKED
+
+
+async def test_a_merge_on_a_ticket_that_closed_at_once_still_restarts_the_office(office: Office, monkeypatch) -> None:
+    await add_run(office, error="boom")
+    ticket = await office.self_improve.review("thử")
+    repo = Path((await office.self_improve.project()).path)
+    (repo / "app.py").write_text("print('v2')\n", encoding="utf-8")
+    git(repo, "commit", "-am", "v2")
+    after = git(repo, "rev-parse", "HEAD")
+    await office.tickets.add_work_product(ticket.id, "merge", after[:7], {"sha": after})
+    await office.db.execute("UPDATE tickets SET status = 'done' WHERE id = ?", (ticket.id,))
+    monkeypatch.setenv(SUPERVISED_ENV, "1")
+    monkeypatch.setattr(type(office.scheduler), "running", property(lambda s: {}))
+    await office.self_improve.tick()
+    assert office.exit_code == RESTART_EXIT and (await office.self_improve.rows())[0]["state"] == "restarting"

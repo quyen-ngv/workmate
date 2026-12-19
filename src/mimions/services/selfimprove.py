@@ -29,6 +29,7 @@ import mimions
 from mimions.domain.errors import OfficeError
 from mimions.domain.ids import utcnow
 from mimions.domain.work import InteractionKind, Project, ProjectAccess, Ticket, TicketStatus
+from mimions.services.checks import command_list
 
 if TYPE_CHECKING:
     from mimions.app import Office
@@ -99,6 +100,8 @@ class SelfImproveService:
             out.append(f"{repo} không phải repo git")
         elif branch != project.main_branch:
             out.append(f"nhánh chính của project là «{project.main_branch}» nhưng code đang chạy ở nhánh «{branch}»: merge sẽ không đổi code đang chạy")
+        if not command_list(project.profile or {}, "test"):
+            out.append(f"project {project.name} chưa có lệnh test (Cài đặt › Repo): không có test thì bản merge không được kiểm, AI không tự merge")
         code, dirty = await _git(repo, "status", "--porcelain", "--untracked-files=no")
         if code == 0 and dirty.strip():
             out.append(f"thư mục {repo} có thay đổi chưa commit ({len(dirty.strip().splitlines())} file): commit trước thì mới merge được")
@@ -259,6 +262,13 @@ class SelfImproveService:
                 ticket = await office.tickets.get(row["ticket_id"])
             except OfficeError:
                 continue
+            # the newest merge first, even on a ticket that closed right after it (the office must still restart
+            # on it); one already rolled back (its sha is still on the row) is not merged again
+            merges = [p for p in await office.tickets.work_products(ticket.id) if p.get("kind") == "merge"]
+            merge = merges[-1] if merges else None
+            if merge is not None and _sha(merge) != (row["after_sha"] or ""):
+                await self._merged(ticket, merge)
+                continue
             if ticket.status in CLOSED:
                 await self._set(ticket.id, "closed")
                 continue
@@ -271,12 +281,6 @@ class SelfImproveService:
                             await office.stages.answer_gate(item, {"approved": True, "note": "tự duyệt (tự cải tiến)"}, by=BY)
                         except OfficeError as exc:
                             log.info("self-improvement %s: gate not passed: %s", ticket.key, exc)
-            # the newest merge; one already rolled back (its sha is still on the row) is not merged again
-            merges = [p for p in await office.tickets.work_products(ticket.id) if p.get("kind") == "merge"]
-            merge = merges[-1] if merges else None
-            if merge is not None and _sha(merge) != (row["after_sha"] or ""):
-                await self._merged(ticket, merge)
-                continue
             if self.config.auto_merge:
                 await self._try_merge(ticket)
         for row in await self.rows("merged", "live", "rolled_back"):

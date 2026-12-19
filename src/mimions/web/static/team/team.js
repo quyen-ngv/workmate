@@ -1357,6 +1357,7 @@ async function pageMetrics(project = "", days = 30) {
       ${tile("Cổng bị từ chối", m.gates_rejected, `trên ${m.gates_answered} lần trả lời cổng`)}
       ${tile("Miễn check / ép trạng thái", `${m.waived} / ${m.forced}`)}
       ${tile("Vòng check fail / ticket", n(m.failed_rounds_per_ticket))}
+      ${tile("Finding của reviewer được sửa", n(m.review?.fix_rate, "%"), `${m.review?.fixed || 0}/${m.review?.findings || 0} · ${m.review?.wontfix || 0} không sửa · ${m.review?.out_of_scope || 0} ngoài phạm vi`)}
     </div>
     <h3>Theo giai đoạn</h3>
     <table class="list"><tr><th>Giai đoạn</th><th>Ticket</th><th>Lượt</th><th>Lượt / ticket</th><th>Chi phí trung vị</th><th>Thời gian trung vị</th><th>Cổng bị từ chối</th></tr>

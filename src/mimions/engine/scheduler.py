@@ -177,11 +177,16 @@ class Scheduler:
     async def _collides(self, ticket: Ticket) -> bool:
         """A code stage waits while another ticket's code stage that touches one of the same files is running."""
         why = await self._collision(ticket)
+        before = self.waiting.get(ticket.id)
         # set or cleared in one step, after the answer is known: the status page reads it between two ticks
         if why is None:
             self.waiting.pop(ticket.id, None)
         else:
             self.waiting[ticket.id] = why
+            if before is None or before[0] != why[0]:  # said once on the ticket, when the wait begins
+                await self.office.tickets.add_comment(
+                    ticket.id, f"⏸ Tạm {why[1]}. Mimions tự chạy tiếp khi {why[0]} xong lượt đang chạy, bạn không cần làm gì.", author_kind="system", author_id=None
+                )
         return why is not None
 
     async def _collision(self, ticket: Ticket) -> tuple[str, str] | None:

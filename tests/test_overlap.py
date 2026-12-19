@@ -84,6 +84,17 @@ async def test_builds_on_the_same_file_wait_others_run_in_parallel(office: Offic
     status = await office.stages.status(b)
     assert status["status"] == "queued" and status["waiting_for"] == key_a and "cùng sửa" in status["status_label"]
 
+    await office.scheduler.tick()  # the ticket says so once, however many ticks it waits
+    notes = [c.body for c in await office.tickets.comments(b) if c.body.startswith("⏸")]
+    assert len(notes) == 1 and key_a in notes[0] and "codeintel.py" in notes[0] and "tự chạy tiếp" in notes[0]
+
+
+def test_a_shared_test_file_holds_no_build() -> None:
+    a = {"src/app/queue.py", "tests/test_stages.py", "web/Page.test.tsx"}
+    b = {"src/app/checks.py", "tests/test_stages.py", "web/Page.test.tsx"}
+    assert overlap.shared(a, b) == [], "each ticket has its own branch: tests in one file are a merge to settle, not a wait"
+    assert overlap.shared({*a, "src/app/checks.py"}, b) == ["src/app/checks.py"]
+
 
 def test_changed_paths_follow_the_projects_own_main_branch(tmp_path) -> None:
     import subprocess

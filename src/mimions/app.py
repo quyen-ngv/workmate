@@ -56,6 +56,7 @@ from mimions.services.mcp_servers import McpServerService
 from mimions.services.mcp_tokens import McpTokenService
 from mimions.services.memory import MemoryService
 from mimions.services.merges import MergeService
+from mimions.services.network_wait import NetworkWaitService
 from mimions.services.notices import ChatNotifier
 from mimions.services.org import OrgService
 from mimions.services.projects import ProjectService
@@ -124,6 +125,7 @@ class Office:
         self.jira = JiraMirror(self)
         self.rules = RuleService(self, settings.data_dir / "rules")
         self.prs = PullRequestWatcher(self)
+        self.network_wait = NetworkWaitService(self)  # tickets waiting for the network run again once it is back (AO-36)
         self.review = ReviewService(self)
         self.access = AccessService(self)
         self.knowledge = KnowledgeService(self)
@@ -192,6 +194,7 @@ class Office:
             # the mirror asks each cycle whether a tracker is connected: one added later is mirrored without a restart
             self._tasks.append(asyncio.create_task(self.jira.run_forever(), name="jira"))
             self._tasks.append(asyncio.create_task(self.prs.run_forever(), name="pull-requests"))
+            self._tasks.append(asyncio.create_task(self.network_wait.run_forever(), name="network-wait"))
             self._tasks.append(asyncio.create_task(self.access.run_forever(), name="access-expiry"))
             self._tasks.append(asyncio.create_task(self.workspace_care.run_forever(), name="workspace-sweep"))
             self._tasks.append(asyncio.create_task(run_skill_curator(self), name="skills-curate"))

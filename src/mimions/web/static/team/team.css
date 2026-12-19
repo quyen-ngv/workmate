@@ -99,6 +99,7 @@ code, pre { font-family: var(--mono); font-size: var(--fs-sm); }
 .dot.needs_you { background: var(--needs); box-shadow: 0 0 0 3px var(--needs-bg); }
 .dot.waiting_external, .dot.queued { background: var(--info); }
 .dot.in_line { background: var(--muted); } /* waiting its turn in the project queue: grey, never red (AO-15) */
+.dot.waiting_network { background: var(--muted); } /* waits for the network, retries by itself: grey, never red (AO-36) */
 .dot.failed, .dot.blocked { background: var(--danger); }
 .dot.paused { background: var(--warn); }
 .dot.done { background: var(--faint); }

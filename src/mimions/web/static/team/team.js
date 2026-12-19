@@ -11,12 +11,18 @@ const ICON = {
 const STATUS_LABEL = {
   not_started: "chưa bắt đầu", queued: "đang xếp hàng", working: "đang làm", needs_you: "cần người", waiting_external: "chờ bên ngoài",
   paused: "tạm dừng", in_line: "xếp hàng", blocked: "bị chặn", failed: "lỗi", idle: "đang chờ", done: "xong", cancelled: "đã huỷ",
+  waiting_network: "chờ mạng",
 };
 // What a status dot means, on hover: waiting in line says its place (grey), never "bị chặn" (red).
 function dotTitle(t) {
   if (t.status === "in_line") return t.queue_position ? `xếp hàng #${t.queue_position}` : "xếp hàng";
   if (t.status === "working") return "đang chạy";
+  if (t.status === "waiting_network") return t.status_label || STATUS_LABEL.waiting_network;
   return STATUS_LABEL[t.status] || t.status || "";
+}
+// The office's own label says more than the status name: what the ticket waits for, or when it retries (AO-36).
+function labelSaysMore(t) {
+  return Boolean(t.waiting_for) || t.status === "waiting_network";
 }
 
 const state = {
@@ -361,7 +367,7 @@ function renderSidebar() {
           <button class="tk ${state.focus === t.ticket ? "on" : ""}" data-open="${esc(t.ticket)}" title="${esc(t.title)}">
             <span class="dot ${esc(t.status)}" title="${esc(dotTitle(t))}"></span>
             <span class="col"><span class="name">${esc(t.title)}</span>
-              <span class="sub">${esc(t.ticket)} · ${esc(t.stage_title)}${t.waiting_for ? " · " + esc(t.status_label) : t.activity ? " · " + esc(t.activity.title) : ""}</span></span>
+              <span class="sub">${esc(t.ticket)} · ${esc(t.stage_title)}${labelSaysMore(t) ? " · " + esc(t.status_label) : t.activity ? " · " + esc(t.activity.title) : ""}</span></span>
             ${t.needs_viewer ? `<span class="badge">Cần bạn</span>` : `<span class="meta">${ago(t.activity?.at || t.updated_at)}</span>`}
           </button>`).join("") || (closed_count ? `<div class="empty">Không có việc đang làm.</div>` : `<div class="empty">Chưa có việc. Bấm + để giao việc cho AI.</div>`)}
       ${backlogSection}
@@ -1040,7 +1046,7 @@ function renderPane(key) {
       <div class="pane-title"><span class="key">${esc(t.key)}</span><span class="title">${esc(t.title)}</span>
         <button class="btn small" data-ide-open="ticket:${esc(t.key)}" title="Mở thư mục làm việc của ticket: xem, sửa, xem thay đổi">💻 Code</button>
         ${closed ? `<span class="chip ${esc(t.status)}">${t.status === "cancelled" ? "Đã huỷ" : "Đã xong"} · ${esc(st.stage_title || "")}</span>`
-          : `<span class="chip ${esc(st.status)}">${esc(st.stage_title || "")} · ${esc(st.waiting_for ? st.status_label : STATUS_LABEL[st.status] || st.status || "")}</span>`}</div>
+          : `<span class="chip ${esc(st.status)}">${esc(st.stage_title || "")} · ${esc(labelSaysMore(st) ? st.status_label : STATUS_LABEL[st.status] || st.status || "")}</span>`}</div>
       <div class="stepper">${stages.map((s, i) => `<span class="${i === idx ? "cur" : i < idx ? "past" : ""}">${esc(s.id)}${s.gate ? ' <b class="gate">✋</b>' : ""}</span>`).join("→")}</div>
       <div class="pane-meta">
         ${st.who?.length ? `<span>chờ ${esc(st.who.join(", "))}</span>` : ""}

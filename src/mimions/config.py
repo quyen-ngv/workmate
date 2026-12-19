@@ -44,6 +44,11 @@ class Settings(BaseModel):
     transient_retry_delays_s: list[float] = [30, 120, 300]
     # A rate-limited ticket waits this long before it runs again when neither the runtime nor the error text says when.
     rate_limit_wait_s: float = 300
+    # A turn that failed for the network after every retry waits for the network (AO-36): the API address of its
+    # runtime is probed this often, and a person is asked after this long without it.
+    network_probe_s: float = 60
+    network_wait_max_s: float = 86400
+    network_probe_urls: dict[str, str] = {"Claude": "https://api.anthropic.com", "Kiro": "https://q.us-east-1.amazonaws.com"}
     cost_cap_ticket_usd: float = 0  # a ticket pauses and asks a person once its runs cost this much (0 = no cap)
     cost_cap_stage_usd: float = 0  # the same for one attempt of one stage
     auto_pr: bool = True  # stage pr of the code flows: the office pushes and opens the PR itself, the AI is woken only when needed

@@ -41,6 +41,7 @@ class WakeRequest(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
     status: str = "pending"  # pending | claimed | done | dropped
     coalesced: int = 0
+    not_before: str | None = None
     created_at: str = ""
 
 
@@ -115,4 +116,5 @@ class TurnResult(BaseModel):
     error: str | None = None
     failure_kind: str | None = None  # engine/failures.py FailureKind, set by the executor on an ERROR turn
     retries: int = 0  # automatic retries the executor made before this result
+    cut_command: str | None = None  # the shell command still running when an ERROR turn ended (named when it resumes)
     structured: dict[str, Any] | None = None  # the answer matching TurnSpec.output_schema, when the runtime supports it

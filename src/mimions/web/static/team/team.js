@@ -370,7 +370,7 @@ function renderSidebar() {
     <div class="side-foot">
       <button class="me" data-me title="Tên ghi vào lịch sử cho thao tác trên trình duyệt này. Bấm để đổi (để trống = Owner, chủ máy).">👤 ${esc(meName())}${state.me === "user" ? " (chủ máy)" : ""}</button>
       <button data-page="inbox">Cần tôi ${needs_you ? `(${needs_you})` : ""}</button>
-      <button data-page="rules">Rules</button><button data-page="kb">Kiến thức</button><button data-page="connections">Kết nối</button><button data-page="standard">Chuẩn tài liệu</button><button data-page="setup">Cài đặt</button>
+      <button data-page="metrics">Số đo</button><button data-page="rules">Rules</button><button data-page="kb">Kiến thức</button><button data-page="connections">Kết nối</button><button data-page="standard">Chuẩn tài liệu</button><button data-page="setup">Cài đặt</button>
     </div>`;
 }
 
@@ -1064,6 +1064,7 @@ function renderPane(key) {
         ${st.who?.length ? `<span>chờ ${esc(st.who.join(", "))}</span>` : ""}
         ${steps.length ? `<span>bước ${st.steps_done}/${steps.length}</span>` : ""}
         <span>lần ${st.attempt || 1}</span><span>${(tokens(st.usage) / 1000).toFixed(1)}k tok${st.usage?.credits ? ` · ${Number(st.usage.credits).toFixed(2)} credit` : ""}</span>
+        ${budgetChip(d.stage?.budget)}
         ${t.jira_url ? `<a href="${esc(t.jira_url)}" target="_blank" rel="noreferrer">${esc(t.jira_key)}</a>` : ""}
         ${t.pr_url ? `<a href="${esc(t.pr_url)}" target="_blank" rel="noreferrer">PR</a>` : ""}
         ${closed ? `<span class="pane-controls"><button class="btn small primary" data-reopen title="Đưa ticket về một giai đoạn để AI làm tiếp">↩ Mở lại</button>
@@ -1299,6 +1300,14 @@ async function pageNewTask() {
   body.dataset.page = "new";
 }
 
+// What the ticket spent against its cost caps (AO-24); red from 80%.
+function budgetChip(b) {
+  if (!b || (!b.spent_usd && !b.cap_usd && !b.stage_cap_usd)) return "";
+  const cap = b.cap_usd ? ` / $${Number(b.cap_usd).toFixed(2)}` : "";
+  const stage = b.stage_cap_usd ? ` · lượt này $${Number(b.stage_spent_usd).toFixed(2)} / $${Number(b.stage_cap_usd).toFixed(2)}` : "";
+  return `<span title="Chi phí đã tiêu so với trần (Cài đặt › Kiểm tra, hoặc nút Kiểm tra của ticket)"${b.percent >= 80 ? ' style="color:var(--red,#c0392b)"' : ""}>$${Number(b.spent_usd).toFixed(2)}${cap}${stage}</span>`;
+}
+
 // The test checks of one ticket: each choice follows the office settings unless the ticket sets its own.
 async function pageTicketChecks(key) {
   const office = (await api("/api/setup")).tests || {};
@@ -1321,6 +1330,7 @@ async function pageTicketChecks(key) {
       ${flagSel("merge_test", "Chạy test lúc merge")}
       <label>Số vòng sửa check tối đa trước khi gọi người<input type="number" min="0" step="1" data-tc="round_limit" value="${esc(own.round_limit ?? "")}"
         placeholder="Theo cài đặt chung (đang ${esc(roundLimitText(office.round_limit))})"></label>
+      <label>Trần chi phí của ticket này (USD; để trống = theo cài đặt chung, 0 = không giới hạn)<input type="number" min="0" step="0.5" data-tc="cost_cap_usd" value="${own.cost_cap_usd ?? ""}"></label>
     </div>
     <p class="hint">Chỉ áp cho ticket này, từ vòng kiểm tra kế tiếp. Check đang chạy dở không bị dừng.</p>
     <div><button class="btn primary" data-save-ticket-checks="${esc(key)}">Lưu</button></div>`);
@@ -1348,6 +1358,37 @@ function pageReopen(key) {
 async function pageInbox() {
   const mine = state.board.tickets.filter((t) => t.needs_viewer || t.status === "needs_you");
   sheet("Cần tôi", mine.length ? `<table class="list"><tr><th>Việc</th><th>Giai đoạn</th><th>Đang chờ</th></tr>${mine.map((t) => `<tr><td><a href="#" data-open="${esc(t.ticket)}">${esc(t.ticket)} · ${esc(t.title)}</a></td><td>${esc(t.stage_title)}</td><td>${esc((t.who || []).join(", "))}</td></tr>`).join("")}</table>` : `<div class="empty">Không có gì đang chờ bạn.</div>`);
+}
+
+// Outcome numbers (AO-31): computed by the office from what it already stores; one project or all, a number of days.
+async function pageMetrics(project = "", days = 30) {
+  const m = await api(`/api/metrics?project=${encodeURIComponent(project)}&days=${days}`);
+  const n = (v, unit = "") => (v === null || v === undefined ? "—" : `${v}${unit}`);
+  const tile = (label, value, hint = "") => `<div style="padding:10px 14px;flex:1 1 170px;border:1px solid var(--line,#3334);border-radius:8px"><div class="hint">${esc(label)}</div><div style="font-size:1.5em;font-weight:600">${esc(String(value))}</div><div class="hint">${esc(hint)}</div></div>`;
+  const pt = m.per_ticket || {};
+  sheet("Số đo kết quả", `
+    <div class="form">
+      <label>Dự án<select data-metrics="project"><option value="">Tất cả</option>${(m.projects || []).map((p) => `<option value="${esc(p.id)}" ${p.id === project ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>
+      <label>Khoảng thời gian<select data-metrics="days">${[7, 30, 90, 365].map((d) => `<option value="${d}" ${d === Number(days) ? "selected" : ""}>${d} ngày gần đây</option>`).join("")}</select></label>
+    </div>
+    <p class="hint">Tính trên ${m.tickets} ticket chạy theo quy trình có thay đổi trong khoảng này. Trung vị chi phí và thời gian chỉ tính ticket đã xong.</p>
+    <div style="display:flex;flex-wrap:wrap;gap:10px">
+      ${tile("Đã đóng", m.closed, `${m.done} xong · ${m.cancelled} huỷ · ${m.open} đang mở`)}
+      ${tile("Tỉ lệ merge", n(m.merge_rate, "%"), `${m.merged} merge / ${m.done} ticket xong`)}
+      ${tile("Bị mở lại", n(m.reopen_rate, "%"), `${m.reopened} ticket`)}
+      ${tile("Chi phí trung vị / ticket", pt.cost_usd_median === null || pt.cost_usd_median === undefined ? "—" : `$${pt.cost_usd_median}`, `tổng $${n(pt.cost_usd_total)}`)}
+      ${tile("AI làm trung vị / ticket", n(pt.ai_minutes_median, " phút"), `từ lúc tạo tới lúc đóng: ${n(pt.lead_hours_median, " giờ")}`)}
+      ${tile("Cổng bị từ chối", m.gates_rejected, `trên ${m.gates_answered} lần trả lời cổng`)}
+      ${tile("Miễn check / ép trạng thái", `${m.waived} / ${m.forced}`)}
+      ${tile("Vòng check fail / ticket", n(m.failed_rounds_per_ticket))}
+      ${tile("Finding của reviewer được sửa", n(m.review?.fix_rate, "%"), `${m.review?.fixed || 0}/${m.review?.findings || 0} · ${m.review?.wontfix || 0} không sửa · ${m.review?.out_of_scope || 0} ngoài phạm vi`)}
+    </div>
+    <h3>Theo giai đoạn</h3>
+    <table class="list"><tr><th>Giai đoạn</th><th>Ticket</th><th>Lượt</th><th>Lượt / ticket</th><th>Chi phí trung vị</th><th>Thời gian trung vị</th><th>Cổng bị từ chối</th></tr>
+      ${(m.stages || []).map((s) => `<tr><td>${esc(s.stage)}</td><td>${s.tickets}</td><td>${s.attempts}</td><td>${s.attempts_per_ticket}</td><td>${s.cost_usd_median === null ? "—" : `$${s.cost_usd_median}`}</td><td>${n(s.minutes_median, " phút")}</td><td>${s.rejected}</td></tr>`).join("") || '<tr><td colspan="7">Chưa có dữ liệu</td></tr>'}</table>
+    <h3>Check fail nhiều nhất</h3>
+    <table class="list"><tr><th>Check</th><th>Số lần fail</th><th>Số lần chạy</th><th>Tỉ lệ fail</th></tr>
+      ${(m.checks || []).map((c) => `<tr><td>${esc(c.check)}</td><td>${c.failed}</td><td>${c.runs}</td><td>${n(c.fail_rate, "%")}</td></tr>`).join("") || '<tr><td colspan="4">Không có check nào fail</td></tr>'}</table>`);
 }
 
 async function pageRules() {
@@ -1737,7 +1778,10 @@ async function pageSetup() {
       <label class="check"><input type="checkbox" data-test-check="tests_catch_change" ${s.tests?.tests_catch_change ? "checked" : ""}> Check mutant (tests_catch_change): đặt code đã sửa về bản gốc rồi chạy lại test, test phải đỏ</label>
       <label class="check"><input type="checkbox" data-test-check="flaky_rerun" ${s.tests?.flaky_rerun ? "checked" : ""}> Check flaky (flaky_rerun): chạy lại test ở bước PR để xem kết quả có ổn định không</label>
       <label class="check"><input type="checkbox" data-test-check="merge_test" ${s.tests?.merge_test ? "checked" : ""}> Chạy toàn bộ test trên kết quả merge trước khi đưa vào nhánh chính (tắt: merge xong ngay, không test lại)</label>
-      <label>Số vòng sửa check tối đa trước khi gọi người (0 = không giới hạn)<input type="number" min="0" step="1" data-round-limit value="${esc(s.tests?.round_limit ?? 3)}"></label></div>
+      <label>Số vòng sửa check tối đa trước khi gọi người (0 = không giới hạn)<input type="number" min="0" step="1" data-round-limit value="${esc(s.tests?.round_limit ?? 3)}"></label>
+      <label>Trần chi phí mỗi ticket (USD, 0 = không giới hạn)<input type="number" min="0" step="0.5" data-budget="ticket_usd" value="${Number(s.budget?.ticket_usd || 0)}"></label>
+      <label>Trần chi phí mỗi lượt stage (USD, 0 = không giới hạn)<input type="number" min="0" step="0.5" data-budget="stage_usd" value="${Number(s.budget?.stage_usd || 0)}"></label>
+      <p class="hint">Tới 50% và 80% office nhắc trong ticket và chat; tới 100% ticket tạm dừng cho tới khi có người nâng trần.</p></div>
     <p class="hint">Ba lựa chọn này là mặc định chung. Từng ticket đổi riêng được bằng nút "Kiểm tra" trên ticket.</p>
     <p class="hint">Bật (mặc định): mỗi vòng kiểm tra, office chỉ chạy các file test bị sửa và các file test có nhắc tới file code bị sửa, nên nhanh hơn nhiều. Office vẫn chạy toàn bộ khi thay đổi đụng file mà mọi test phụ thuộc (conftest.py, pyproject.toml, package.json…), khi không tìm ra test liên quan, và một lần lúc merge.
       Tắt: chạy toàn bộ test ở mọi vòng. Project dùng lệnh test không nhận danh sách file thì khai thêm <code>test_changed</code> có <code>{tests}</code> trong profile.</p>
@@ -1918,7 +1962,7 @@ document.addEventListener("click", (e) => {
     toast(`Thao tác trên trình duyệt này được ghi tên ${meName()}`);
     return act(async () => { await loadBoard(); for (const k of paneKeys()) await loadTicket(k); renderPanes(); });
   }
-  if (ds.page) return act({ inbox: pageInbox, rules: pageRules, kb: pageKb, team: pageSetup, setup: pageSetup, connections: pageConnections, standard: () => pageStandard() }[ds.page]);
+  if (ds.page) return act({ inbox: pageInbox, metrics: () => pageMetrics(), rules: pageRules, kb: pageKb, team: pageSetup, setup: pageSetup, connections: pageConnections, standard: () => pageStandard() }[ds.page]);
   if (t.dataset.ruleDel) return act(async () => {
     const s = await api("/api/setup");
     const proj = s.projects.find((x) => x.id === t.dataset.ruleDel);
@@ -1968,7 +2012,7 @@ document.addEventListener("click", (e) => {
     const pick = (n) => $(`[data-tc="${n}"]`).value;
     const flag = (n) => (pick(n) === "" ? null : pick(n) === "on");
     const roundLimit = pick("round_limit").trim() === "" ? null : Number(pick("round_limit"));
-    await api(`/api/tickets/${ds.saveTicketChecks}/checks`, { method: "POST", body: { test_scope: pick("test_scope") || null, repo_test: flag("repo:test"), tests_catch_change: flag("tests_catch_change"), flaky_rerun: flag("flaky_rerun"), merge_test: flag("merge_test"), round_limit: roundLimit } });
+    await api(`/api/tickets/${ds.saveTicketChecks}/checks`, { method: "POST", body: { test_scope: pick("test_scope") || null, repo_test: flag("repo:test"), tests_catch_change: flag("tests_catch_change"), flaky_rerun: flag("flaky_rerun"), merge_test: flag("merge_test"), round_limit: roundLimit, cost_cap_usd: pick("cost_cap_usd") === "" ? null : Math.max(0, Number(pick("cost_cap_usd")) || 0) } });
     $("#overlay").hidden = true;
     toast("Đã lưu; áp dụng từ vòng kiểm tra kế tiếp của ticket");
     await refresh(ds.saveTicketChecks);
@@ -2254,6 +2298,12 @@ document.addEventListener("change", (e) => {
   if (e.target.dataset?.testCheck) act(async () => {
     await api("/api/setup/tests", { method: "POST", body: { [e.target.dataset.testCheck]: e.target.checked } });
     toast(`${e.target.dataset.testCheck}: ${e.target.checked ? "bật" : "tắt"} (mặc định chung)`);
+  });
+  if (e.target.dataset?.metrics) act(() => pageMetrics($('[data-metrics="project"]').value, Number($('[data-metrics="days"]').value)));
+  if (e.target.dataset?.budget) act(async () => {
+    const value = Math.max(0, Number(e.target.value) || 0);
+    await api("/api/setup/budget", { method: "POST", body: { [e.target.dataset.budget]: value } });
+    toast(value ? `Trần chi phí: ${value} USD` : "Trần chi phí: không giới hạn");
   });
   if (e.target.dataset?.testScope !== undefined) act(async () => {
     const scope = e.target.value;

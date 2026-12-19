@@ -329,6 +329,7 @@ def register(app: FastAPI, office: Office) -> None:
             "review_acs": await office.stages.review_acs(ticket.id),
             "ui_evidence": await office.stages.ui_evidence(ticket.id),
             "merge": await office.merges.panel(ticket.key) if ticket.stage == "pr" else {"available": False},
+            "budget": await office.budget.state(ticket),
             "docs": await docs_panel(ticket),
         }
 
@@ -719,6 +720,14 @@ class TicketChecksBody(BaseModel):
     flaky_rerun: bool | None = None
     merge_test: bool | None = None
     round_limit: int | None = None
+    cost_cap_usd: float | None = None  # this ticket's own cost cap (0 = no cap); None = the office's cap
+
+
+class BudgetBody(BaseModel):
+    """The office's cost caps in USD; 0 = no cap. A field left out keeps its value."""
+
+    ticket_usd: float | None = None
+    stage_usd: float | None = None
 
 
 def _tests_setup(settings: Any) -> dict[str, Any]:
@@ -877,6 +886,7 @@ def register_setup(app: FastAPI, office: Office) -> None:
                 "effort": office.settings.ai_effort or "", "efforts": list(EFFORTS), "kiro": KiroAcpRuntime.options(),
             },
             "tests": _tests_setup(office.settings),
+            "budget": {"ticket_usd": office.settings.cost_cap_ticket_usd, "stage_usd": office.settings.cost_cap_stage_usd},
             "projects": [
                 {
                     **p.model_dump(), "test": _cmd(p.profile, "test"), "build": _cmd(p.profile, "build"), "lint": _cmd(p.profile, "lint"), "setup": _cmd(p.profile, "setup"),
@@ -1066,6 +1076,36 @@ def register_setup(app: FastAPI, office: Office) -> None:
         path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
         after = _tests_setup(settings)
         await office.audit.record("setup:tests", "changed", target="office", detail={"from": before, "to": after})
+        return {"ok": True, **after}
+
+    @app.get("/api/metrics")
+    async def metrics(project: str = "", days: float = 30) -> dict[str, Any]:
+        """Outcome numbers of the stage-flow tickets (services/metrics.py): merges, cost, gates sent back, failing checks."""
+        from mimions.services.metrics import outcome
+
+        data = await outcome(office.db, project_id=project or None, days=days)
+        data["projects"] = [{"id": p.id, "name": p.name} for p in await office.projects.list() if not p.is_default]
+        return data
+
+    @app.post("/api/setup/budget")
+    async def setup_budget(body: BudgetBody) -> dict[str, Any]:
+        """The cost caps of a ticket and of one stage attempt (services/budget.py)."""
+        import yaml
+
+        settings = office.settings
+        before = {"ticket_usd": settings.cost_cap_ticket_usd, "stage_usd": settings.cost_cap_stage_usd}
+        for field, name in (("ticket_usd", "cost_cap_ticket_usd"), ("stage_usd", "cost_cap_stage_usd")):
+            value = getattr(body, field)
+            if value is not None:
+                if value < 0:
+                    raise HTTPException(422, "Trần chi phí không được âm (0 = không giới hạn)")
+                setattr(settings, name, value)
+        path = settings.config_path
+        data = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.exists() else {}
+        data["cost_cap_ticket_usd"], data["cost_cap_stage_usd"] = settings.cost_cap_ticket_usd, settings.cost_cap_stage_usd
+        path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+        after = {"ticket_usd": settings.cost_cap_ticket_usd, "stage_usd": settings.cost_cap_stage_usd}
+        await office.audit.record("setup:budget", "changed", target="office", detail={"from": before, "to": after})
         return {"ok": True, **after}
 
     @app.post("/api/tickets/{key}/checks")

@@ -78,6 +78,9 @@ def clean_options(data: dict[str, Any]) -> dict[str, Any]:
     limit = data.get("round_limit")
     if isinstance(limit, int) and not isinstance(limit, bool) and limit >= 0:
         out["round_limit"] = limit
+    cap = data.get("cost_cap_usd")  # this ticket's own cost cap in USD (services/budget.py); 0 = no cap for it
+    if isinstance(cap, (int, float)) and not isinstance(cap, bool) and cap >= 0:
+        out["cost_cap_usd"] = float(cap)
     return out
 
 

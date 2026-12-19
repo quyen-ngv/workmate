@@ -811,3 +811,50 @@ STAGE_TOOLS += [
         read_only=True,
     ),
 ]
+
+
+async def test_related(args: dict[str, Any], ctx: ToolCtx) -> str:
+    """The tests the change needs, run now inside the AI's turn (AO-25): a few files instead of the whole suite, so a
+    fix is checked in seconds before stage_complete runs the office's checks."""
+    import asyncio
+    import os
+
+    from mimions.engine.workspace import ticket_env, without_office_venv
+    from mimions.services import test_scope
+    from mimions.services.checks import command_list, run_argv
+
+    office = ctx.office
+    if ctx.ticket_id is None or ctx.workspace is None or not (ctx.workspace / ".git").exists():
+        raise ToolError("test_related works inside a ticket's git worktree.")
+    ticket = await office.tickets.get(ctx.ticket_id)
+    project = await office.projects.get(ticket.project_id) if ticket.project_id else None
+    profile = (project.profile if project else None) or {}
+    full = command_list(profile, "test")
+    if not full:
+        raise ToolError("The project declares no test command in its profile: run the tests yourself.")
+    main = project.main_branch if project else "main"
+    plan = await asyncio.to_thread(test_scope._plan, ctx.workspace, main, profile, full, command_list, "changed")
+    if plan.scope == "all" and not args.get("allow_all"):
+        return (f"No related test file found ({plan.note}). Run one test file yourself, or call again with "
+                "allow_all=true to run the whole suite (slow).")
+    timeout = float((profile.get("timeouts") or {}).get("test", 900)) if isinstance(profile.get("timeouts"), dict) else 900.0
+    env = {**os.environ, **without_office_venv(), **ticket_env(ticket, project)}
+    lines = [f"Scope: {plan.note}"]
+    for argv in plan.commands:
+        code, out, seconds = await run_argv(argv, ctx.workspace, timeout=timeout, env=env)
+        lines.append(f"$ {' '.join(argv)} → exit {code} in {seconds:.0f}s\n{out.strip()[-3000:]}")
+        if code != 0:
+            break
+    return "\n\n".join(lines)
+
+
+STAGE_TOOLS.append(
+    ToolDef(
+        "test_related",
+        "Run only the tests related to what this ticket changed (test files it touched and tests of the modules it "
+        "changed), and get pass/fail with the output tail. Use it after each fix, before stage_complete: seconds "
+        "instead of the whole suite. stage_complete still runs the office's checks.",
+        schema({"allow_all": {"type": "boolean", "description": "run the whole suite when nothing related is found (slow)"}}, required=[]),
+        test_related,
+    )
+)

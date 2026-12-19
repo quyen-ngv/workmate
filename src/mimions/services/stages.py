@@ -42,6 +42,8 @@ from .review import gate_items
 if TYPE_CHECKING:
     from mimions.app import Office
 
+AUTO_PR_FLOWS = ("code", "quick")  # flows whose stage pr the office does itself (AO-27)
+AUTO_PR_WAIT_S = 600  # how long the office waits for the build run to let go of the ticket
 log = logging.getLogger(__name__)
 S = TicketStatus
 WAITING_KINDS = (
@@ -659,10 +661,78 @@ class StageService:
         await self._open_run(ticket.id, nxt.id)
         await office.tickets.add_comment(ticket.id, f"➡️ Sang giai đoạn {stage_title(nxt.id)}", author_kind="system", author_id=None)
         await self._set_status(ticket.id, S.TODO, run_id=run_id, comment=None)
-        if ticket.assignee_actor_id:
+        if nxt.id == "pr" and tpl.name in AUTO_PR_FLOWS and office.settings.auto_pr:
+            # the office pushes and opens the pull request itself once the build run has let go of the ticket (AO-27)
+            asyncio.get_running_loop().create_task(self._auto_pr(ticket.id))
+        elif ticket.assignee_actor_id:
             await office.wakes.enqueue(ticket.assignee_actor_id, WakeSource.MANUAL, ticket_id=ticket.id, payload={"stage": nxt.id})
         office.scheduler.kick()
         return await self._publish(ticket.id)
+
+    async def _auto_pr(self, ticket_id: int) -> None:
+        """Stage pr without the AI (AO-27): every fact is known when build is done. The office pushes the branch and
+        opens the pull request with the `pr-description` the build stage wrote (a repository with no code host is
+        reviewed on this machine: nothing to push), then runs the stage's checks. The AI is woken only when there is
+        something to judge: no description, uncommitted changes, a push or a check that failed."""
+        office = self.office
+        try:
+            for _ in range(AUTO_PR_WAIT_S // 2):  # the build run is still ending (stage_complete returns first)
+                ticket = await office.tickets.get(ticket_id)
+                if ticket.checkout_run_id is None:
+                    break
+                await asyncio.sleep(2)
+            if ticket.stage != "pr" or ticket.status in (S.DONE, S.CANCELLED) or ticket.checkout_run_id is not None:
+                return
+            problem = await self._open_pr_now(ticket)
+        except Exception as exc:  # noqa: BLE001 - whatever goes wrong, the AI takes over the stage
+            log.exception("auto pr of ticket %s failed", ticket_id)
+            problem = f"{type(exc).__name__}: {exc}"
+        if problem is None:
+            return
+        ticket = await office.tickets.get(ticket_id)
+        if ticket.stage != "pr":
+            return
+        await office.tickets.add_comment(ticket.id, f"🤖 Office chưa tự mở PR được: {problem[:1500]}. AI làm tiếp bước này.", author_kind="system", author_id=None)
+        if ticket.assignee_actor_id:
+            await office.wakes.enqueue(ticket.assignee_actor_id, WakeSource.MANUAL, ticket_id=ticket.id, payload={"stage": "pr", "auto_pr": problem[:1500]})
+            office.scheduler.kick()
+
+    async def _open_pr_now(self, ticket: Ticket) -> str | None:
+        """None when stage pr is done (waiting for the merge), else why the AI has to do it."""
+        from mimions.services.atlassian import code_hosts
+        from mimions.tools.atlassian_tools import open_pull_request
+        from mimions.tools.registry import ToolError
+
+        from .checks import run_argv
+
+        office = self.office
+        root = await office.tickets.root_of(ticket.id)
+        workspace = office.settings.workspaces_dir / root.key
+        if not (workspace / ".git").exists():
+            return "không thấy worktree của ticket"
+        doc = await office.tickets.get_document(ticket.id, "pr-description")
+        text = (doc.body if doc else "").strip()
+        if not text:
+            return "bước Làm chưa viết tài liệu `pr-description`"
+        _code, dirty, _ = await run_argv(["git", "status", "--porcelain"], workspace, timeout=60)
+        if dirty.strip():
+            return "worktree còn thay đổi chưa commit:\n" + dirty.strip()[:600]
+        title, _, body = text.partition("\n")
+        title = title.lstrip("# ").strip()[:120]
+        hosts = await code_hosts(office, office.sourcehub.scope(ticket), write=True)
+        if hosts:
+            try:
+                note = await open_pull_request(office, ticket.id, workspace, hosts, title=title, description=body.strip(), author="office")
+            except ToolError as exc:
+                return f"mở PR lỗi: {exc}"
+        else:
+            note = "không có code host được ghi: nhánh được review và merge trên máy này"
+        await office.tickets.add_comment(ticket.id, f"🤖 Office tự làm bước PR (AI không chạy): {note}", author_kind="system", author_id=None)
+        result = await self.complete(ticket.id, run_id=None, summary=f"{title}\n\n{note}", workspace=workspace)
+        if not result.get("ok"):
+            failed = "; ".join(f"{f['id']}: {f.get('summary') or ''}"[:300] for f in result.get("failed") or [])
+            return f"check của bước PR không qua: {failed}"
+        return None
 
     async def _redo(self, ticket: Ticket, *, reason: str, by: str, comments: list[dict[str, Any]] | None = None) -> None:
         """`comments`: the approvers' open remarks on single items, for the prompt of the redo."""

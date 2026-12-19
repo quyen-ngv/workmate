@@ -12,6 +12,7 @@ medium/high finding has a reply; the findings and replies are listed on the gate
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import re
 from pathlib import Path
@@ -30,6 +31,7 @@ MAX_DIFF = 60_000
 MAX_ROUNDS = 2
 MAX_DATA = 40  # findings kept in the check's data
 MAX_LISTED = 10  # open findings listed in the summary
+MAX_NEW = 6  # new findings kept from one reviewer round
 READ_ONLY = {"Read", "Grep", "Glob"}
 SERIOUS = ("high", "medium")
 ACTIONS = ("fixed", "wontfix")
@@ -48,13 +50,22 @@ Check, in this order:
 
 You may read files of the workspace with Read/Grep/Glob to confirm a finding. Do not suggest style nits.
 
+Report only what you can prove, with a concrete failure: the input or state, and the wrong result or crash it
+gives. A guess, a preference or "could be cleaner" is not a finding. Usually a change has 0 to 3 real findings;
+report at most 6, the most serious first.
+"medium" or "high" only for a defect that makes an AC fail, a bug a user would hit, a test that does not test, a
+broken team rule or a security problem. Everything else is "low".
+For each finding say whether it is "in" the scope of the requirements and plan of this ticket or "out" of it (a
+problem that was there before, or in code this ticket did not need to touch). Out-of-scope findings never block.
+
 When the prompt has "# Earlier findings", they were reported in an earlier round and have ids. Never report them
 again as new findings. For each one marked RE-CHECK (the engineer says it is fixed), say in "previous" whether it
 is "resolved" or "still" there, with a short note. Do not judge the others.
 
 Your answer is this JSON object:
 {"findings": [{"severity": "high|medium|low", "file": "path", "line": 0, "claim": "what is wrong",
-"evidence": "the code or AC that shows it"}],
+"evidence": "the code or AC that shows it", "scenario": "input or state → wrong result", "fix": "how to fix it",
+"rule": "the AC id or team rule it breaks, or empty", "scope": "in|out"}],
 "previous": [{"id": "F1", "status": "resolved|still", "note": "why"}]}
 If your tools include StructuredOutput, give the object to it once, at the end. Otherwise there is no tool for the
 answer: write ONLY the JSON object as your final text, no prose. Never call a tool you were not given.
@@ -75,8 +86,12 @@ REVIEW_SCHEMA: dict[str, Any] = {
                     "line": {"type": ["integer", "null"]},
                     "claim": {"type": "string"},
                     "evidence": {"type": "string"},
+                    "scenario": {"type": "string"},
+                    "fix": {"type": "string"},
+                    "rule": {"type": "string"},
+                    "scope": {"type": "string", "enum": ["in", "out"]},
                 },
-                "required": ["severity", "file", "claim"],
+                "required": ["severity", "file", "claim", "scenario", "scope"],
             },
         },
         "previous": {
@@ -140,6 +155,7 @@ class ReviewService:
         if rounds >= MAX_ROUNDS:
             if not state.get("parsed"):
                 return CheckResult(id="review_clean", status="skipped", summary=f"đã review {rounds} vòng; reviewer không trả kết quả có cấu trúc")
+            await self._tell_people(ctx, state)
             return self._result(ctx, state, rounds)
         base = ctx.project.main_branch if ctx.project else "main"
         start = await merge_base(ctx.workspace, base) or "HEAD"
@@ -166,7 +182,7 @@ class ReviewService:
             sections += ["# Earlier findings (do not report them again)", earlier_findings(state["findings"])]
         sections += [
             "# The change (git diff against the base branch)",
-            diff[:MAX_DIFF] + ("\n…(diff truncated: read the files for the rest)" if len(diff) > MAX_DIFF else ""),
+            fit_diff(diff, MAX_DIFF),
         ]
         ai = await office.ensure_ai()
         run_id = new_id("run")
@@ -189,9 +205,18 @@ class ReviewService:
             await office.runs.event(run_id, kind, payload)
 
         result = None
+        parsed = None
         try:
-            result = await office.runtime.run_turn(spec, _ReadOnlyGate(ctx.workspace), sink)
-            result.usage.model = result.usage.model or spec.model or ""
+            for attempt in range(2):  # an answer that cannot be read is asked for once more before the round is skipped
+                if attempt:
+                    spec = dataclasses.replace(spec, prompt=spec.prompt + "\n\nYour last answer was not the JSON object. Answer with ONLY the JSON object.")
+                    await office.runs.event(run_id, "health", {"state": "review_retry", "title": "Reviewer trả kết quả không đọc được: hỏi lại một lần"})
+                result = await office.runtime.run_turn(spec, _ReadOnlyGate(ctx.workspace), sink)
+                result.usage.model = result.usage.model or spec.model or ""
+                # Structured output first; runtimes without it (Kiro) or an empty one fall back to the JSON in the text.
+                parsed = review_data(result.structured) or parse_review(result.text)
+                if parsed is not None or result.status != TurnStatus.COMPLETED:
+                    break
         finally:
             ok = result is not None and result.status == TurnStatus.COMPLETED
             await office.runs.finish(
@@ -200,10 +225,6 @@ class ReviewService:
                 usage=result.usage if result is not None else None,
                 cost_usd=result.cost_usd if result is not None else 0.0,
             )
-        parsed = None
-        if result is not None:
-            # Structured output first; runtimes without it (Kiro) or an empty one fall back to the JSON in the text.
-            parsed = review_data(result.structured) or parse_review(result.text)
         # Read the findings again after the reviewer's turn before writing them back.
         state = (await office.stages.get_run(srun_id)).review
         rounds = await self._rounds(srun_id)
@@ -215,7 +236,23 @@ class ReviewService:
         assign_ids(state, parsed["findings"], rounds)
         state["parsed"] = int(state.get("parsed") or 0) + 1
         await office.stages.save_review(srun_id, state)
+        await self._tell_people(ctx, state)
         return self._result(ctx, state, rounds)
+
+    async def _tell_people(self, ctx: CheckContext, state: dict[str, Any]) -> None:
+        """A medium/high finding the AI will not fix needs a person: build has no gate, so the ticket says so once per
+        finding and the merge gate shows it (gate_items)."""
+        told = set(state.get("told") or [])
+        new = [f for f in state.get("findings") or [] if f.get("severity") in SERIOUS and f.get("scope") != "out"
+               and (f.get("reply") or {}).get("action") == "wontfix" and f.get("id") not in told]  # fmt: skip
+        if not new:
+            return
+        lines = "\n".join(f"- {finding_line(f)} — AI không sửa: {(f.get('reply') or {}).get('note') or '-'}" for f in new)
+        await self.office.tickets.add_comment(
+            ctx.ticket.id, f"👀 Cần người xem trước khi merge: reviewer báo, AI quyết định không sửa\n{lines}", author_kind="system", author_id=None
+        )
+        state["told"] = sorted(told | {f["id"] for f in new})
+        await self.office.stages.save_review(ctx.stage_run.id, state)
 
     def _result(self, ctx: CheckContext, state: dict[str, Any], rounds: int, note: str = "") -> CheckResult:
         result = evaluate(state, rounds, note=note)
@@ -269,7 +306,7 @@ def assign_ids(state: dict[str, Any], new: list[dict[str, Any]], round_no: int) 
     """Give new findings the next ids (F1, F2…); ids already given never change."""
     findings = state.setdefault("findings", [])
     n = int(state.get("next") or len(findings) + 1)
-    for f in new:
+    for f in new[:MAX_NEW]:
         findings.append(
             {
                 "id": f"F{n}",
@@ -278,6 +315,10 @@ def assign_ids(state: dict[str, Any], new: list[dict[str, Any]], round_no: int) 
                 "line": f.get("line"),
                 "claim": str(f.get("claim") or "")[:1000],
                 "evidence": str(f.get("evidence") or "")[:1000],
+                "scenario": str(f.get("scenario") or "")[:600],
+                "fix": str(f.get("fix") or "")[:600],
+                "rule": str(f.get("rule") or "")[:200],
+                "scope": "out" if str(f.get("scope") or "").strip().lower() == "out" else "in",
                 "round": round_no,
                 "reply": None,
                 "verified": False,
@@ -308,7 +349,19 @@ def apply_previous(state: dict[str, Any], previous: list[dict[str, Any]]) -> Non
 
 
 def is_open(f: dict[str, Any]) -> bool:
-    return f.get("severity") in SERIOUS and not f.get("reply")
+    return f.get("severity") in SERIOUS and f.get("scope") != "out" and not f.get("reply")
+
+
+def fit_diff(diff: str, limit: int) -> str:
+    """The whole diff when it fits; otherwise every file, each cut to an equal share of what is left, so no file is
+    left out (the reviewer reads the rest of a file with Read)."""
+    if len(diff) <= limit:
+        return diff
+    parts = re.split(r"(?m)^(?=diff --git )", diff)
+    parts = [p for p in parts if p.strip()]
+    share = max(limit // max(len(parts), 1), 400)
+    out = [p if len(p) <= share else p[:share] + f"\n…(phần còn lại của file này bị cắt: {len(p) - share} ký tự, đọc bằng Read)\n" for p in parts]
+    return "".join(out)[: limit + 4000]
 
 
 def is_unverified(f: dict[str, Any], rounds: int) -> bool:
@@ -317,7 +370,12 @@ def is_unverified(f: dict[str, Any], rounds: int) -> bool:
 
 
 def finding_line(f: dict[str, Any]) -> str:
-    return f"{f.get('id')} [{f.get('severity')}] {f.get('file')}:{f.get('line')} {f.get('claim')}"
+    line = f"{f.get('id')} [{f.get('severity')}{', ngoài phạm vi' if f.get('scope') == 'out' else ''}] {f.get('file')}:{f.get('line')} {f.get('claim')}"
+    if f.get("scenario"):
+        line += f" | kịch bản: {f['scenario']}"
+    if f.get("fix"):
+        line += f" | cách sửa: {f['fix']}"
+    return line
 
 
 def reply_text(f: dict[str, Any]) -> str:

@@ -1047,6 +1047,9 @@ async def test_ac2_repo_test_records_head_and_clean(office: Office, tmp_path: Pa
     passed, _ = await run_checks(office, ticket_id, repo, "repo:test")
     whole = {"scope": "all", "tests": 0}  # the branch has no change yet: nothing to narrow the suite to
     assert passed.status == "passed" and without_note(passed.data) == {"head": head, "clean": True, **whole}
+    # a new commit: on the same commit the office keeps the result it has (AO-25) and would not run the tests again
+    git(repo, "commit", "--allow-empty", "-m", "retry")
+    head = git(repo, "rev-parse", "HEAD")
     fake_test.will_exit(3)
     failed, _ = await run_checks(office, ticket_id, repo, "repo:test")
     assert failed.status == "failed" and without_note(failed.data) == {"exit": 3, "head": head, "clean": True, **whole}

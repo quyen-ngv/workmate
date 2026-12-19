@@ -159,17 +159,20 @@ class CodeIntelService:
     async def index(self, repo: Repo, *, options: IndexOptions | None = None) -> IndexState:
         async with self._lock:
             try:
-                source = await self.source(repo)
-            except (SyncError, ConnectorError, OfficeError) as exc:
-                self.store.ensure_repo(repo.slug, state="error", error=self.office.redact(str(exc))[:300])
-                return state_of(self.store, repo.slug)
-            self.office.bus.publish("index.started", repo=repo.slug)
-            state = await asyncio.to_thread(
-                index_repo, self.store, repo.slug, source, options or self.options, project_id=repo.project_id, team_id=repo.team_id,
-                root=str(repo.path or ""), default_branch=repo.branch, connection_id=repo.remote.connection if repo.remote else None,
-            )  # fmt: skip
-            self.office.bus.publish("index.finished" if state.state != "error" else "index.failed", repo=repo.slug, state=state.model_dump())
-            return state
+                try:
+                    source = await self.source(repo)
+                except (SyncError, ConnectorError, OfficeError) as exc:
+                    self.store.ensure_repo(repo.slug, state="error", error=self.office.redact(str(exc))[:300])
+                    return state_of(self.store, repo.slug)
+                self.office.bus.publish("index.started", repo=repo.slug)
+                state = await asyncio.to_thread(
+                    index_repo, self.store, repo.slug, source, options or self.options, project_id=repo.project_id, team_id=repo.team_id,
+                    root=str(repo.path or ""), default_branch=repo.branch, connection_id=repo.remote.connection if repo.remote else None,
+                )  # fmt: skip
+                self.office.bus.publish("index.finished" if state.state != "error" else "index.failed", repo=repo.slug, state=state.model_dump())
+                return state
+            finally:
+                await asyncio.to_thread(self.store.checkpoint)  # the WAL of a pass goes back to 0 bytes, done or failed
 
     async def ensure(self, repos: list[Repo]) -> list[IndexState]:
         """Index what is not indexed yet or is behind its source. A pass that finds nothing changed costs one
@@ -197,8 +200,18 @@ class CodeIntelService:
     async def status(self, repos: list[Repo]) -> list[IndexState]:
         return [state_of(self.store, r.slug) for r in repos]
 
-    def drop(self, slug: str) -> bool:
-        return self.store.drop_repo(slug)
+    async def drop(self, slug: str) -> bool:
+        """Forget the index of one repository and give its pages back to the disk (VACUUM), never in the middle of a
+        pass. A repository that has no index: False."""
+
+        def work() -> bool:
+            if not self.store.drop_repo(slug):
+                return False
+            self.store.vacuum()
+            return True
+
+        async with self._lock:
+            return await asyncio.to_thread(work)
 
     # ---- reading ---------------------------------------------------------------------------------------------
 

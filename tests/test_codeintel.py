@@ -177,8 +177,9 @@ def test_chunks_cover_the_file_and_keep_functions_whole() -> None:
 def test_index_is_incremental(shop: Path, store: IndexStore) -> None:
     assert store.one("SELECT stats_json FROM repos")[0].count('"changed": 7')  # .env is never indexed
     assert store.one("SELECT count(*) FROM files WHERE path = '.env'")[0] == 0
+    writes = store.conn.total_changes
     assert index_repo(store, "shop", local_source(shop)).state == "ready"
-    assert '"changed": 0' in store.one("SELECT stats_json FROM repos")[0]
+    assert store.conn.total_changes == writes  # same commit: nothing is written at all (AO-13)
 
     (shop / "src/shop/limits.py").write_text(PY_REPO["src/shop/limits.py"].replace("MAX_PER_DAY = 5", "MAX_PER_DAY = 9"), encoding="utf-8")
     (shop / "README.md").unlink()

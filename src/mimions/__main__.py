@@ -196,6 +196,30 @@ async def cmd_mcp_token(office: Office, args: argparse.Namespace) -> None:
         out("Lưu ý: MCP server đang tắt. Bật bằng `mcp_server: true` trong config.yaml rồi chạy lại `mimions serve`.")
 
 
+async def cmd_index(office: Office, args: argparse.Namespace) -> None:
+    """Upkeep of the code index file: `vacuum` gives the pages of deleted rows back to the disk. It runs beside a
+    running office; when the office keeps index.db locked longer than --busy-timeout it stops with an error."""
+    import sqlite3
+
+    from mimions.codeintel.store import IndexStore
+
+    path = office.settings.data_dir / "index.db"
+    if not path.exists():
+        out(f"Chưa có chỉ mục ({path}): không có gì để dọn.")
+        return
+    store = IndexStore(path, busy_timeout_s=args.busy_timeout)
+    try:
+        before = store.size()
+        await asyncio.to_thread(store.vacuum)
+        after = store.size()
+    except sqlite3.OperationalError as exc:
+        out(f"Không dọn được {path}: {exc} (office đang ghi chỉ mục; thử lại sau khi lượt lập chỉ mục xong).")
+        raise SystemExit(1) from None
+    finally:
+        store.close()
+    out(f"Đã dọn {path}: {before / 1e6:.1f} MB → {after / 1e6:.1f} MB.")
+
+
 # ---- entry -----------------------------------------------------------------------------------
 
 
@@ -226,6 +250,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("token", nargs="?")
     p.add_argument("--off", action="store_true", help="remove the token")
     p.set_defaults(fn=cmd_telegram)
+
+    p = sub.add_parser("index", help="upkeep of the code index: vacuum (checkpoint + VACUUM of index.db, size before and after)")
+    p.add_argument("action", choices=["vacuum"])
+    p.add_argument("--busy-timeout", type=float, default=5.0, help="seconds to wait while the office holds index.db (default 5)")
+    p.set_defaults(fn=cmd_index)
 
     cli_connections.register(sub)
     cli_team.register(sub)

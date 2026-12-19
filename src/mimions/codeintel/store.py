@@ -53,18 +53,19 @@ CREATE INDEX idx_raw_facts_file ON raw_facts (file_id);
 
 
 class IndexStore:
-    def __init__(self, path: Path | str) -> None:
+    def __init__(self, path: Path | str, *, busy_timeout_s: float = 5.0) -> None:
         self.path = str(path)
+        self.busy_timeout_s = busy_timeout_s
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self.conn = self._open()
 
     def _open(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
+        conn = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None, timeout=self.busy_timeout_s)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
-        conn.execute("PRAGMA busy_timeout=5000")
+        conn.execute(f"PRAGMA busy_timeout={int(self.busy_timeout_s * 1000)}")
         has_meta = conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'meta'").fetchone()
         version = conn.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone() if has_meta else None
         if version is None or int(version[0]) != SCHEMA_VERSION:
@@ -81,6 +82,28 @@ class IndexStore:
 
     def close(self) -> None:
         self.conn.close()
+
+    # ---- file upkeep -----------------------------------------------------------------------------------------
+
+    def checkpoint(self) -> None:
+        """Fold the write-ahead log back into index.db and cut it to 0 bytes. Without it the WAL of a big pass stays
+        on disk (1.2 GB seen, AO-13). A reader holding it makes the checkpoint stop short; the next one finishes."""
+        if self.path != ":memory:":
+            self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+
+    def vacuum(self) -> None:
+        """Give the pages of deleted rows back to the disk (index.db never shrinks by itself). Raises
+        sqlite3.OperationalError when another connection keeps the file locked longer than the busy timeout."""
+        if self.path == ":memory:":
+            return
+        self.checkpoint()
+        self.conn.execute("VACUUM")
+        self.checkpoint()
+
+    def size(self) -> int:
+        """Bytes of index.db on disk, without its WAL."""
+        path = Path(self.path)
+        return path.stat().st_size if self.path != ":memory:" and path.exists() else 0
 
     # ---- small helpers ---------------------------------------------------------------------------------------
 
@@ -109,13 +132,15 @@ class IndexStore:
         return self.one("SELECT * FROM repos WHERE slug = ?", (slug,))
 
     def ensure_repo(self, slug: str, **fields: Any) -> int:
+        """The id of the repository's row; only the fields that differ are written (nothing when none does)."""
         row = self.repo(slug)
         if row is None:
             self.run("INSERT INTO repos(slug) VALUES (?)", (slug,))
             row = self.repo(slug)
         assert row is not None
-        if fields:
-            self.update_repo(int(row["id"]), **fields)
+        changed = {k: v for k, v in fields.items() if k == "stats" or row[k] != v}
+        if changed:
+            self.update_repo(int(row["id"]), **changed)
         return int(row["id"])
 
     def update_repo(self, repo_id: int, **fields: Any) -> None:

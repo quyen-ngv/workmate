@@ -69,6 +69,7 @@ class _TurnState:
     assistant_error: str | None = None
     model: str = ""
     session_id: str | None = None
+    context_tokens: int = 0
 
 
 @dataclass
@@ -179,6 +180,7 @@ class ClaudeSdkRuntime:
             await self._close_live(key)
             return TurnResult(status=TurnStatus.ERROR, error=_error_text(exc), rate_limit=state.rate_limit, session_id=state.session_id)
         result = _to_turn_result(state.result, state.texts, state.rate_limit, state.assistant_error, state.model, state.session_id)
+        result.context_tokens = state.context_tokens
         if result.status not in (TurnStatus.COMPLETED, TurnStatus.CANCELLED):
             # a parked, cut-off or failed turn: the next one starts a clean process, resumed from the session
             # (a turn a person stopped was interrupted cleanly: its process takes the next message)
@@ -191,6 +193,9 @@ class ClaudeSdkRuntime:
         async for msg in client.receive_response():
             if isinstance(msg, AssistantMessage):
                 state.assistant_error = msg.error or state.assistant_error
+                used = getattr(msg, "usage", None)
+                if isinstance(used, dict) and msg.parent_tool_use_id is None:  # the context of the main conversation (AO-35)
+                    state.context_tokens = sum(int(used.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
                 for block in msg.content:
                     if isinstance(block, TextBlock) and block.text.strip():
                         texts.append(block.text)

@@ -1,7 +1,7 @@
 """Prompt pack for tickets that run through stages (team copilot).
 
-The pack is runtime independent: Claude gets [base … stage] as its system prompt (stable within a stage
-session, so it is cached) and [delta] as the turn; Kiro (no system prompt) gets everything in the first message
+The pack is runtime independent: Claude gets [base, rules, stage] as its system prompt (stable within a stage
+session, so it is cached) and [known, dossier] (first turn of a session only) plus [delta] as the turn; Kiro (no system prompt) gets everything in the first message
 of the session and only [delta] afterwards — the runtime adapter decides, the pack only builds the parts.
 
     [base]     who the AI is and how it works with people (gates, dossier, steps, checks)
@@ -365,6 +365,7 @@ def build(
     office_runs_tests: bool = False,
     sources: list[dict[str, Any]] | None = None,
     context: str = "",
+    recovery_note: str = "",
     redo: str = "",
 ) -> StagePrompt:
     """`context`: the Context block the office built for a ticket in a pack flow (services/doccontext.py);
@@ -429,9 +430,14 @@ def build(
     if len(body) > DOSSIER_LIMIT:
         body = body[:DOSSIER_LIMIT] + "\n…(truncated: read the full dossier with doc_get)"
     parts["dossier"] = f"# Dossier (current)\n{body}" if body else "# Dossier\n(empty: start it with dossier_update)"
-    system = "\n\n".join(p for p in (parts["base"], parts["rules"], parts["known"], parts["stage"], parts["dossier"]) if p)
+    # The system prompt holds only what stays the same for the whole stage session, so its cache is kept from turn to
+    # turn (AO-35). The dossier and what the team knows change: a fresh session reads them in its first message; a
+    # resumed one already has them in its transcript and reads the dossier again with doc_get when it needs to.
+    system = "\n\n".join(p for p in (parts["base"], parts["rules"], parts["stage"]) if p)
 
     delta = [f"Now: {describe_now()}."]
+    if not resumed:
+        delta += [p for p in (parts["known"], parts["dossier"]) if p]
     reasons = wake.payload.get("reasons", [])
     redo_told = False
     if not resumed:
@@ -441,6 +447,8 @@ def build(
             "Ticket description:",
             ticket.description or "(none)",
         ]
+    if recovery_note:
+        delta += ["", recovery_note]
     for reason in reasons:
         if reason.get("redo"):
             delta += ["", f"The gate sent this stage back. Reviewer's note: {reason['redo']}"]

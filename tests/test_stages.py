@@ -216,6 +216,27 @@ async def test_code_ticket_goes_through_stages_with_gates_anyone_passes(office: 
     assert len({spec.resume_session_id for spec in runtime.specs if spec.resume_session_id}) <= 1
 
 
+async def test_ask_human_takes_the_label_of_an_option_as_recommended(office: Office, runtime: FakeRuntime, people) -> None:
+    team, lan, *_ = people
+    ticket = await office.tickets.create("Báo cáo", description="x")
+
+    async def ask(ctx: TurnCtx) -> TurnResult:
+        from mimions.tools.registry import ToolError
+
+        options = ["A. Trả ngay", "B. Đợi"]
+        with pytest.raises(ToolError) as err:  # no option has label C: the error lists the options to copy
+            await ctx.office("ask_human", {"question": "Khi nào?", "options": options, "recommended": "C"})
+        assert "copied exactly" in str(err.value) and '"A. Trả ngay"' in str(err.value) and '"B. Đợi"' in str(err.value)
+        await ctx.office("ask_human", {"question": "Khi nào?", "options": options, "recommended": "a"})
+        return done(ctx)
+
+    runtime.scripts.append(ask)
+    await office.stages.start(ticket.key, template="research", by="user", team_id=team.id, owner_user_id=lan.id)
+    await office.scheduler.wait_idle(timeout=20)
+    [question] = await pending(office, InteractionKind.QUESTION, ticket.id)
+    assert question.payload["recommended"] == "A. Trả ngay"
+
+
 async def test_ai_cannot_mark_a_staged_ticket_done(office: Office, runtime: FakeRuntime, people) -> None:
     team, lan, *_ = people
     ticket = await office.tickets.create("Báo cáo", description="x")

@@ -1046,6 +1046,7 @@ function renderPane(key) {
         ${st.who?.length ? `<span>chờ ${esc(st.who.join(", "))}</span>` : ""}
         ${steps.length ? `<span>bước ${st.steps_done}/${steps.length}</span>` : ""}
         <span>lần ${st.attempt || 1}</span><span>${(tokens(st.usage) / 1000).toFixed(1)}k tok${st.usage?.credits ? ` · ${Number(st.usage.credits).toFixed(2)} credit` : ""}</span>
+        ${budgetChip(d.stage?.budget)}
         ${t.jira_url ? `<a href="${esc(t.jira_url)}" target="_blank" rel="noreferrer">${esc(t.jira_key)}</a>` : ""}
         ${t.pr_url ? `<a href="${esc(t.pr_url)}" target="_blank" rel="noreferrer">PR</a>` : ""}
         ${closed ? `<span class="pane-controls"><button class="btn small primary" data-reopen title="Đưa ticket về một giai đoạn để AI làm tiếp">↩ Mở lại</button>
@@ -1281,6 +1282,14 @@ async function pageNewTask() {
   body.dataset.page = "new";
 }
 
+// What the ticket spent against its cost caps (AO-24); red from 80%.
+function budgetChip(b) {
+  if (!b || (!b.spent_usd && !b.cap_usd && !b.stage_cap_usd)) return "";
+  const cap = b.cap_usd ? ` / $${Number(b.cap_usd).toFixed(2)}` : "";
+  const stage = b.stage_cap_usd ? ` · lượt này $${Number(b.stage_spent_usd).toFixed(2)} / $${Number(b.stage_cap_usd).toFixed(2)}` : "";
+  return `<span title="Chi phí đã tiêu so với trần (Cài đặt › Kiểm tra, hoặc nút Kiểm tra của ticket)"${b.percent >= 80 ? ' style="color:var(--red,#c0392b)"' : ""}>$${Number(b.spent_usd).toFixed(2)}${cap}${stage}</span>`;
+}
+
 // The test checks of one ticket: each choice follows the office settings unless the ticket sets its own.
 async function pageTicketChecks(key) {
   const office = (await api("/api/setup")).tests || {};
@@ -1301,6 +1310,7 @@ async function pageTicketChecks(key) {
       ${flagSel("tests_catch_change", "Check mutant (tests_catch_change)")}
       ${flagSel("flaky_rerun", "Check flaky (flaky_rerun, bước PR)")}
       ${flagSel("merge_test", "Chạy test lúc merge")}
+      <label>Trần chi phí của ticket này (USD; để trống = theo cài đặt chung, 0 = không giới hạn)<input type="number" min="0" step="0.5" data-tc="cost_cap_usd" value="${own.cost_cap_usd ?? ""}"></label>
     </div>
     <p class="hint">Chỉ áp cho ticket này, từ vòng kiểm tra kế tiếp. Check đang chạy dở không bị dừng.</p>
     <div><button class="btn primary" data-save-ticket-checks="${esc(key)}">Lưu</button></div>`);
@@ -1712,7 +1722,10 @@ async function pageSetup() {
         <option value="all" ${s.tests?.scope === "all" ? "selected" : ""}>Toàn bộ test</option></select></label>
       <label class="check"><input type="checkbox" data-test-check="tests_catch_change" ${s.tests?.tests_catch_change ? "checked" : ""}> Check mutant (tests_catch_change): đặt code đã sửa về bản gốc rồi chạy lại test, test phải đỏ</label>
       <label class="check"><input type="checkbox" data-test-check="flaky_rerun" ${s.tests?.flaky_rerun ? "checked" : ""}> Check flaky (flaky_rerun): chạy lại test ở bước PR để xem kết quả có ổn định không</label>
-      <label class="check"><input type="checkbox" data-test-check="merge_test" ${s.tests?.merge_test ? "checked" : ""}> Chạy toàn bộ test trên kết quả merge trước khi đưa vào nhánh chính (tắt: merge xong ngay, không test lại)</label></div>
+      <label class="check"><input type="checkbox" data-test-check="merge_test" ${s.tests?.merge_test ? "checked" : ""}> Chạy toàn bộ test trên kết quả merge trước khi đưa vào nhánh chính (tắt: merge xong ngay, không test lại)</label>
+      <label>Trần chi phí mỗi ticket (USD, 0 = không giới hạn)<input type="number" min="0" step="0.5" data-budget="ticket_usd" value="${Number(s.budget?.ticket_usd || 0)}"></label>
+      <label>Trần chi phí mỗi lượt stage (USD, 0 = không giới hạn)<input type="number" min="0" step="0.5" data-budget="stage_usd" value="${Number(s.budget?.stage_usd || 0)}"></label>
+      <p class="hint">Tới 50% và 80% office nhắc trong ticket và chat; tới 100% ticket tạm dừng cho tới khi có người nâng trần.</p></div>
     <p class="hint">Ba lựa chọn này là mặc định chung. Từng ticket đổi riêng được bằng nút "Kiểm tra" trên ticket.</p>
     <p class="hint">Bật (mặc định): mỗi vòng kiểm tra, office chỉ chạy các file test bị sửa và các file test có nhắc tới file code bị sửa, nên nhanh hơn nhiều. Office vẫn chạy toàn bộ khi thay đổi đụng file mà mọi test phụ thuộc (conftest.py, pyproject.toml, package.json…), khi không tìm ra test liên quan, và một lần lúc merge.
       Tắt: chạy toàn bộ test ở mọi vòng. Project dùng lệnh test không nhận danh sách file thì khai thêm <code>test_changed</code> có <code>{tests}</code> trong profile.</p>
@@ -1942,7 +1955,7 @@ document.addEventListener("click", (e) => {
   if (ds.saveTicketChecks !== undefined) return act(async () => {
     const pick = (n) => $(`[data-tc="${n}"]`).value;
     const flag = (n) => (pick(n) === "" ? null : pick(n) === "on");
-    await api(`/api/tickets/${ds.saveTicketChecks}/checks`, { method: "POST", body: { test_scope: pick("test_scope") || null, repo_test: flag("repo:test"), tests_catch_change: flag("tests_catch_change"), flaky_rerun: flag("flaky_rerun"), merge_test: flag("merge_test") } });
+    await api(`/api/tickets/${ds.saveTicketChecks}/checks`, { method: "POST", body: { test_scope: pick("test_scope") || null, repo_test: flag("repo:test"), tests_catch_change: flag("tests_catch_change"), flaky_rerun: flag("flaky_rerun"), merge_test: flag("merge_test"), cost_cap_usd: pick("cost_cap_usd") === "" ? null : Math.max(0, Number(pick("cost_cap_usd")) || 0) } });
     $("#overlay").hidden = true;
     toast("Đã lưu; áp dụng từ vòng kiểm tra kế tiếp của ticket");
     await refresh(ds.saveTicketChecks);
@@ -2228,6 +2241,11 @@ document.addEventListener("change", (e) => {
   if (e.target.dataset?.testCheck) act(async () => {
     await api("/api/setup/tests", { method: "POST", body: { [e.target.dataset.testCheck]: e.target.checked } });
     toast(`${e.target.dataset.testCheck}: ${e.target.checked ? "bật" : "tắt"} (mặc định chung)`);
+  });
+  if (e.target.dataset?.budget) act(async () => {
+    const value = Math.max(0, Number(e.target.value) || 0);
+    await api("/api/setup/budget", { method: "POST", body: { [e.target.dataset.budget]: value } });
+    toast(value ? `Trần chi phí: ${value} USD` : "Trần chi phí: không giới hạn");
   });
   if (e.target.dataset?.testScope !== undefined) act(async () => {
     const scope = e.target.value;

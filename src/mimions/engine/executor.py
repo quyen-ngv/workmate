@@ -272,6 +272,10 @@ class Executor:
                 stats=gate.stats.summary() if gate else None,
             )
             await office.wakes.finish(run_id)
+            try:
+                await office.budget.after_run(ticket.id)
+            except Exception:
+                log.exception("run %s: the cost cap check failed", run_id)
             if status != RunStatus.PARKED:
                 await office.interactions.cancel_for_run(run_id)
             if status != RunStatus.CANCELLED:

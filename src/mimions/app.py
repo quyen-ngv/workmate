@@ -38,6 +38,7 @@ from mimions.services import docflow
 from mimions.services.access import AccessService
 from mimions.services.approvals_recheck import ApprovalRecheck
 from mimions.services.automations import AutomationService
+from mimions.services.budget import Budget
 from mimions.services.chat import ChatService
 from mimions.services.codeintel import CodeIntelService
 from mimions.services.connections import ConnectionService
@@ -117,6 +118,7 @@ class Office:
         self.self_improve = SelfImproveService(self)
         self.workspaces = WorkspaceManager(settings.workspaces_dir)
         self.workspace_care = WorkspaceCare(self)
+        self.budget = Budget(self)
         self.teams = TeamService(self.db, self.bus)
         self.stages = StageService(self)
         self.jira = JiraMirror(self)

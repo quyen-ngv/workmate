@@ -185,3 +185,20 @@ async def test_a_file_most_tests_name_runs_the_whole_suite(repo) -> None:
 
 def test_an_entry_point_is_not_its_package() -> None:
     assert test_scope.names_of("src/mimions/__main__.py") == ["__main__.py", "__main__"]
+
+
+async def test_test_commands_of_two_tickets_never_run_together(tmp_path) -> None:
+    import asyncio
+    import sys
+
+    from mimions.services.checks import CheckRunner
+
+    runner = CheckRunner(office=None)  # type: ignore[arg-type]
+    log = tmp_path / "log.txt"
+    script = "import sys,time; f=open(sys.argv[1],'a'); f.write('start\\n'); f.flush(); time.sleep(0.6); f.write('end\\n'); f.close()"
+    argv = [sys.executable, "-c", script, str(log)]
+
+    results = await asyncio.gather(*(runner.run_tests(argv, tmp_path, timeout=30, env=None) for _ in range(2)))
+
+    assert [code for code, _, _ in results] == [0, 0]
+    assert log.read_text(encoding="utf-8").split() == ["start", "end", "start", "end"], "the second waits for the first"

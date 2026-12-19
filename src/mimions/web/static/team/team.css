@@ -291,6 +291,7 @@ code, pre { font-family: var(--mono); font-size: var(--fs-sm); }
 .add { color: var(--ok); }
 .del { color: var(--danger); }
 pre.diff { margin: 0; white-space: pre; overflow-x: auto; }
+pre.diff > span { display: block; } /* one row per line: the lines are not joined by a newline as well */
 pre.diff .a { background: var(--add); display: block; }
 pre.diff .d { background: var(--del); display: block; }
 pre.diff .h { color: var(--info); display: block; }

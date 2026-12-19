@@ -187,13 +187,42 @@ async def open_pull_request(
     """Push the ticket's branch and open its pull request (the tool pr_create, and the office at stage pr, AO-27)."""
     ticket = await office.tickets.get(ticket_id)
     project = await office.projects.get(ticket.project_id) if ticket.project_id else None
-    bound = hosts[0] if project is not None and project.code_connection else None  # the project's own code host
     repo = repo or (project.repo_url if project else "") or ""
     if not repo:
         raise ToolError(
             "Which repository? Pass repo (PROJECT/repo on Bitbucket Server, owner/name elsewhere, or the repository's link), "
             "or a person sets the project's connection and repository in Cài đặt › Repo / dự án."
         )
+    destination = destination or (project.main_branch if project else "main")
+    branch = await push_branch(office, ticket_id, workspace, hosts, repo=repo, destination=destination)
+    evidence = ui_evidence_markdown(await office.stages.ui_evidence(ticket.id)) if ticket.stage else ""
+    if evidence:  # screenshots of the AC [ui] or why none could be taken (SI-23)
+        description = f"{description.rstrip()}\n\n{evidence}".lstrip()
+    pr: dict[str, Any] = {}
+    for position, host in enumerate(hosts, 1):
+        try:
+            pr = await host.pr_create(repo, branch, destination, title or ticket.title, description)
+            break
+        except OfficeError as exc:
+            if getattr(exc, "kind", "") in NOT_THIS_HOST and position < len(hosts):
+                continue  # another organisation's repository: the next code host may be the one that has it
+            raise ToolError(str(exc)) from exc
+    url = pr.get("url") or ""
+    await office.db.execute("UPDATE tickets SET pr_url = ? WHERE id = ?", (url, ticket.id))
+    await office.tickets.add_work_product(ticket.id, "link", url, {"note": f"pull request #{pr['id']}"})
+    await office.tickets.add_comment(ticket.id, f"🔗 PR #{pr['id']}: {url}", author_kind="actor", author_id=author)
+    office.bus.publish("ticket.updated", ticket=(await office.tickets.get(ticket.id)).model_dump())
+    return f"Opened PR #{pr['id']} {url} ({branch} → {destination}). It is linked to the ticket."
+
+
+async def push_branch(office: Any, ticket_id: int, workspace: Path, hosts: list[Any], *, repo: str = "", destination: str = "") -> str:
+    """Push the ticket's branch to its remote (before a pull request, and before an external check at stage build,
+    AO-37). Returns the branch; raises ToolError when it cannot."""
+    ticket = await office.tickets.get(ticket_id)
+    project = await office.projects.get(ticket.project_id) if ticket.project_id else None
+    bound = hosts[0] if project is not None and project.code_connection else None  # the project's own code host
+    if bound is not None and not repo:
+        raise ToolError("The project has a code host connection but no repository: a person sets it in Cài đặt › Repo / dự án.")
     code, branch = await _git(workspace, "rev-parse", "--abbrev-ref", "HEAD")
     if code != 0 or branch in ("HEAD", ""):
         raise ToolError("The workspace is not on a branch.")
@@ -224,24 +253,7 @@ async def open_pull_request(
         code, out = await _git(workspace, "push", "-u", "origin", branch)
     if code != 0:
         raise ToolError(f"git push failed: {out[-800:]}")
-    evidence = ui_evidence_markdown(await office.stages.ui_evidence(ticket.id)) if ticket.stage else ""
-    if evidence:  # screenshots of the AC [ui] or why none could be taken (SI-23)
-        description = f"{description.rstrip()}\n\n{evidence}".lstrip()
-    pr: dict[str, Any] = {}
-    for position, host in enumerate(hosts, 1):
-        try:
-            pr = await host.pr_create(repo, branch, destination, title or ticket.title, description)
-            break
-        except OfficeError as exc:
-            if getattr(exc, "kind", "") in NOT_THIS_HOST and position < len(hosts):
-                continue  # another organisation's repository: the next code host may be the one that has it
-            raise ToolError(str(exc)) from exc
-    url = pr.get("url") or ""
-    await office.db.execute("UPDATE tickets SET pr_url = ? WHERE id = ?", (url, ticket.id))
-    await office.tickets.add_work_product(ticket.id, "link", url, {"note": f"pull request #{pr['id']}"})
-    await office.tickets.add_comment(ticket.id, f"🔗 PR #{pr['id']}: {url}", author_kind="actor", author_id=author)
-    office.bus.publish("ticket.updated", ticket=(await office.tickets.get(ticket.id)).model_dump())
-    return f"Opened PR #{pr['id']} {url} ({branch} → {destination}). It is linked to the ticket."
+    return branch
 
 
 async def _ticket_pr(args: dict[str, Any], ctx: ToolCtx, *, write: bool = False) -> tuple[Any, str, int]:

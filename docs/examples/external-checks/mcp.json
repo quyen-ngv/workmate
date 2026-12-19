@@ -1,0 +1,24 @@
+{
+  "note": "MCP server bất kỳ có tool trả trạng thái của một commit. Token của server nhập ở ô bí mật, server nhận qua biến môi trường QUALITY_TOKEN.",
+  "connection": {
+    "id": "quality",
+    "use": "mcp",
+    "config": {
+      "server": {"type": "stdio", "command": "quality-mcp", "args": ["--stdio"]},
+      "secret_env": {"QUALITY_TOKEN": "token"},
+      "timeout_s": 60
+    }
+  },
+  "external_checks": [
+    {
+      "name": "quality",
+      "connection": "quality",
+      "tool": "get_status",
+      "args": {"branch": "{branch}", "commit": "{commit}", "pr": "{pr}"},
+      "status_path": "$.state",
+      "pass_values": ["passed"],
+      "issues_path": "$.problems",
+      "issue": {"message": "$.text", "file": "$.path", "line": "$.line", "url": "$.link"}
+    }
+  ]
+}

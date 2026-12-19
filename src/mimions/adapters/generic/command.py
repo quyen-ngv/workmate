@@ -29,6 +29,7 @@ from mimions.adapters.generic.common import (
     document,
     fill,
     missing_secrets,
+    parse_json,
     placeholders,
     short_line,
 )
@@ -56,8 +57,9 @@ PASSED_ENV = (
 )  # fmt: skip
 
 
-def check_argv(value: Any, required: str) -> list[str]:
-    """An argument list for one program. Refuses what would let a reference be read as code or as an option."""
+def check_argv(value: Any, required: str | None) -> list[str]:
+    """An argument list for one program. Refuses what would let a reference be read as code or as an option.
+    `required`: the placeholder an argument must hold (None: any or none)."""
     if isinstance(value, str):
         raise ValueError('phải là danh sách đối số, ví dụ ["svn", "cat", "{ref}"], không phải một chuỗi lệnh shell')
     if not isinstance(value, list | tuple) or not value or any(isinstance(arg, dict | list | tuple) or arg is None for arg in value):
@@ -71,7 +73,7 @@ def check_argv(value: Any, required: str) -> list[str]:
     stem = Path(program.replace("\\", "/")).name.lower().removesuffix(".exe")
     if stem in SHELLS or stem.endswith(BATCH_SUFFIXES):
         raise ValueError(f"không chạy qua shell hay file batch («{Path(program).name}»): hãy gọi thẳng chương trình cần chạy")
-    if required not in placeholders(argv[1:]):
+    if required is not None and required not in placeholders(argv[1:]):
         raise ValueError(f"phải có chỗ điền {{{required}}} trong một đối số sau tên chương trình")
     return argv
 
@@ -199,6 +201,11 @@ class GenericCommand:
             said = short_line(err.decode("utf-8", errors="replace"), self._secrets)
             raise ConnectorError("network", f"{LABEL}: «{name}» kết thúc với mã lỗi {code}" + (f": {said}" if said else ""))
         return out.decode("utf-8", errors="replace"), truncated
+
+    async def ask(self, argv: list[str]) -> tuple[str, Any]:
+        """A check's command (services/external_checks.py): its stdout, and as JSON (None when it is not JSON)."""
+        text, _ = await self._run(argv)
+        return text, parse_json(text)
 
     async def test(self) -> Health:
         if self.blocked is not None:

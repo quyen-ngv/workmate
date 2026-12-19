@@ -1,0 +1,27 @@
+{
+  "note": "Jenkins: trạng thái build gần nhất của nhánh (pipeline multibranch). auth basic: username là tài khoản Jenkins, password là API token, cả hai nhập ở ô bí mật của kết nối.",
+  "connection": {
+    "id": "jenkins",
+    "use": "http",
+    "config": {
+      "base_url": "https://jenkins.acme.example",
+      "auth": "basic",
+      "recognize": ["jenkins:(?P<ref>[\\w.-]+)"],
+      "fetch": {"path": "/job/acme-shop/job/{ref}/lastBuild/consoleText"},
+      "health": "/api/json"
+    }
+  },
+  "external_checks": [
+    {
+      "name": "jenkins",
+      "connection": "jenkins",
+      "request": {
+        "path": "/job/acme-shop/job/{branch}/lastBuild/api/json",
+        "query": {"tree": "result,url"}
+      },
+      "status_path": "$.result",
+      "pass_values": ["SUCCESS"],
+      "replaces": ["repo:test"]
+    }
+  ]
+}

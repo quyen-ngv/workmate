@@ -169,11 +169,23 @@ def clashing(a: dict[str, Ranges], b: dict[str, Ranges], size: dict[str, int] | 
     return sorted(hits)
 
 
+def _tracked(root: Path) -> list[str]:
+    try:
+        res = subprocess.run(["git", "-C", str(root), "ls-files"], capture_output=True, text=True, encoding="utf-8", timeout=20, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return res.stdout.splitlines() if res.returncode == 0 else []
+
+
 def file_lines(root: Path | None, paths: list[str]) -> dict[str, int]:
     """How many lines each file has in the project's checkout (0 when it is not there)."""
     out: dict[str, int] = {}
+    tracked: list[str] | None = None
     for p in paths:
         f = (root / p) if root else None
+        if f is not None and not f.is_file():  # a plan writes a partial path: web/x.js for src/app/web/x.js
+            tracked = _tracked(root) if tracked is None else tracked
+            f = next((root / t for t in tracked if t.endswith("/" + p)), None)
         try:
             out[p] = sum(1 for _ in f.open(encoding="utf-8", errors="ignore")) if f and f.is_file() else 0
         except OSError:

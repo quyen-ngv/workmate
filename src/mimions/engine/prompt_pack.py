@@ -183,7 +183,9 @@ Goal: the change the approved plan describes, checked and committed.
   state). If the environment cannot take it (the tool records its error), write the line
   "AC-n: không chụp được: <lý do>" in a short `handoff` document (doc_put); people see it before the merge.
 - Run the project's build/test/lint if it has them. Commit with a clear message (no push to the main branch).
-- No handoff document and no plan_steps needed (only the line above when a screenshot failed): say what changed and how to check it in the stage_complete summary.""",
+- No handoff document and no plan_steps needed (only the line above when a screenshot failed): say what changed and how to check it in the stage_complete summary.
+- Write a short `pr-description` (doc_put): first line what the change does as a command (at most 72 characters),
+  a blank line, then why and how to check it in 2–4 lines. The office opens the pull request with it.""",
     "design": """\
 Goal: an automation design the people can approve.
 - Read the approved `requirements`. Write the document `plan`: what triggers the flow (schedule/event), its steps
@@ -214,9 +216,18 @@ Goal: working, tested changes that follow the approved plan.
   the environment cannot take it (the tool records its error), write "AC-n: không chụp được: <lý do>" on the AC's
   line in the `handoff`. The check ui_evidence wants one of the two when UI files changed.
 - For an automation: write and test the script, then save it with automation_save (people approve it).
+- Before stage_complete, write the document `pr-description` (doc_put): the office opens the pull request with it
+  without waking you. First line: what the change does, specific enough to stand alone in the history, as a command
+  ("Thêm…", "Sửa…", not "Đang sửa…" and never just "Fix bug"), at most 72 characters, then a blank line. Then: Vì
+  sao (the problem, and why this way: 1 to 3 lines) · Thay đổi chính (at most 6 bullets, by behaviour, not by file)
+  · Cách thử (commands or steps) · Giới hạn đã biết (or "không"). The AC → test map is not copied in: write
+  "AC → test: xem test-cases". ACs tagged [review], if any: list them with how each was checked.
+- Commit everything before stage_complete: uncommitted changes stop the office from opening the PR.
 - stage_complete runs the checks (tests changed, build, test, lint…). Fix failures and call it again.""",
     "pr": """\
 Goal: a pull request people can review and merge.
+- The office usually does this stage itself (push, pull request from the `pr-description`). You are woken when it
+  could not (the reason is in the ticket's last comment) or for review comments: fix that cause first.
 - Commit everything, then open the pull request with pr_create (it pushes the branch). If no code host is
   connected, the branch itself is reviewed on this machine: do not ask for a PR URL and do not push; call
   stage_complete with the branch name, and a person merges it.

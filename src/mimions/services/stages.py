@@ -38,6 +38,7 @@ from mimions.domain.work import Interaction, InteractionKind, Ticket, TicketStat
 from .checks import CheckResult, CheckRunner, review_acs, ui_evidence
 from .docflow import same_road
 from .review import gate_items
+from .selfimprove import BY as SELF_IMPROVE_BY
 
 if TYPE_CHECKING:
     from mimions.app import Office
@@ -385,16 +386,21 @@ class StageService:
 
     async def directives(self, ticket: Ticket) -> list[cd.Directive]:
         """The ticket's binding directives (AO-18), read from what is already kept and never changes: the note of
-        every answered gate card (not the remarks on single items) and every steer, in the order they were given."""
+        every answered gate card (not the remarks on single items) and every steer, in the order they were given.
+        Not a directive: the note of a gate the office passed by itself (self-improve) and of the knowledge gate,
+        where the note picks the items to keep."""
         db = self.office.db
         found: list[tuple[str, int, int, tuple[str, str, str]]] = []
         rows = await db.fetchall(
-            "SELECT rowid AS seq, payload_json, response_json, resolved_at FROM interactions WHERE ticket_id = ? AND kind = ? AND status = 'answered'",
-            (ticket.id, InteractionKind.APPROVE_STAGE.value),
+            "SELECT rowid AS seq, payload_json, response_json, resolved_at FROM interactions "
+            "WHERE ticket_id = ? AND kind = ? AND status = 'answered' AND COALESCE(resolved_by, '') != ?",
+            (ticket.id, InteractionKind.APPROVE_STAGE.value, SELF_IMPROVE_BY),
         )
         for r in rows:
             response = json.loads(r["response_json"] or "{}")
             gate = json.loads(r["payload_json"] or "{}").get("gate") or ""
+            if gate == "knowledge":
+                continue
             verb = "duyệt" if response.get("approved") else "trả lại"
             item = (str(response.get("by_name") or "?"), f"{verb} cổng {gate}", str(response.get("note") or ""))
             found.append((r["resolved_at"] or "", 0, int(r["seq"]), item))

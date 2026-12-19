@@ -829,6 +829,20 @@ async def test_ac7_remarks_on_items_are_not_directives(office: Office, people) -
     assert [(d.code, d.text) for d in await office.stages.directives(ticket)] == [("CD-1", "a")]  # TC-14, TC-15
 
 
+@pytest.mark.parametrize(
+    ("gate", "by"),
+    [("knowledge", "Lan"), ("plan", "self-improve")],
+)
+async def test_ac7_knowledge_gate_or_self_improve_note_is_no_directive(office: Office, people, gate: str, by: str) -> None:
+    ticket = await office.tickets.create("Ghi chú không ràng buộc", description="x")
+    card = await office.interactions.create(InteractionKind.APPROVE_STAGE, {"stage": "close", "gate": gate}, ticket_id=ticket.id)
+    await office.interactions.resolve(card.id, {"approved": False, "note": "bỏ 2", "by_name": by}, by=by)
+
+    found = await office.stages.directives(ticket)
+
+    assert found == []
+
+
 async def test_ac13_check_passes_without_directives(office: Office, people) -> None:
     ticket = await office.stages.start((await office.tickets.create("Không CD", description="x")).key, template="code", by="user")
     await office.scheduler.wait_idle(timeout=20)

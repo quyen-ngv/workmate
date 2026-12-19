@@ -41,6 +41,7 @@ CHECK_DOING = {
     "repo:lint": "chạy lint",
     "repo:": "chạy lệnh của project",
     "tests_catch_change": "đặt code về bản main rồi chạy lại test, xem test có bắt được thay đổi không",
+    "flaky_rerun": "chạy lại test lần nữa để xem kết quả có ổn định không",
 }
 
 

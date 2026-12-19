@@ -190,6 +190,11 @@ class RunService:
         )
         return [_run(r) for r in rows]
 
+    async def ids_for_ticket(self, ticket_id: int) -> list[str]:
+        """The ids of every run of the ticket (for_ticket keeps only the last ones)."""
+        rows = await self.db.fetchall("SELECT id FROM runs WHERE ticket_id = ?", (ticket_id,))
+        return [r["id"] for r in rows]
+
     async def for_tree_running(self, root_id: int) -> list[Run]:
         rows = await self.db.fetchall(
             "WITH RECURSIVE t(id) AS (SELECT ? UNION SELECT c.id FROM tickets c JOIN t ON c.parent_id = t.id) "

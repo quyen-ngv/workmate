@@ -1063,6 +1063,15 @@ def register_setup(app: FastAPI, office: Office) -> None:
         await office.audit.record("setup:tests", "changed", target="office", detail={"from": before, "to": after})
         return {"ok": True, **after}
 
+    @app.get("/api/metrics")
+    async def metrics(project: str = "", days: float = 30) -> dict[str, Any]:
+        """Outcome numbers of the stage-flow tickets (services/metrics.py): merges, cost, gates sent back, failing checks."""
+        from mimions.services.metrics import outcome
+
+        data = await outcome(office.db, project_id=project or None, days=days)
+        data["projects"] = [{"id": p.id, "name": p.name} for p in await office.projects.list() if not p.is_default]
+        return data
+
     @app.post("/api/setup/budget")
     async def setup_budget(body: BudgetBody) -> dict[str, Any]:
         """The cost caps of a ticket and of one stage attempt (services/budget.py)."""

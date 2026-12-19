@@ -370,7 +370,7 @@ function renderSidebar() {
     <div class="side-foot">
       <button class="me" data-me title="Tên ghi vào lịch sử cho thao tác trên trình duyệt này. Bấm để đổi (để trống = Owner, chủ máy).">👤 ${esc(meName())}${state.me === "user" ? " (chủ máy)" : ""}</button>
       <button data-page="inbox">Cần tôi ${needs_you ? `(${needs_you})` : ""}</button>
-      <button data-page="rules">Rules</button><button data-page="kb">Kiến thức</button><button data-page="connections">Kết nối</button><button data-page="standard">Chuẩn tài liệu</button><button data-page="setup">Cài đặt</button>
+      <button data-page="metrics">Số đo</button><button data-page="rules">Rules</button><button data-page="kb">Kiến thức</button><button data-page="connections">Kết nối</button><button data-page="standard">Chuẩn tài liệu</button><button data-page="setup">Cài đặt</button>
     </div>`;
 }
 
@@ -1336,6 +1336,36 @@ async function pageInbox() {
   sheet("Cần tôi", mine.length ? `<table class="list"><tr><th>Việc</th><th>Giai đoạn</th><th>Đang chờ</th></tr>${mine.map((t) => `<tr><td><a href="#" data-open="${esc(t.ticket)}">${esc(t.ticket)} · ${esc(t.title)}</a></td><td>${esc(t.stage_title)}</td><td>${esc((t.who || []).join(", "))}</td></tr>`).join("")}</table>` : `<div class="empty">Không có gì đang chờ bạn.</div>`);
 }
 
+// Outcome numbers (AO-31): computed by the office from what it already stores; one project or all, a number of days.
+async function pageMetrics(project = "", days = 30) {
+  const m = await api(`/api/metrics?project=${encodeURIComponent(project)}&days=${days}`);
+  const n = (v, unit = "") => (v === null || v === undefined ? "—" : `${v}${unit}`);
+  const tile = (label, value, hint = "") => `<div class="card" style="padding:10px 14px;min-width:150px"><div class="hint">${esc(label)}</div><div style="font-size:1.5em;font-weight:600">${esc(String(value))}</div><div class="hint">${esc(hint)}</div></div>`;
+  const pt = m.per_ticket || {};
+  sheet("Số đo kết quả", `
+    <div class="form">
+      <label>Dự án<select data-metrics="project"><option value="">Tất cả</option>${(m.projects || []).map((p) => `<option value="${esc(p.id)}" ${p.id === project ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>
+      <label>Khoảng thời gian<select data-metrics="days">${[7, 30, 90, 365].map((d) => `<option value="${d}" ${d === Number(days) ? "selected" : ""}>${d} ngày gần đây</option>`).join("")}</select></label>
+    </div>
+    <p class="hint">Tính trên ${m.tickets} ticket chạy theo quy trình có thay đổi trong khoảng này. Trung vị chi phí và thời gian chỉ tính ticket đã xong.</p>
+    <div style="display:flex;flex-wrap:wrap;gap:10px">
+      ${tile("Đã đóng", m.closed, `${m.done} xong · ${m.cancelled} huỷ · ${m.open} đang mở`)}
+      ${tile("Tỉ lệ merge", n(m.merge_rate, "%"), `${m.merged} merge / ${m.done} ticket xong`)}
+      ${tile("Bị mở lại", n(m.reopen_rate, "%"), `${m.reopened} ticket`)}
+      ${tile("Chi phí trung vị / ticket", pt.cost_usd_median === null || pt.cost_usd_median === undefined ? "—" : `$${pt.cost_usd_median}`, `tổng $${n(pt.cost_usd_total)}`)}
+      ${tile("AI làm trung vị / ticket", n(pt.ai_minutes_median, " phút"), `từ lúc tạo tới lúc đóng: ${n(pt.lead_hours_median, " giờ")}`)}
+      ${tile("Cổng bị từ chối", m.gates_rejected, `trên ${m.gates_answered} lần trả lời cổng`)}
+      ${tile("Miễn check / ép trạng thái", `${m.waived} / ${m.forced}`)}
+      ${tile("Vòng check fail / ticket", n(m.failed_rounds_per_ticket))}
+    </div>
+    <h3>Theo giai đoạn</h3>
+    <table class="list"><tr><th>Giai đoạn</th><th>Ticket</th><th>Lượt</th><th>Lượt / ticket</th><th>Chi phí trung vị</th><th>Thời gian trung vị</th><th>Cổng bị từ chối</th></tr>
+      ${(m.stages || []).map((s) => `<tr><td>${esc(s.stage)}</td><td>${s.tickets}</td><td>${s.attempts}</td><td>${s.attempts_per_ticket}</td><td>${s.cost_usd_median === null ? "—" : `$${s.cost_usd_median}`}</td><td>${n(s.minutes_median, " phút")}</td><td>${s.rejected}</td></tr>`).join("") || '<tr><td colspan="7">Chưa có dữ liệu</td></tr>'}</table>
+    <h3>Check fail nhiều nhất</h3>
+    <table class="list"><tr><th>Check</th><th>Số lần fail</th><th>Số lần chạy</th><th>Tỉ lệ fail</th></tr>
+      ${(m.checks || []).map((c) => `<tr><td>${esc(c.check)}</td><td>${c.failed}</td><td>${c.runs}</td><td>${n(c.fail_rate, "%")}</td></tr>`).join("") || '<tr><td colspan="4">Không có check nào fail</td></tr>'}</table>`);
+}
+
 async function pageRules() {
   const rules = await api("/api/rules");
   const scopeName = (scope) => (scope === "global" ? "Toàn bộ" : scope);
@@ -1906,7 +1936,7 @@ document.addEventListener("click", (e) => {
     toast(`Thao tác trên trình duyệt này được ghi tên ${meName()}`);
     return act(async () => { await loadBoard(); for (const k of paneKeys()) await loadTicket(k); renderPanes(); });
   }
-  if (ds.page) return act({ inbox: pageInbox, rules: pageRules, kb: pageKb, team: pageSetup, setup: pageSetup, connections: pageConnections, standard: () => pageStandard() }[ds.page]);
+  if (ds.page) return act({ inbox: pageInbox, metrics: () => pageMetrics(), rules: pageRules, kb: pageKb, team: pageSetup, setup: pageSetup, connections: pageConnections, standard: () => pageStandard() }[ds.page]);
   if (t.dataset.ruleDel) return act(async () => {
     const s = await api("/api/setup");
     const proj = s.projects.find((x) => x.id === t.dataset.ruleDel);
@@ -2242,6 +2272,7 @@ document.addEventListener("change", (e) => {
     await api("/api/setup/tests", { method: "POST", body: { [e.target.dataset.testCheck]: e.target.checked } });
     toast(`${e.target.dataset.testCheck}: ${e.target.checked ? "bật" : "tắt"} (mặc định chung)`);
   });
+  if (e.target.dataset?.metrics) act(() => pageMetrics($('[data-metrics="project"]').value, Number($('[data-metrics="days"]').value)));
   if (e.target.dataset?.budget) act(async () => {
     const value = Math.max(0, Number(e.target.value) || 0);
     await api("/api/setup/budget", { method: "POST", body: { [e.target.dataset.budget]: value } });

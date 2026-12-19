@@ -1,6 +1,7 @@
 // Team copilot UI: teams and tickets on the left (herdr-like), tabs on top, one or two ticket panes, and a side
 // panel with Files / Changes / Dossier / Nguồn / Rules / Access. Everything is live through the office's WebSocket.
 
+import { answeredText, cardList, sideOrder } from "./cards.js";
 import { mountIde } from "./ide.js";
 import { addUsage, lineText, nextWaiting, nowText, waitView, waitingOf } from "./live.js";
 
@@ -33,6 +34,13 @@ const state = {
   details: {}, // key → {ticket, stage, detail}
   drafts: {}, // proposal card id → the person's choices per proposed ticket (kept across re-renders)
   cardDrafts: {}, // any other card id → what the person entered on it (note, reasons, tasks, remarks, open parts)
+  // Cards answered on this page (AO-38): id → {key, item, label, who, folded}. Kept until the page reloads or the
+  // ticket's tab closes; never sent to the server.
+  answered: {},
+  cardOrder: {}, // pane key → the card ids it showed last: cards keep their places, new ones go last
+  overCards: null, // pane key whose cards the mouse is on: their box keeps its height, an answered card stays unfolded
+  sideShown: [], // ticket keys of the VIỆC list in the order last drawn
+  overSide: false, // the mouse is on the sidebar: the VIỆC list keeps that order
   steer: {}, // ticket key → text being typed in the composer
   bypass: {}, // ticket key → the open inline form: {waive: check id, text} or {force: true, status, text}
   tl: {}, // ticket key → "all" | "history" (what the timeline shows)
@@ -355,7 +363,11 @@ function dotWaitAttrs(t) {
 }
 
 function renderSidebar() {
-  const { tickets, needs_you, closed_count } = state.board;
+  const { needs_you, closed_count } = state.board;
+  // the mouse is on the list: rows keep their places (a click lands on the ticket aimed at), their dots still change
+  const tickets = sideOrder(state.overSide ? state.sideShown : null, state.board.tickets);
+  state.sideShown = tickets.map((t) => t.ticket);
+  const scroll = $(".side-scroll", $("#sidebar"))?.scrollTop || 0;
   const closedSections = closedSection("done", state.board.done_count) + closedSection("cancelled", state.board.cancelled_count);
   // tickets waiting in the backlog (e.g. created from a proposal card): "Bắt đầu" runs their suggested workflow
   const backlog = state.board.backlog || [];
@@ -388,6 +400,7 @@ function renderSidebar() {
       <button data-page="inbox">Cần tôi ${needs_you ? `(${needs_you})` : ""}</button>
       <button data-page="metrics">Số đo</button><button data-page="rules">Rules</button><button data-page="kb">Kiến thức</button><button data-page="connections">Kết nối</button><button data-page="standard">Chuẩn tài liệu</button><button data-page="setup">Cài đặt</button>
     </div>`;
+  $(".side-scroll", $("#sidebar")).scrollTop = scroll;
 }
 
 // ---- the start chat: the office AI turns what people want into tickets -----------------------------------------
@@ -452,7 +465,11 @@ function renderChat() {
 Tôi sẽ hỏi lại những điểm còn thiếu, rồi đề xuất ticket với quy trình phù hợp để bạn duyệt.</div>
     <div class="opts">${CHAT_STARTERS.map(([page, label]) => chatAction(page, label)).join("")}</div></div>`;
   log.innerHTML = intro + (c.messages || []).map(chatMessage).join("") + (c.thinking ? `<div class="chat-ai thinking" data-chat-draft>${draftHtml()}</div>` : "");
-  $("[data-chat-cards]", pane).innerHTML = (c.pending || []).map((item) => card(item, CHAT)).join("");
+  const cards = $("[data-chat-cards]", pane);
+  const height = state.overCards === CHAT ? cards.getBoundingClientRect().height : 0;
+  cards.innerHTML = paneCards(CHAT, c.pending).map((item) => cardHtml(item, CHAT)).join("");
+  paintCards(cards);
+  pinCards(cards, height);
   const box = $(".chat-log", pane);
   box.scrollTop = box.scrollHeight;
 }
@@ -1040,6 +1057,42 @@ function proposalCard(item) {
     <div class="opts"><button class="btn good" data-propose-create ${chosen.size ? "" : "disabled"}>Tạo ${chosen.size} ticket</button><button class="btn bad" data-propose-drop>Bỏ hết</button></div></div>`;
 }
 
+// The cards a pane shows (AO-38): those it showed keep their places, an answered one stays, new ones go last.
+function paneCards(key, pending) {
+  const items = cardList(state.cardOrder[key], pending, state.answered);
+  state.cardOrder[key] = items.map((item) => item.id);
+  return items;
+}
+
+function cardHtml(item, key) {
+  const done = state.answered[item.id];
+  if (done?.folded) return `<div class="card answered folded" data-card="${esc(item.id)}"><div class="card-done">${esc(answeredText(done.label, done.who))}</div></div>`;
+  return card(item, key);
+}
+
+// After the cards are drawn: an answered card not yet folded gets its line and nothing on it can be pressed; a failed
+// answer shows its error inside the card (a gate card draws its own).
+function paintCards(box) {
+  for (const c of box.querySelectorAll("[data-card]")) {
+    const done = state.answered[c.dataset.card];
+    const error = state.cardDrafts[c.dataset.card]?.error;
+    if (done && !done.folded) {
+      c.classList.add("answered");
+      for (const el of c.querySelectorAll("button, textarea, input, select")) el.disabled = true;
+      c.insertAdjacentHTML("afterbegin", `<div class="card-done">${esc(answeredText(done.label, done.who))}</div>`);
+    } else if (!done && error && !c.querySelector(".card-error")) {
+      c.insertAdjacentHTML("beforeend", `<div class="card-error" role="alert">⚠ ${esc(error)}</div>`);
+    }
+  }
+}
+
+// The mouse is on a pane's cards: their box keeps the height it had, so a card answered or added moves no other.
+// height 0: the box takes its own height again.
+function pinCards(box, height) {
+  box.classList.toggle("pinned", height > 0);
+  box.style.height = height ? `${height}px` : "";
+}
+
 // An edit on a proposal card: kept in the draft; a checkbox re-renders the pane (count, warnings).
 function proposalInput(e) {
   const el = e.target;
@@ -1082,7 +1135,9 @@ function renderPane(key) {
   const closed = ["done", "cancelled"].includes(t.status);
   const history = state.tl[key] === "history";
   const gateOpen = pending.some((x) => x.kind === "approve_stage");
-  const keep = { focus: focusOf(el), cards: $(".cards", el)?.scrollTop || 0 };
+  const shown = paneCards(key, pending);
+  const box = $(".cards", el);
+  const keep = { focus: focusOf(el), cards: box?.scrollTop || 0, height: state.overCards === key ? box?.getBoundingClientRect().height || 0 : 0 };
   el.innerHTML = `
     <div class="pane-head">
       <div class="pane-title"><span class="key">${esc(t.key)}</span><span class="title">${esc(t.title)}</span>
@@ -1122,12 +1177,16 @@ function renderPane(key) {
     ${closed ? "" : runError(d.detail.runs)}
     <div class="tl-head"><button class="toggle ${history ? "" : "on"}" data-tl="all">Hoạt động + lịch sử</button><button class="toggle ${history ? "on" : ""}" data-tl="history" title="Ai duyệt, ai gửi, ai trả lại, điểm lệch được chấp nhận, thông báo của hệ thống, lời mọi người viết">Lịch sử (${(d.detail.comments || []).length})</button></div>
     <div class="timeline">${renderTimeline(timeline(key)) || `<div class="empty">${history ? "Chưa có lịch sử." : "Chưa có hoạt động."}</div>`}${history || closed ? "" : nowLine(key)}</div>
-    ${pending.length ? `<div class="cards">${pending.map((item) => card(item, key)).join("")}</div>` : ""}
+    ${shown.length ? `<div class="cards">${shown.map((item) => cardHtml(item, key)).join("")}</div>` : ""}
     ${closed ? "" : `<div class="composer"><textarea placeholder="${gateOpen ? "Hỏi hoặc chỉ dẫn cho AI… (đang có thẻ duyệt: AI đọc sau khi thẻ được trả lời)" : "Chỉ dẫn cho AI… Enter để gửi, Shift+Enter xuống dòng"}" data-steer>${esc(state.steer[key] || "")}</textarea><button class="btn primary" data-send>Gửi</button></div>`}`;
   const tl = $(".timeline", el);
   tl.scrollTop = tl.scrollHeight;
   const cards = $(".cards", el);
-  if (cards) cards.scrollTop = keep.cards;
+  if (cards) {
+    paintCards(cards);
+    pinCards(cards, keep.height);
+    cards.scrollTop = keep.cards;
+  }
   refocus(el, keep.focus);
 }
 
@@ -1955,7 +2014,14 @@ document.addEventListener("click", (e) => {
     await reloadClosed();
     await refresh(ds.reopenSend);
   });
-  if (ds.close) { e.stopPropagation(); state.open = state.open.filter((k) => k !== ds.close); if (state.focus === ds.close) state.focus = state.open[0] || null; save(); renderTabs(); renderPanes(); return; }
+  if (ds.close) {
+    e.stopPropagation();
+    state.open = state.open.filter((k) => k !== ds.close);
+    if (state.focus === ds.close) state.focus = state.open[0] || null;
+    forgetAnswered(ds.close);
+    save(); renderTabs(); renderPanes();
+    return;
+  }
   if (ds.tab) { state.focus = ds.tab; save(); renderTabs(); renderSidebar(); renderPanes(); return; }
   if (ds.split !== undefined) { state.split = !state.split; save(); renderTabs(); renderPanes(); return; }
   if (ds.chatHome !== undefined) { if (!$("#overlay").hidden) closeSheet(); state.focus = null; save(); renderTabs(); renderSidebar(); renderPanes(); return; }
@@ -2194,6 +2260,7 @@ document.addEventListener("click", (e) => {
     const id = c.dataset.card;
     const note = ($("[data-text]", c)?.value || "").trim();
     const item = pendingItem(key, id);
+    const label = t.closest("button")?.textContent.trim() || "";
     if (item?.kind === "approve_stage") {
       const p = item.payload || {};
       const draft = cardDraft(id, key);
@@ -2216,36 +2283,36 @@ document.addEventListener("click", (e) => {
         toast(r.held ? "Đã ghi câu hỏi lên ticket, thẻ vẫn mở. AI đọc sau khi thẻ được trả lời; mọi người thấy ngay ở Lịch sử." : "Đã ghi câu hỏi lên ticket, thẻ vẫn mở.");
         await refresh(key);
       });
-      if (ds.approve !== undefined) return tryIt(async () => {
+      if (ds.approve !== undefined) {
         const ok = ds.approve === "1";
         const comments = gateRemarks(draft);
-        if (!ok && p.gate !== "knowledge" && !note && !comments.length) throw new Error("Cần ghi chú, hoặc ít nhất một góp ý 💬 ở từng mục, khi trả lại.");
-        const why = ok ? gateBlock(p, draft) : "";
-        if (why) throw new Error(why);
+        const why = !ok && p.gate !== "knowledge" && !note && !comments.length ? "Cần ghi chú, hoặc ít nhất một góp ý 💬 ở từng mục, khi trả lại."
+          : ok ? gateBlock(p, draft) : "";
+        if (why) { draft.error = why; renderPane(key); return; }
         const extra = ok && p.doc_core ? gateAnswer(p, draft) : {};
-        await api(`/api/interactions/${id}/answer`, { method: "POST", body: { approved: ok, note: note || undefined, ...(comments.length ? { comments } : {}), ...extra } });
-        delete state.cardDrafts[id];
-        await refresh(key);
+        return answerCard(key, id, { approved: ok, note: note || undefined, ...(comments.length ? { comments } : {}), ...extra }, label);
+      }
+    }
+    if (ds.answer !== undefined) return answerCard(key, id, { answer: ds.answer }, ds.answer);
+    if (ds.answerText !== undefined && note) return answerCard(key, id, { answer: note }, note);
+    if (ds.remember) return answerCard(key, id, { approved: true, remember: ds.remember }, label).then((r) => r && toast("Đã ghi nhớ: lần sau không hỏi lại"));
+    if (ds.approve !== undefined) return answerCard(key, id, { approved: ds.approve === "1", note: note || undefined }, label);
+    if (ds.proposeCreate !== undefined) {
+      const items = (state.drafts[id] || []).map((d) => ({ ...d, title: d.title.trim(), project_id: d.project_id || null }));
+      return answerCard(key, id, { approved: true, items }, label).then((r) => {
+        if (!r) return;
+        delete state.drafts[id];
+        toast(`Đã tạo ${(r.response?.created || []).join(", ")}`);
+        for (const e of r.response?.errors || []) toast(e, true);
       });
     }
-    if (ds.answer !== undefined) return act(async () => { await api(`/api/interactions/${id}/answer`, { method: "POST", body: { answer: ds.answer } }); await refresh(key); });
-    if (ds.answerText !== undefined && note) return act(async () => { await api(`/api/interactions/${id}/answer`, { method: "POST", body: { answer: note } }); await refresh(key); });
-    if (ds.remember) return act(async () => { await api(`/api/interactions/${id}/answer`, { method: "POST", body: { approved: true, remember: ds.remember } }); toast("Đã ghi nhớ: lần sau không hỏi lại"); await refresh(key); });
-    if (ds.approve !== undefined) return act(async () => {
-      await api(`/api/interactions/${id}/answer`, { method: "POST", body: { approved: ds.approve === "1", note: note || undefined } });
-      await refresh(key);
-    });
-    if (ds.proposeCreate !== undefined) return act(async () => {
-      const items = (state.drafts[id] || []).map((d) => ({ ...d, title: d.title.trim(), project_id: d.project_id || null }));
-      const r = await api(`/api/interactions/${id}/answer`, { method: "POST", body: { approved: true, items } });
-      delete state.drafts[id];
-      toast(`Đã tạo ${(r.response?.created || []).join(", ")}`);
-      for (const e of r.response?.errors || []) toast(e, true);
-      await refresh(key);
-    });
     if (ds.proposeDrop !== undefined) {
       if (!confirm("Bỏ hết các ticket được đề xuất?")) return;
-      return act(async () => { await api(`/api/interactions/${id}/answer`, { method: "POST", body: { approved: false } }); delete state.drafts[id]; toast("Đã bỏ đề xuất"); await refresh(key); });
+      return answerCard(key, id, { approved: false }, label).then((r) => {
+        if (!r) return;
+        delete state.drafts[id];
+        toast("Đã bỏ đề xuất");
+      });
     }
   }
   if (ds.revoke) return act(async () => { await api(`/api/grants/${ds.revoke}/revoke`, { method: "POST" }); renderSide(); });
@@ -2360,6 +2427,35 @@ document.addEventListener("change", (e) => {
   });
 });
 
+// A closed tab forgets the cards answered on it and their places (AO-38).
+function forgetAnswered(key) {
+  for (const [id, done] of Object.entries(state.answered)) if (done.key === key) delete state.answered[id];
+  delete state.cardOrder[key];
+}
+
+// The pane whose cards the mouse is on (AO-38). Leaving them folds the cards answered there and lets their box take
+// its own height again. Cards are drawn anew on every render, so this listens on the document.
+function cardsUnder(el) {
+  return el?.closest?.(".cards")?.closest("[data-pane]")?.dataset.pane || null;
+}
+
+function trackCards(e) {
+  const now = cardsUnder(e.type === "mouseout" ? e.relatedTarget : e.target);
+  const was = state.overCards;
+  if (now === was) return;
+  state.overCards = now;
+  if (!was) return;
+  for (const done of Object.values(state.answered)) if (done.key === was) done.folded = true;
+  renderPane(was);
+}
+
+document.addEventListener("mouseover", trackCards);
+document.addEventListener("mouseout", trackCards);
+
+// The VIỆC list keeps its order while the mouse is on the sidebar; leaving it puts the board's order back (AO-38).
+$("#sidebar").addEventListener("mouseenter", () => { state.overSide = true; });
+$("#sidebar").addEventListener("mouseleave", () => { state.overSide = false; renderSidebar(); });
+
 document.addEventListener("keydown", (e) => {
   // chat boxes: Enter sends, Shift+Enter is a new line (never while an input method is composing a word)
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.target.matches("[data-steer], [data-text], [data-chat-input]")) {
@@ -2368,6 +2464,31 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.key === "Escape" && !$("#overlay").hidden) closeSheet();
 });
+
+// Every answer of a card goes through here (AO-38): the card turns "answered" as soon as the office has the answer and
+// the ticket reloads behind it; a failed answer leaves the card open with the error inside. Returns the office's
+// reply, null when it failed.
+async function answerCard(key, id, body, label) {
+  const item = pendingItem(key, id);
+  const draft = cardDraft(id, key);
+  draft.error = "";
+  const pane = $(`.pane[data-pane="${CSS.escape(key)}"]`);
+  // no second click while the answer is on its way
+  for (const button of pane?.querySelectorAll(`[data-card="${CSS.escape(id)}"] button`) || []) button.disabled = true;
+  let reply;
+  try {
+    reply = await api(`/api/interactions/${id}/answer`, { method: "POST", body });
+  } catch (err) {
+    draft.error = plainError(err.message);
+    renderPane(key);
+    return null;
+  }
+  if (item) state.answered[id] = { key, item, label, who: meName(), folded: state.overCards !== key };
+  delete state.cardDrafts[id];
+  renderPane(key);
+  act(() => refresh(key));
+  return reply;
+}
 
 async function refresh(key) {
   if (key === CHAT) { await loadChat(); renderChat(); renderSidebar(); return; }

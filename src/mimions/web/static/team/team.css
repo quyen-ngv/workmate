@@ -232,6 +232,14 @@ code, pre { font-family: var(--mono); font-size: var(--fs-sm); }
 .card-back { background: var(--danger-bg); border-radius: var(--radius); padding: var(--gap-1) var(--gap-2); font-size: var(--fs-sm); }
 .card.locked { border-left-color: var(--faint); }
 .card .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+/* AO-38: the mouse is on the cards: their box keeps its height (set in px by pinCards) */
+.cards.pinned { flex: none; }
+/* an answered card keeps its height while the mouse is on the cards (its line overlays, it moves nothing), then folds */
+.card.answered { position: relative; border-left-color: var(--ok); }
+.card-done { color: var(--ok); background: var(--ok-bg); border-radius: var(--radius); padding: 1px var(--gap-2); font-size: var(--fs-sm); }
+.card.answered:not(.folded) .card-done { position: absolute; top: var(--gap-1); right: var(--gap-2); z-index: 1; }
+.card.answered.folded { padding: 2px var(--gap-3); }
+.card.answered.folded .card-done { background: none; padding: 0; }
 .gate-docs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-1); font-size: var(--fs-sm); }
 .cm { background: none; border: 0; padding: 0 2px; opacity: 0.45; font-size: var(--fs-sm); }
 .cm:hover, .cm.on { opacity: 1; }

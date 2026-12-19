@@ -148,6 +148,8 @@ async def open_page(browser: Browser, office: FakeOffice, *, focus: str | None =
     await page.route_web_socket("**/api/ws", connected)
     await page.goto(f"{BASE}/team")
     await expect(page.locator("#sidebar .tk").first).to_be_visible()
+    if focus == KEY:  # the ticket is drawn before a test holds its next reload
+        await reloaded(page, office, 0)
     return page
 
 

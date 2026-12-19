@@ -1516,8 +1516,7 @@ function selfImproveHtml(v) {
       <div class="b">Project: ${esc(v.project || "chưa có")} · ${v.supervised ? "chạy dưới mimions supervise: tự restart, bản lỗi tự quay lui" : "không chạy dưới mimions supervise: merge xong phải tự restart"}
 Soi lại: ${cfg.review_every_h ? `mỗi ${cfg.review_every_h} giờ` : "không theo lịch"}${cfg.on_failure ? ", khi run lỗi" : ""} · tối đa ${cfg.max_open} việc cùng lúc, ${cfg.max_per_day} việc / ngày
 ${v.holding ? `⏸ Đang chờ các run chạy xong để ${esc(v.holding)}
-` : ""}${v.problems.map((x) => `⚠ ${esc(x)}`).join("
-")}</div>
+` : ""}${v.problems.map((x) => `⚠ ${esc(x)}`).join("\n")}</div>
       ${v.tickets.length ? `<ul class="self-list">${v.tickets.map((t) => `<li><button class="link" data-open="${esc(t.ticket)}">${esc(t.ticket)}</button> ${esc(SELF_STATE[t.state] || t.state)}${t.after ? ` · ${esc(t.after)}` : ""} <span class="rev">${esc(t.reason)}</span></li>`).join("")}</ul>` : ""}
       <div class="form"><button class="btn" data-self-review ${ok ? "" : "disabled"}>Soi lại ngay</button></div></div>`;
 }

@@ -73,6 +73,9 @@ def clean_options(data: dict[str, Any]) -> dict[str, Any]:
     for check in OPTIONAL:
         if isinstance(data.get(check), bool):
             out[check] = data[check]
+    cap = data.get("cost_cap_usd")  # this ticket's own cost cap in USD (services/budget.py); 0 = no cap for it
+    if isinstance(cap, (int, float)) and not isinstance(cap, bool) and cap >= 0:
+        out["cost_cap_usd"] = float(cap)
     return out
 
 

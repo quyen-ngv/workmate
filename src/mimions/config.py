@@ -44,6 +44,9 @@ class Settings(BaseModel):
     transient_retry_delays_s: list[float] = [30, 120, 300]
     # A rate-limited ticket waits this long before it runs again when neither the runtime nor the error text says when.
     rate_limit_wait_s: float = 300
+    cost_cap_ticket_usd: float = 0  # a ticket pauses and asks a person once its runs cost this much (0 = no cap)
+    cost_cap_stage_usd: float = 0  # the same for one attempt of one stage
+    workspace_keep_days: float = 14  # the worktree of a done / cancelled ticket is removed after this many days (0 = never)
     command_timeout_s: float = 900  # hard limit of one AI shell command; a project overrides it in its profile
     max_unattended_agent_messages: int = 8  # actor↔actor chat messages in a row before pausing for the user
     # A PEM file with the certificate authorities to trust for every outgoing connection (a company network that

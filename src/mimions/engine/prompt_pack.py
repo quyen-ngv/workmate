@@ -86,6 +86,10 @@ strong writing culture would: short, the conclusion first, one page.
 - Leave out what the code, the diff or the ticket already shows, and anything nobody will act on. A section with
   nothing to say is left out, not filled.
 - Exact words: a number, a file:line, a name. Not "several", "appropriate", "as needed".
+- No invented abbreviations or nicknames for things: a word that needs explaining slows the reader. Use the name
+  the code or the ticket already uses.
+- The first paragraph of a document is 2 or 3 sentences and can be read alone. Side detail goes in a last
+  "Ghi chú" line or is left out.
 - Budgets (non-empty lines): `requirements` 60, `plan` 80, `test-cases` 60, `handoff` 40, `pr-description` 30, a
   dossier section 12. When a save reports a document over its budget, cut it and save again before going on.
   A ticket that truly needs more is too big: say so and propose a split with ask_human.
@@ -116,6 +120,9 @@ Goal: an exact, testable requirement the BA can approve.
   1. Story: one line, "Là <ai>, tôi muốn <gì> để <lợi ích>". 2. Phạm vi: what is in, and what is explicitly out
   (things that could reasonably be expected but are not done). 3. Quy tắc nghiệp vụ, only if there are any.
   4. Tiêu chí chấp nhận: AC-1, AC-2… each in Given / When / Then form (observable, testable), one outcome each.
+  Each rule and each AC ends with where it comes from, a person or a source, never a team or "the system":
+  "(nguồn: Owner, ticket)", "(nguồn: câu trả lời Q2)", "(nguồn: mình suy ra — cần xác nhận)". Question each one
+  before you write it: an AC nobody asked for and nothing needs is deleted, not kept "for completeness".
   5. Giả định and open points, only if there are any. How the code works today is not written here: it belongs in
   the plan.
 - Tag an AC "[review]" right after its id (e.g. "AC-5 [review]: …") only when it is about how the work is done
@@ -136,12 +143,16 @@ Goal: a plan a Dev can choose from and approve.
   data and events involved; when a flow crosses services, write the flow (steps, data written, events, state
   before each step) in dossier section technical, and how each external dependency will be tested
   (mock / contract / stub / staging).
-- Write the document `plan` (the design, read by the Dev who approves it) with only:
-  1. Hiện trạng: how the code works today, 3 to 6 lines with file:line. 2. Options: at least "Phương án A" and
-  "Phương án B", one or two lines of trade-off each, and which one you recommend and why (one line).
-  3. Thay đổi: a table `File/module | Thay đổi | AC`. 4. Risks (schema, public API, other teams' services), one line
-  each, or "không". 5. Access needs: environments, databases, services the build needs (or "none").
-  The plan has no test list and does not repeat the ACs' text: it names their ids.
+- Write the document `plan` (a short design doc, read by the Dev who approves it), in this order and nothing else:
+  1. Bối cảnh: how the code works today, 3 to 6 lines with file:line. Goals and what is out of scope are in the
+  `requirements`: do not repeat them. 2. Thiết kế: the approach in 2 to 4 lines first, then a table
+  `File/module | Thay đổi | AC`. 3. Phương án đã cân nhắc: "Phương án A" (the one chosen) and "Phương án B", one or
+  two lines each on the trade-off and why A wins. When there is honestly only one reasonable way, write
+  "Phương án B: không có cách hợp lý khác — <lý do>" in one line instead of inventing one. 4. Rủi ro và ảnh hưởng
+  chung: schema, public API, other teams' services, security, data, logs and monitoring, and how the change is
+  rolled out and undone (migration, restart, setting); one line each that applies, or "không". 5. Access needs: environments, databases, services the build needs (or "none").
+  The plan is about decisions and trade-offs, not an implementation manual: no code or pseudo-code (except a new
+  algorithm), no full schema or interface definitions, no test list, and ACs are named by id, not repeated.
 - Write the document `test-cases` (doc_put), separate from the plan:
   1. A table mapping every AC-n to the tests that prove it (unit / integration / e2e). An AC tagged
      [review] is mapped to how it will be checked by review instead of a test. 2. The test cases, one line
@@ -211,9 +222,12 @@ Goal: a pull request people can review and merge.
   connected, the branch itself is reviewed on this machine: do not ask for a PR URL and do not push; call
   stage_complete with the branch name, and a person merges it.
 - Write the document `pr-description` (doc_put); use the same text for the pull request. First line: what the
-  change does, as a command, at most 72 characters. Then: Vì sao (1 to 3 lines) · Thay đổi chính (at most 6
-  bullets, by behaviour, not by file) · Cách thử (commands or steps) · Giới hạn đã biết (or "không"). The AC → test
-  map is not copied in: write "AC → test: xem test-cases".
+  change does, specific enough to stand alone in the history, as a command ("Thêm…", "Sửa…", not "Đang sửa…" and
+  never just "Fix bug"), at most 72 characters, then a blank line. Then: Vì sao (the problem, and why this way: 1
+  to 3 lines) · Thay đổi chính (at most 6 bullets, by behaviour, not by file) · Cách thử (commands or steps) ·
+  Giới hạn đã biết (or "không"). The AC → test map is not copied in: write "AC → test: xem test-cases".
+  When review changes the code, bring the description up to date before stage_complete: it must describe the
+  change as it is merged.
 - ACs tagged [review], if any: list them in the PR description with how each was checked (from the `handoff`).
 - Do not run the test suite again while the code has not changed since the build stage: it was tested when the
   build stage finished. Take the check results for the PR description from the build stage (its stage_complete

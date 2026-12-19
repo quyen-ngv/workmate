@@ -12,6 +12,7 @@ import asyncio
 import fnmatch
 import json
 import re
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -25,7 +26,8 @@ from mimions.services.skills import _git, split_front_matter
 if TYPE_CHECKING:
     from mimions.app import Office
 
-GUIDELINE_BUDGET = 8000  # characters of guideline text in a prompt; the rest is listed for rule_search
+FILES_TTL = 600  # seconds: how long a project's file list is kept for language rules
+GUIDELINE_BUDGET = 14000  # characters of guideline text in a prompt; the rest is listed for rule_search
 CONVENTION_FILES = ("CLAUDE.md", "AGENTS.md", ".github/copilot-instructions.md")
 URL_HOST = re.compile(r"https?://([^/\s:\"']+)", re.IGNORECASE)
 
@@ -40,6 +42,7 @@ class RuleService:
         self.root = root
         self._lock = asyncio.Lock()
         self._git_ready: bool | None = None
+        self._files: dict[str, tuple[float, list[str]]] = {}
 
     # ---- read -------------------------------------------------------------------------------------------
 
@@ -259,6 +262,7 @@ class RuleService:
             f"SELECT * FROM rules WHERE status = 'active' AND scope IN ({','.join('?' * len(scopes))})", scopes
         )
         rules = [r for r in map(_rule, rows) if r.applies_to_stage(stage)]
+        rules = [r for r in rules if r.kind != RuleKind.GUIDELINE or await self._in_repo(r, project)]
         rules.sort(key=lambda r: (-r.specificity, _desc(r.updated_at)))
         compiled = CompiledRules()
         seen_titles: set[str] = set()
@@ -286,6 +290,25 @@ class RuleService:
             else:
                 compiled.gates.append(rule)
         return compiled
+
+    async def _in_repo(self, rule: Rule, project: Any) -> bool:
+        """A guideline with spec.when.paths (a language convention: "*.py") applies only to a project whose
+        repository has such a file. Without paths, or without a project folder to look in, it applies."""
+        paths = (rule.spec.get("when") or {}).get("paths") or []
+        folder = getattr(project, "path", None)
+        if not paths or not folder:
+            return True
+        tracked = await self._tracked(folder)
+        return not tracked or any(fnmatch.fnmatch(f, p) or fnmatch.fnmatch(f.rsplit("/", 1)[-1], p) for f in tracked for p in paths)
+
+    async def _tracked(self, folder: str) -> list[str]:
+        cached = self._files.get(folder)
+        if cached and time.monotonic() - cached[0] < FILES_TTL:
+            return cached[1]
+        code, out = await _git(Path(folder), "ls-files")
+        files = out.splitlines() if code == 0 else []
+        self._files[folder] = (time.monotonic(), files)
+        return files
 
     # ---- repo conventions -------------------------------------------------------------------------------
 

@@ -35,7 +35,7 @@ NARRATION_LIMIT = 300
 
 # What a slow office check is doing, for the "running" line of the activity (AO-19)
 CHECK_DOING = {
-    "repo:test": "chạy toàn bộ test của project",
+    "repo:test": "chạy test của project (theo thay đổi, hoặc toàn bộ: xem Cài đặt)",
     "repo:build": "build project",
     "repo:setup": "cài đặt môi trường project",
     "repo:lint": "chạy lint",

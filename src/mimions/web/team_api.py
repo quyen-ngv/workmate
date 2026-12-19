@@ -679,6 +679,10 @@ class OneAtATimeBody(BaseModel):
     enabled: bool
 
 
+class TestsBody(BaseModel):
+    scope: str  # "changed" | "all"
+
+
 class AiBody(BaseModel):
     model: str
     effort: str | None = None  # "" = the model's default
@@ -819,6 +823,7 @@ def register_setup(app: FastAPI, office: Office) -> None:
                 "name": office.settings.ai_name, "model": office.settings.ai_model or office.settings.default_model,
                 "effort": office.settings.ai_effort or "", "efforts": list(EFFORTS), "kiro": KiroAcpRuntime.options(),
             },
+            "tests": {"scope": office.settings.test_scope},
             "projects": [
                 {
                     **p.model_dump(), "test": _cmd(p.profile, "test"), "build": _cmd(p.profile, "build"), "lint": _cmd(p.profile, "lint"), "setup": _cmd(p.profile, "setup"),
@@ -978,6 +983,24 @@ def register_setup(app: FastAPI, office: Office) -> None:
         data["ai_model"], data["ai_effort"] = model, effort
         path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
         return {"ok": True, "model": model, "effort": effort}
+
+    @app.post("/api/setup/tests")
+    async def setup_tests(body: TestsBody) -> dict[str, Any]:
+        """What the office's test checks run: the tests a change needs ("changed") or the whole suite ("all")."""
+        import yaml
+
+        from mimions.services.test_scope import SCOPES
+
+        if body.scope not in SCOPES:
+            raise HTTPException(422, f"scope: {', '.join(SCOPES)}")
+        before = office.settings.test_scope
+        office.settings.test_scope = body.scope
+        path = office.settings.config_path
+        data = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.exists() else {}
+        data["test_scope"] = body.scope
+        path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+        await office.audit.record("setup:test_scope", "changed", target="office", detail={"from": before, "to": body.scope})
+        return {"ok": True, "scope": body.scope}
 
     @app.post("/api/setup/ai/kiro-models")
     async def kiro_models() -> dict[str, Any]:

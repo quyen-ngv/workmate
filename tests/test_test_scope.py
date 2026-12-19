@@ -1,0 +1,180 @@
+"""The office's test checks run the tests a change needs by default; the whole suite when that is not safe or is asked for."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import yaml
+
+from mimions.services import test_scope
+from mimions.services.checks import command_list
+
+from .test_web import HEADERS, client, login  # noqa: F401  (fixture re-export)
+
+FULL = [["uv", "run", "python", "-m", "pytest", "-q"]]
+ON = SimpleNamespace(test_scope="changed")
+
+
+def git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True)
+
+
+@pytest.fixture
+def repo(tmp_path) -> Path:
+    files = {
+        "src/app/billing.py": "def total(): return 1\n",
+        "src/app/mailer.py": "def send(): return 1\n",
+        "src/app/static/page.js": "let x = 1\n",
+        "tests/test_billing.py": "from app import billing\n",
+        "tests/test_mailer.py": "from app.mailer import send\n",
+        "tests/test_page.py": "PAGE = 'static/page.js'\n",
+        "tests/test_other.py": "def test_x(): pass\n",
+        "tests/helpers.py": "def make(): return 1\n",
+    }
+    for name, body in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(body, encoding="utf-8")
+    git(tmp_path, "init", "-q", "-b", "main")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "base")
+    git(tmp_path, "checkout", "-q", "-b", "t/work")
+    return tmp_path
+
+
+def change(repo: Path, name: str, body: str = "# changed\n", commit: bool = True) -> None:
+    (repo / name).parent.mkdir(parents=True, exist_ok=True)
+    with (repo / name).open("a", encoding="utf-8") as f:
+        f.write(body)
+    if commit:
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", f"change {name}")
+
+
+async def plan(repo: Path, profile: dict | None = None, settings=ON, full=FULL) -> test_scope.Plan:
+    return await test_scope.plan(settings, repo, "main", profile or {}, full, command_list)
+
+
+async def test_a_code_change_runs_the_tests_that_name_it(repo) -> None:
+    change(repo, "src/app/billing.py")
+
+    p = await plan(repo)
+
+    assert p.scope == "changed" and p.tests == ["tests/test_billing.py"]
+    assert p.commands == [[*FULL[0], "tests/test_billing.py"]]
+    assert "1 file test" in p.note and p.data == {"scope": "changed", "scope_note": p.note, "tests": 1}
+
+
+async def test_changed_tests_new_tests_and_uncommitted_work_all_count(repo) -> None:
+    change(repo, "tests/test_other.py")
+    change(repo, "src/app/static/page.js")  # named by its file name in a test
+    change(repo, "tests/test_new.py", "def test_new(): pass\n", commit=False)  # not committed, not even tracked
+
+    p = await plan(repo)
+
+    assert p.tests == ["tests/test_new.py", "tests/test_other.py", "tests/test_page.py"]
+
+
+async def test_a_test_helper_is_code_not_a_test_to_run(repo) -> None:
+    (repo / "tests/test_mailer.py").write_text("from .helpers import make\n", encoding="utf-8")
+    git(repo, "commit", "-qam", "use helper")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "t/work")
+    git(repo, "checkout", "-q", "t/work")
+    change(repo, "tests/helpers.py")
+
+    p = await plan(repo)
+
+    assert p.tests == ["tests/test_mailer.py"], "helpers.py itself holds no tests"
+
+
+@pytest.mark.parametrize("name", ["conftest.py", "tests/conftest.py", "pyproject.toml", "package.json", "requirements-dev.txt"])
+async def test_a_file_every_test_depends_on_runs_the_whole_suite(repo, name) -> None:
+    change(repo, "src/app/billing.py")
+    change(repo, name)
+
+    p = await plan(repo)
+
+    assert p.scope == "all" and p.commands == FULL and name.rsplit("/", 1)[-1] in p.note
+
+
+async def test_no_related_test_or_no_change_runs_the_whole_suite(repo) -> None:
+    assert (await plan(repo)).scope == "all", "nothing changed yet"
+    change(repo, "docs/notes.md")
+
+    p = await plan(repo)
+
+    assert p.scope == "all" and "không tìm thấy" in p.note
+
+
+async def test_the_setting_and_the_project_can_ask_for_the_whole_suite(repo) -> None:
+    change(repo, "src/app/billing.py")
+
+    assert (await plan(repo, settings=SimpleNamespace(test_scope="all"))).commands == FULL
+    assert (await plan(repo, profile={"test_scope": "all"})).scope == "all", "the project's own choice wins"
+    assert (await plan(repo, profile={"test_scope": "changed"}, settings=SimpleNamespace(test_scope="all"))).scope == "changed"
+
+
+async def test_a_runner_that_takes_no_files_needs_test_changed(repo) -> None:
+    change(repo, "src/app/billing.py")
+    maven = [["mvn", "-q", "test"]]
+
+    p = await plan(repo, full=maven)
+    assert p.scope == "all" and p.commands == maven and "test_changed" in p.note
+
+    p = await plan(repo, profile={"test_changed": ["mvn", "-q", "test", "-Dfiles", "{tests}"]}, full=maven)
+    assert p.commands == [["mvn", "-q", "test", "-Dfiles", "tests/test_billing.py"]]
+
+    two = [["npm", "run", "lint"], ["npx", "jest"]]
+    assert (await plan(repo, full=two)).scope == "all", "several commands: the office cannot tell which one takes the files"
+
+
+async def test_outside_git_the_whole_suite_runs(tmp_path) -> None:
+    assert (await plan(tmp_path)).scope == "all"
+
+
+def test_names_a_test_would_use_for_a_file() -> None:
+    assert test_scope.names_of("src/mimions/engine/overlap.py") == ["overlap.py", "overlap"]
+    assert test_scope.names_of("src/pkg/billing/__init__.py") == ["__init__.py", "billing"]
+    assert test_scope.names_of("src/app.py") == ["app.py"], "too common a word to search by"
+    assert test_scope.runnable("tests/test_x.py") and test_scope.runnable("web/Page.test.tsx") and test_scope.runnable("src/FooTest.java")
+    assert not test_scope.runnable("tests/helpers.py")
+
+
+def test_the_switch_in_settings_is_saved(client, tmp_path) -> None:  # noqa: F811
+    login(client)
+    assert client.get("/api/setup").json()["tests"] == {"scope": "changed"}, "the default"
+
+    assert client.post("/api/setup/tests", json={"scope": "all"}, headers=HEADERS).json() == {"ok": True, "scope": "all"}
+
+    assert client.get("/api/setup").json()["tests"] == {"scope": "all"}
+    assert yaml.safe_load((tmp_path / "home" / "config.yaml").read_text(encoding="utf-8"))["test_scope"] == "all"
+    assert client.post("/api/setup/tests", json={"scope": "some"}, headers=HEADERS).status_code == 422
+
+
+def test_the_settings_page_has_the_switch() -> None:
+    js = (Path(test_scope.__file__).parents[1] / "web" / "static" / "team" / "team.js").read_text(encoding="utf-8")
+    assert "data-test-scope" in js and '"/api/setup/tests"' in js
+
+
+async def test_a_file_most_tests_name_runs_the_whole_suite(repo) -> None:
+    for n in range(8):
+        (repo / f"tests/test_m{n}.py").write_text("from app import billing\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "many tests on billing")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "t/work")
+    git(repo, "checkout", "-q", "t/work")
+    change(repo, "src/app/billing.py")
+
+    p = await plan(repo)
+
+    assert p.scope == "all" and "src/app/billing.py" in p.note, "9 of 13 test files name it"
+    change(repo, "src/app/mailer.py")
+    assert (await plan(repo)).scope == "all", "one central file is enough, whatever else changed"
+
+
+def test_an_entry_point_is_not_its_package() -> None:
+    assert test_scope.names_of("src/mimions/__main__.py") == ["__main__.py", "__main__"]

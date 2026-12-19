@@ -29,7 +29,7 @@ from .seed import IDENT, copy_repo, git, seed_db
 from .test_quality import build_ticket, repo_project
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "docs" / "examples" / "external-checks"
-TOKEN = "s3cr3t"
+FAKE_CONNECTION_SECRET = "s3cr3t"
 BRANCH = "t/ao-7-hoan-tien"
 PR_URL = "https://github.com/acme/shop/pull/7"
 RECOGNIZE = r"(?P<ref>SONAR-\d+)"
@@ -134,7 +134,7 @@ def make_tool(use: str, folder: Path, api: FakeApi) -> Tool:
     if use == "http":
         connection = {"base_url": "https://sonar.acme.test/api", "auth": "bearer", "recognize": [RECOGNIZE], "fetch": {"path": "/issues/{ref}"}}
         call: dict[str, Any] = {"request": {"path": "/qualitygates/project_status", "query": values}}
-        secret = {"token": TOKEN}
+        secret = {"token": FAKE_CONNECTION_SECRET}
     elif use == "mcp":
         connection = {"server": {"type": "stdio", "command": sys.executable, "args": [str(folder / "mcp_server.py")]}, "timeout_s": 30}
         call = {"tool": "get_status", "args": values}
@@ -379,7 +379,7 @@ async def test_ac5_branch_in_a_path_stays_one_encoded_segment(office: Office, ap
 async def test_ac6_secret_echoed_by_the_tool_is_hidden_from_ai_output_and_log(office: Office, api: FakeApi, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG)
     tool = make_tool("http", tmp_path / "tool", api)
-    tool.answer(failing(2, message=f"token {TOKEN} is old"))
+    tool.answer(failing(2, message=f"token {FAKE_CONNECTION_SECRET} is old"))
     await connect(office, tool)
     ticket_id, repo = await project_ticket(office, tmp_path, [tool.check])
     run_id = await ai_run(office, ticket_id)
@@ -388,14 +388,14 @@ async def test_ac6_secret_echoed_by_the_tool_is_hidden_from_ai_output_and_log(of
 
     saved = (office.settings.runs_dir / run_id / result.output_ref).read_text(encoding="utf-8")
     assert result.status == "failed"
-    assert TOKEN not in json.dumps(result.model_dump(), ensure_ascii=False)
-    assert TOKEN not in saved
-    assert TOKEN not in caplog.text
+    assert FAKE_CONNECTION_SECRET not in json.dumps(result.model_dump(), ensure_ascii=False)
+    assert FAKE_CONNECTION_SECRET not in saved
+    assert FAKE_CONNECTION_SECRET not in caplog.text
 
 
 async def test_ac6_secret_in_a_refusal_is_hidden_from_the_reason_and_the_card(office: Office, api: FakeApi, tmp_path: Path) -> None:
     tool = make_tool("http", tmp_path / "tool", api)
-    tool.answer(httpx.Response(401, text=f"bad credentials: Bearer {TOKEN}"))
+    tool.answer(httpx.Response(401, text=f"bad credentials: Bearer {FAKE_CONNECTION_SECRET}"))
     await connect(office, tool)
     ticket_id, _repo = await project_ticket(office, tmp_path, [tool.check])
     await office.db.execute("UPDATE tickets SET stage = 'pr' WHERE id = ?", (ticket_id,))
@@ -404,8 +404,8 @@ async def test_ac6_secret_in_a_refusal_is_hidden_from_the_reason_and_the_card(of
 
     cards = [i for i in await office.interactions.pending(ticket_id=ticket_id) if i.kind == InteractionKind.WAIVE_CHECK]
     assert out["tool_failed"] == ["ext:sonar"]
-    assert TOKEN not in json.dumps(out, ensure_ascii=False)
-    assert TOKEN not in json.dumps([c.payload for c in cards], ensure_ascii=False)
+    assert FAKE_CONNECTION_SECRET not in json.dumps(out, ensure_ascii=False)
+    assert FAKE_CONNECTION_SECRET not in json.dumps([c.payload for c in cards], ensure_ascii=False)
 
 
 # ---- AC-7: a tool that cannot answer is a person's, not the AI's --------------------------------------------------------
@@ -577,6 +577,24 @@ async def test_ac11_push_that_fails_is_a_tool_error_and_the_tool_is_not_asked(of
     assert api.requests == []
 
 
+async def test_ac11_code_host_that_cannot_push_is_a_tool_error(office: Office, api: FakeApi, tmp_path: Path) -> None:
+    tool = make_tool("http", tmp_path / "tool", api)
+    tool.check["stage"] = "build"
+    await connect(office, tool)
+    ticket_id, repo = await project_ticket(office, tmp_path, [tool.check])
+    ticket = await office.tickets.get(ticket_id)
+    await office.db.execute(
+        "UPDATE projects SET config_json = json_set(config_json, '$.code_connection', 'gitlab-readonly', '$.repo_url', 'acme/shop') WHERE id = ?",
+        (ticket.project_id,),
+    )
+
+    result = await one(office, ticket_id, repo)
+
+    assert (result.status, result.data[external_checks.TOOL_ERROR]) == ("failed", True)
+    assert "gitlab-readonly" in result.summary
+    assert api.requests == []
+
+
 # ---- AC-12: a profile that cannot work is refused when saved -----------------------------------------------------------
 
 
@@ -644,7 +662,7 @@ async def example_ticket(office: Office, tmp_path: Path, name: str, secret: dict
 async def test_ac13_sonarqube_example(office: Office, api: FakeApi, tmp_path: Path, gate: dict, issues: dict, expected: list[str]) -> None:
     api.answer = httpx.Response(200)  # replaced below by path
     api.before = lambda request: setattr(api, "answer", gate if request.url.path.endswith("project_status") else issues)
-    ticket_id, repo, ids = await example_ticket(office, tmp_path, "sonarqube", {"token": TOKEN})
+    ticket_id, repo, ids = await example_ticket(office, tmp_path, "sonarqube", {"token": FAKE_CONNECTION_SECRET})
     await office.db.execute("UPDATE tickets SET stage = 'pr' WHERE id = ?", (ticket_id,))
 
     results = await run(office, ticket_id, repo, *ids)
@@ -667,7 +685,7 @@ async def test_ac13_mcp_example(office: Office, api: FakeApi, tmp_path: Path, st
     tool = make_tool("mcp", tmp_path / "tool", api)
     tool.answer({"state": state, "problems": [{"text": "Thiếu test", "path": "src/a.py", "line": 1, "link": ""}]})
     connection = {**example("mcp")["connection"]["config"], "server": tool.connection["server"]}
-    ticket_id, repo, ids = await example_ticket(office, tmp_path, "mcp", {"token": TOKEN}, connection)
+    ticket_id, repo, ids = await example_ticket(office, tmp_path, "mcp", {"token": FAKE_CONNECTION_SECRET}, connection)
 
     results = await run(office, ticket_id, repo, *ids)
 

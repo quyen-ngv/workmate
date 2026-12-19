@@ -220,6 +220,8 @@ async def push_branch(office: Any, ticket_id: int, workspace: Path, hosts: list[
     AO-37). Returns the branch; raises ToolError when it cannot."""
     ticket = await office.tickets.get(ticket_id)
     project = await office.projects.get(ticket.project_id) if ticket.project_id else None
+    if project is not None and project.code_connection and not hosts:
+        raise ToolError(f"The code host connection «{project.code_connection}» is off, missing its secret or cannot write: a person fixes it in Cài đặt › Kết nối.")
     bound = hosts[0] if project is not None and project.code_connection else None  # the project's own code host
     if bound is not None and not repo:
         raise ToolError("The project has a code host connection but no repository: a person sets it in Cài đặt › Repo / dự án.")

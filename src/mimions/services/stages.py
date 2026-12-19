@@ -35,6 +35,7 @@ from mimions.domain.stage import (
 )
 from mimions.domain.work import Interaction, InteractionKind, Ticket, TicketStatus
 
+from . import test_scope
 from .checks import CheckResult, CheckRunner, review_acs, ui_evidence
 from .docflow import same_road
 from .review import gate_items
@@ -56,7 +57,11 @@ WAITING_KINDS = (
     InteractionKind.ASK_COLLEAGUE.value,
     InteractionKind.ENV_ACCESS.value,
     InteractionKind.WAIVE_CHECK.value,
+    InteractionKind.ROUND_LIMIT.value,
 )
+# cards a new stage run withdraws: they belong to one run (its gate, its waivers, its rounds)
+RUN_CARDS = (InteractionKind.APPROVE_STAGE, InteractionKind.WAIVE_CHECK, InteractionKind.ROUND_LIMIT)
+ROUND_SUMMARY_MAX = 500  # what the round-limit card keeps of the summary the AI sent with each round
 
 
 SPAWN_CHOICES = ("drop", "restore", "flows")  # what an approver chooses for the tasks of a breakdown
@@ -185,9 +190,9 @@ class StageService:
 
     async def _open_run(self, ticket_id: int, stage: str) -> StageRun:
         # A new stage run (next stage, redo, retry, reopen, switch, new attempt) makes every open gate card stale,
-        # and every request to waive a check: a waiver holds for one run only.
+        # every request to waive a check (a waiver holds for one run only) and the round-limit card (rounds start at 0).
         for item in await self.office.interactions.pending(ticket_id=ticket_id):
-            if item.kind in (InteractionKind.APPROVE_STAGE, InteractionKind.WAIVE_CHECK):
+            if item.kind in RUN_CARDS:
                 await self.office.interactions.cancel(item.id)
         row = await self.office.db.fetchone(
             "SELECT COALESCE(MAX(attempt), 0) AS n FROM stage_runs WHERE ticket_id = ? AND stage = ?", (ticket_id, stage)
@@ -339,6 +344,8 @@ class StageService:
         office = self.office
         ticket = await office.tickets.get(ticket_id)
         stage = await self.stage_def(ticket)
+        if await self._round_cards(ticket.id):
+            raise StageError("Đã hết vòng sửa check: đang chờ người trả lời thẻ hết vòng, check không chạy. Kết thúc lượt.")
         srun = await self.ensure_run(ticket)
         project = await office.projects.get(ticket.project_id) if ticket.project_id else None
         compiled = await office.rules.compile(ticket=ticket, project=project, stage=stage.id)
@@ -358,6 +365,10 @@ class StageService:
                 await self._publish(ticket.id)
             if refused:
                 out["waive_refused"] = refused
+            if asked:  # a round asking a person to waive is not counted: a person is called already (R-2)
+                out["round"] = {"n": len(srun.rounds), "limit": self.round_limit(ticket)}
+            else:
+                out["round"] = await self._add_round(ticket, stage, srun, failed, summary, run_id=run_id)
             return out
         await office.db.execute(
             "UPDATE stage_runs SET finished_at = ?, outcome = ?, summary = ? WHERE id = ?",
@@ -900,7 +911,10 @@ class StageService:
         name = await office.teams.name_of(by)
         entry = {"check": check_id, "by": by, "by_name": name, "reason": reason, "at": utcnow(), "via": via}
         waivers = [w for w in srun.waivers if w.get("check") != check_id] + [entry]
-        await office.db.execute("UPDATE stage_runs SET waivers_json = ? WHERE id = ?", (json.dumps(waivers, ensure_ascii=False), srun.id))
+        # a person stepped in: the rounds of this run start again at 0 (R-3)
+        await office.db.execute(
+            "UPDATE stage_runs SET waivers_json = ?, rounds_json = '[]' WHERE id = ?", (json.dumps(waivers, ensure_ascii=False), srun.id)
+        )
         await office.audit.record(
             "stage:waive", "waived", ticket_id=ticket.id, target=f"{ticket.key}:{check_id}",
             detail={"by": by, "by_name": name, "reason": reason, "via": via, "stage": stage.id, "stage_run_id": srun.id},
@@ -916,6 +930,89 @@ class StageService:
         project = await self.office.projects.get(ticket.project_id) if ticket.project_id else None
         compiled = await self.office.rules.compile(ticket=ticket, project=project, stage=stage.id)
         return list(stage.checks) + [f"rule:{r.id}" for r in compiled.checks]
+
+    # ---- rounds: failed stage_complete calls of one stage run, up to a limit (AO-23) -------------------------------------
+
+    def round_limit(self, ticket: Ticket) -> int:
+        """Failed rounds allowed in one stage run: the ticket's own limit, then the office's; 0 = no limit."""
+        return test_scope.round_limit(self.office.settings, ticket)
+
+    async def _round_cards(self, ticket_id: int) -> list[Interaction]:
+        return [i for i in await self.office.interactions.pending(ticket_id=ticket_id) if i.kind == InteractionKind.ROUND_LIMIT]
+
+    async def _add_round(
+        self, ticket: Ticket, stage: StageDef, srun: StageRun, failed: list[CheckResult], summary: str, *, run_id: str | None
+    ) -> dict[str, Any]:
+        """Count one failed round. The round that reaches the limit stops the AI: a card for the team, the ticket in review.
+        Returns {n, limit} and, when the limit is reached, the card's id."""
+        office = self.office
+        limit = self.round_limit(ticket)
+        entry = {
+            "n": len(srun.rounds) + 1,
+            "failed": [r.id for r in failed],
+            "summary": summary.strip()[:ROUND_SUMMARY_MAX],
+            "limit": limit,
+            "at": utcnow(),
+        }
+        rounds = [*srun.rounds, entry]
+        await office.db.execute("UPDATE stage_runs SET rounds_json = ? WHERE id = ?", (json.dumps(rounds, ensure_ascii=False), srun.id))
+        out: dict[str, Any] = {"n": entry["n"], "limit": limit}
+        if not limit or entry["n"] < limit:
+            return out
+        payload = {
+            "ticket": ticket.key,
+            "title": ticket.title,
+            "stage": stage.id,
+            "stage_title": stage_title(stage.id),
+            "stage_run_id": srun.id,
+            "limit": limit,
+            "rounds": rounds,
+            "failed": [{"id": r.id, "summary": r.summary} for r in failed],
+        }
+        item = await office.interactions.create(InteractionKind.ROUND_LIMIT, payload, ticket_id=ticket.id, run_id=run_id)
+        await office.audit.record(
+            "stage:rounds", "limit", ticket_id=ticket.id, target=ticket.key, detail={"stage": stage.id, "stage_run_id": srun.id, "limit": limit}
+        )
+        note = f"⛔ AI đã sửa check {entry['n']}/{limit} vòng ở giai đoạn {stage_title(stage.id)} mà vẫn fail ({', '.join(entry['failed'])}): cần người xem."
+        await self._set_status(ticket.id, S.IN_REVIEW, run_id=run_id, comment=note)
+        await self._publish(ticket.id)
+        return {**out, "card": item.id}
+
+    async def answer_rounds(self, item: Interaction, response: dict[str, Any], *, by: str) -> Interaction:
+        """A person answers the round-limit card: "Cho thêm vòng" (approved: rounds start again at 0, the AI is woken with
+        the note) or "Tôi tự xử lý" (the card closes, the ticket stays in review, the AI is not woken)."""
+        office = self.office
+        if item.kind != InteractionKind.ROUND_LIMIT or item.ticket_id is None:
+            raise StageError("Không phải thẻ hết vòng sửa check")
+        ticket = await office.tickets.get(item.ticket_id)
+        srun = await self.current_run(ticket)
+        if ticket.stage != item.payload.get("stage") or srun is None or srun.id != item.payload.get("stage_run_id"):
+            await office.interactions.cancel(item.id)
+            raise Conflict(f"{ticket.key} đã sang lượt khác của giai đoạn: thẻ hết vòng hết hiệu lực")
+        approved = bool(response.get("approved"))
+        note = str(response.get("note") or "").strip()
+        name = await office.teams.name_of(by)
+        resolved = await office.interactions.resolve(item.id, {"approved": approved, "note": note, "by_name": name, "at": utcnow()}, by=by)
+        await office.audit.record(
+            "stage:rounds", "more" if approved else "taken", ticket_id=ticket.id, target=ticket.key, detail={"by": by, "by_name": name, "note": note}
+        )
+        suffix = f": {note}" if note else ""
+        if approved:
+            await office.db.execute("UPDATE stage_runs SET rounds_json = '[]' WHERE id = ?", (srun.id,))
+            await office.tickets.add_comment(
+                ticket.id, f"🔁 {name} cho AI thêm vòng sửa check ở giai đoạn {stage_title(ticket.stage)}{suffix}", author_kind="system", author_id=None
+            )
+            if ticket.assignee_actor_id:
+                await office.wakes.enqueue(
+                    ticket.assignee_actor_id, WakeSource.MANUAL, ticket_id=ticket.id, payload={"stage": ticket.stage, "more_rounds": True, "note": note}
+                )
+                office.scheduler.kick()
+        else:
+            await office.tickets.add_comment(
+                ticket.id, f"✋ {name} tự xử lý check còn fail ở giai đoạn {stage_title(ticket.stage)}{suffix}", author_kind="system", author_id=None
+            )
+        await self._publish(ticket.id)
+        return resolved
 
     async def _request_waivers(
         self, ticket: Ticket, stage: StageDef, srun: StageRun, asks: list[dict[str, Any]], failed: list[CheckResult], *, run_id: str | None
@@ -1206,6 +1303,8 @@ class StageService:
             "jira_key": ticket.jira_key,
             "pr_url": ticket.pr_url,
             "waivers": srun.waivers if srun else [],
+            "rounds": srun.rounds if srun else [],
+            "round_limit": self.round_limit(ticket),
         }
 
     # ---- helpers ----------------------------------------------------------------------------------------
@@ -1258,6 +1357,7 @@ def _stage_run(row: dict[str, Any]) -> StageRun:
         steps=[Step.model_validate(s) for s in json.loads(row["steps_json"] or "[]")],
         review=json.loads(row["review_json"] or "{}"),
         waivers=json.loads(row["waivers_json"] or "[]"),
+        rounds=json.loads(row["rounds_json"] or "[]"),
     )
 
 

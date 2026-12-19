@@ -553,8 +553,8 @@ function viewBlock(view) {
   const parts = [`<div class="v-head">${esc(d.tool || "")}${inp.description ? " · " + esc(inp.description) : ""}</div>`];
   if (typeof inp.command === "string") parts.push(pre("$ " + inp.command, "cmd"));
   else if (inp.old_string !== undefined || inp.new_string !== undefined) {
-    const lines = (text, sign) => String(text || "").split("\n").map((l) => `<span class="${sign === "-" ? "del" : "add"}">${esc(sign + " " + l)}</span>`).join("\n");
-    parts.push(`<div class="v-note">${esc(inp.file_path || "")}</div><pre class="diff">${lines(inp.old_string, "-")}\n${lines(inp.new_string, "+")}</pre>`);
+    const lines = (text, sign) => String(text || "").split("\n").map((l) => `<span class="${sign === "-" ? "del" : "add"}">${esc(sign + " " + l)}</span>`).join("");
+    parts.push(`<div class="v-note">${esc(inp.file_path || "")}</div><pre class="diff">${lines(inp.old_string, "-")}${lines(inp.new_string, "+")}</pre>`);
   } else if (typeof inp.content === "string" && inp.file_path) parts.push(`<div class="v-note">${esc(inp.file_path)}</div>` + pre(inp.content));
   else parts.push(pre(JSON.stringify(inp, null, 2)));
   if (d.done) parts.push(`<div class="v-head">${d.error ? "Lỗi" : "Kết quả"}</div>` + pre(d.result || "(không có nội dung)", d.error ? "err" : ""));
@@ -1098,7 +1098,7 @@ async function renderSide() {
         body.innerHTML = `<div class="kv"><dt>branch</dt><dd><code>${esc(c.branch)}</code></dd><dt>base</dt><dd>${esc(c.base)}</dd></div><hr>` +
           (c.files.map((f) => `<div class="file"><span class="p">${esc(f.path)}</span>${f.untracked ? `<span class="add">mới</span>` : `<span class="add">+${f.added}</span><span class="del">−${f.removed}</span>`}</div>`).join("") || `<div class="empty">Chưa có thay đổi.</div>`);
       } else {
-        body.innerHTML = `<pre class="diff">${c.diff.split("\n").map((l) => `<span class="${l.startsWith("+") && !l.startsWith("+++") ? "a" : l.startsWith("-") && !l.startsWith("---") ? "d" : l.startsWith("@@") ? "h" : ""}">${esc(l) || " "}</span>`).join("\n")}</pre>` || `<div class="empty">Chưa có thay đổi.</div>`;
+        body.innerHTML = `<pre class="diff">${c.diff.split("\n").map((l) => `<span class="${l.startsWith("+") && !l.startsWith("+++") ? "a" : l.startsWith("-") && !l.startsWith("---") ? "d" : l.startsWith("@@") ? "h" : ""}">${esc(l) || " "}</span>`).join("")}</pre>` || `<div class="empty">Chưa có thay đổi.</div>`;
       }
     } else if (state.side === "dossier") {
       const docs = state.details[key]?.detail.documents || [];
@@ -1180,7 +1180,7 @@ async function openDocDiff(key, docKey, from) {
   const items = v.items.map((it) => `<div class="diff-item"><div class="h"><span class="chip ${label[it.change][0]}">${label[it.change][1]}</span> <b>${esc(it.id)}</b> ${esc(it.title)}</div>
     ${it.change === "changed" ? `<div class="cols"><div><div class="rev">Bản ${esc(v.from)}</div><pre class="old">${esc(it.old)}</pre></div><div><div class="rev">Bản ${esc(v.to)}</div><pre class="new">${esc(it.new)}</pre></div></div>`
       : `<pre class="${it.change === "added" ? "new" : "old"}">${esc(it.new || it.old)}</pre>`}</div>`).join("");
-  const rest = v.rest.length ? `<h3>Phần còn lại (theo dòng)</h3><pre class="diff">${v.rest.map((l) => `<span class="${l.startsWith("+") ? "a" : l.startsWith("-") ? "d" : l.startsWith("@@") ? "h" : ""}">${esc(l) || " "}</span>`).join("\n")}</pre>` : "";
+  const rest = v.rest.length ? `<h3>Phần còn lại (theo dòng)</h3><pre class="diff">${v.rest.map((l) => `<span class="${l.startsWith("+") ? "a" : l.startsWith("-") ? "d" : l.startsWith("@@") ? "h" : ""}">${esc(l) || " "}</span>`).join("")}</pre>` : "";
   sheet(`${key} · ${docKey}: bản ${v.from} → bản ${v.to} (so với ${v.basis})`,
     `<div class="opts"><button class="btn small" data-doc-open="${esc(docKey)}" data-doc-key="${esc(key)}">📄 Đọc bản ${esc(v.to)}</button></div>
     ${v.same ? `<div class="empty">Hai bản giống nhau.</div>` : `${items ? `<h3>Mục thay đổi (${v.items.length})</h3>${items}` : `<div class="rev">Không mục nào (REQ, AC, C…) thay đổi.</div>`}${rest}`}`);

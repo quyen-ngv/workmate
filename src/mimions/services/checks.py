@@ -108,12 +108,20 @@ class CheckContext:
 
 def _runs_code(check_id: str) -> bool:
     """Checks that run the project's commands (build, tests, the mutant run): the slow ones."""
-    return check_id.startswith("repo:") or check_id == "tests_catch_change"
+    return check_id.startswith("repo:") or check_id in ("tests_catch_change", "flaky_rerun")
 
 
 class CheckRunner:
     def __init__(self, office: Office) -> None:
         self.office = office
+        # one test command at a time on this machine: suites of several tickets running together slowed each other
+        # to twice their time and failed on timeouts that were nobody's bug (AO-13 and AO-22, 19/12)
+        self._tests = asyncio.Lock()
+
+    async def run_tests(self, argv: list[str], cwd: Path, *, timeout: float, env: dict[str, str] | None) -> tuple[int, str, float]:
+        """run_argv for a test command, after the test command of any other ticket has finished."""
+        async with self._tests:
+            return await run_argv(argv, cwd, timeout=timeout, env=env)
 
     async def run(
         self, ticket: Ticket, stage: StageDef, stage_run: StageRun, *, workspace: Path | None, run_id: str | None, only: list[str] | None = None
@@ -196,7 +204,8 @@ class CheckRunner:
             state = {**state, **plan.data}
             outputs.append(f"# {plan.note}" + ("\n" + "\n".join(plan.tests) if plan.tests else ""))
         for argv in argv_list:
-            code, out, secs = await run_argv(argv, ctx.workspace, timeout=timeout, env=self._env(ctx))
+            run = self.run_tests if key == "test" else run_argv
+            code, out, secs = await run(argv, ctx.workspace, timeout=timeout, env=self._env(ctx))
             outputs.append(f"$ {' '.join(argv)}\n{out}\n(exit {code}, {secs:.0f}s)")
             if code != 0:
                 ref = self._save(ctx, check_id, "\n\n".join(outputs))
@@ -1259,7 +1268,7 @@ async def check_tests_catch_change(ctx: CheckContext) -> CheckResult:
                 break
         if not problem:
             for argv in argv_list:
-                code, out, secs = await run_argv(argv, ws, timeout=timeout, env=runner._env(ctx))
+                code, out, secs = await runner.run_tests(argv, ws, timeout=timeout, env=runner._env(ctx))
                 outputs.append(f"$ {' '.join(argv)}\n{out}\n(exit {code}, {secs:.0f}s)")
                 if code != 0:  # the first command that does not pass decides
                     break
@@ -1321,7 +1330,7 @@ async def check_flaky_rerun(ctx: CheckContext) -> CheckResult:
     while len(codes) < 2:
         code = 0
         for argv in argv_list:
-            code, _out, _secs = await run_argv(argv, ctx.workspace, timeout=1800, env=runner._env(ctx))
+            code, _out, _secs = await runner.run_tests(argv, ctx.workspace, timeout=1800, env=runner._env(ctx))
             if code:
                 break
         codes.append(code)

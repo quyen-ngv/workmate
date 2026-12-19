@@ -114,9 +114,11 @@ def commands_for(profile: dict[str, Any], full: list[list[str]], tests: list[str
                 row.extend(tests) if arg == PLACEHOLDER else row.append(arg)
             out.append(row)
         return out
-    if len(full) == 1 and any(tool in arg for arg in full[0] for tool in TAKES_FILES):
-        return [[*full[0], *tests]]
-    return None
+    # the command that is a known runner takes the files; the others (a linter before it …) run as they are
+    takes = [any(tool in arg for arg in argv for tool in TAKES_FILES) for argv in full]
+    if not any(takes):
+        return None
+    return [[*argv, *tests] if t else list(argv) for argv, t in zip(full, takes, strict=True)]
 
 
 def _git_lines(ws: Path, *args: str) -> list[str] | None:

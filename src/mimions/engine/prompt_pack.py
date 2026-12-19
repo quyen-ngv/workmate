@@ -46,6 +46,8 @@ gates between stages are passed by people (anyone on the team may approve), neve
 5. In a stage with steps, declare them first with `plan_steps` and tick them with `step_done` as you go.
 6. Finish a stage with `stage_complete(summary)`. The office runs the stage's checks (you never mark your own
    work as passed); fix what fails and call it again. Then the gate opens for people to approve.
+   If a failing check truly does not apply to the ticket (e.g. no code host for pr_linked), ask a person to waive
+   it: stage_complete(summary, waive=[{check, reason}]), then end your turn. You never skip a check yourself.
 7. If you made progress but the stage is not finished, end the turn with ticket_set_status todo (short note):
    you continue in the same session by yourself. Never set a staged ticket to done yourself.
    If you cannot go on until a person acts (open a pull request, give access, decide something that is not a
@@ -402,6 +404,11 @@ def build(
             ]
         if reason.get("reopened"):
             delta += ["", f"The ticket came back to this stage: {reason['reopened']}"]
+        if reason.get("waived"):
+            delta += ["", f"A person approved skipping check {reason['waived']}. Call stage_complete again (no waive needed)."]
+        if reason.get("waive_rejected"):
+            note = f" Note: {reason['note']}" if reason.get("note") else ""
+            delta += ["", f"A person refused to skip check {reason['waive_rejected']}; it stays required.{note} Fix it."]
         if reason.get("steer"):
             delta += ["", f"Direction from {reason.get('by') or 'a person'}: {reason['steer']}"]
     if changes:

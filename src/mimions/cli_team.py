@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from mimions.domain.errors import OfficeError
 from mimions.domain.stage import default_templates
 from mimions.domain.team import LOCAL_OWNER_ID
+from mimions.domain.work import TicketStatus
 
 if TYPE_CHECKING:
     from mimions.app import Office
@@ -67,9 +68,19 @@ async def cmd_stage(office: Office, args: argparse.Namespace) -> None:
     elif action == "reopen":
         target = args.text[0] if args.text else ""
         await stages.reopen(args.key, target, reason=" ".join(args.text[1:]) or "quay lại", by=LOCAL_OWNER_ID)
+    elif action == "waive":
+        check = args.text[0] if args.text else ""
+        run = await stages.waive(args.key, check, " ".join(args.text[1:]), by=LOCAL_OWNER_ID)
+        out(f"đã miễn check {check} (giai đoạn {run.stage} lần {run.attempt})")
+    elif action == "force":
+        if not args.text or args.text[0] not in TicketStatus._value2member_map_:
+            raise OfficeError(f"Cần trạng thái hợp lệ: {', '.join(s.value for s in TicketStatus)}")
+        await stages.force_status(args.key, TicketStatus(args.text[0]), " ".join(args.text[1:]), by=LOCAL_OWNER_ID)
     st = await stages.status(args.key, viewer=LOCAL_OWNER_ID)
     out(f"{st['ticket']} · {st['title']}")
     out(f"  giai đoạn: {st['stage']} (lần {st['attempt']}) · {st['status_label']}" + (f" · chờ {', '.join(st['who'])}" if st["who"] else ""))
+    for w in st["waivers"]:
+        out(f"  ⚠️ đã miễn {w['check']} bởi {w['by_name']} lúc {w['at']}: {w['reason']}")
     for s in st["steps"]:
         out(f"   [{'x' if s['done'] else ' '}] {s['text']}")
     if st["run_id"]:
@@ -296,9 +307,11 @@ def register(sub: Any) -> None:
     p.add_argument("--mode", choices=["wait", "assume"])
     p.set_defaults(fn=cmd_task)
 
-    p = sub.add_parser("stage", help="stage status / control: stage <key> [pause|resume|retry|merged|steer|reopen] [text]")
+    p = sub.add_parser(
+        "stage", help="stage status / control: stage <key> [pause|resume|retry|merged|steer|reopen] [text] | waive <check> <reason> | force <status> <reason>"
+    )
     p.add_argument("key")
-    p.add_argument("action", nargs="?", choices=["status", "pause", "resume", "retry", "merged", "steer", "reopen"])
+    p.add_argument("action", nargs="?", choices=["status", "pause", "resume", "retry", "merged", "steer", "reopen", "waive", "force"])
     p.add_argument("text", nargs="*")
     p.set_defaults(fn=cmd_stage)
 

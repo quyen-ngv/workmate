@@ -268,19 +268,40 @@ class TicketService:
             if comment:
                 await self._insert_comment(tx, ticket.id, "actor" if run_id else "user", by, comment)
             await self._system_comment(tx, ticket.id, f"{ticket.status.value} → {to.value} by {by}")
-            cancelled: list[str] = []
-            if to == S.DONE or to == S.CANCELLED:
-                await self._unblock_dependents(tx, ticket.id)
-                # a held comment wake and an open gate card or question would outlive the ticket (SI-29)
-                await self.wakes.drop_for_ticket(ticket.id, f"ticket {to.value}", tx)
-                cancelled = await cancel_closed_ticket_cards(tx, "?", (ticket.id,))
+            cancelled = await self._on_close(tx, ticket.id, to)
             updated = await self._get(tx, ticket.id)
         self.bus.publish("ticket.updated", ticket=updated.model_dump(), previous=ticket.status.value, by=by, comment=comment)
+        await self._publish_cancelled(cancelled)
+        return updated
+
+    async def force_status(self, ref: int | str, to: TicketStatus, *, by_name: str, reason: str) -> Ticket:
+        """Set any status, ignoring TRANSITIONS and the run that holds the ticket; done/cancelled close it like
+        `transition`. `by_name`: the name shown in the comment. The reason, the running run and the stages belong to
+        the caller (StageService.force_status)."""
+        ticket = await self.get(ref)
+        async with self.db.tx() as tx:
+            await tx.execute("UPDATE tickets SET status = ?, checkout_run_id = NULL, updated_at = ? WHERE id = ?", (to.value, utcnow(), ticket.id))
+            await self._system_comment(tx, ticket.id, f"⚠️ {by_name} ép trạng thái {ticket.status.value} → {to.value}: {reason}")
+            cancelled = await self._on_close(tx, ticket.id, to)
+            updated = await self._get(tx, ticket.id)
+        self.bus.publish("ticket.updated", ticket=updated.model_dump(), previous=ticket.status.value, by=by_name, comment=reason)
+        await self._publish_cancelled(cancelled)
+        return updated
+
+    async def _on_close(self, tx: Tx, ticket_id: int, to: TicketStatus) -> list[str]:
+        """A ticket that becomes done or cancelled: its dependents are unblocked; a held comment wake and an open
+        gate card or question would outlive it (SI-29). The ids of the cancelled cards."""
+        if to not in (S.DONE, S.CANCELLED):
+            return []
+        await self._unblock_dependents(tx, ticket_id)
+        await self.wakes.drop_for_ticket(ticket_id, f"ticket {to.value}", tx)
+        return await cancel_closed_ticket_cards(tx, "?", (ticket_id,))
+
+    async def _publish_cancelled(self, cancelled: list[str]) -> None:
         for interaction_id in cancelled:
             row = await self.db.fetchone("SELECT * FROM interactions WHERE id = ?", (interaction_id,))
             if row:
                 self.bus.publish("interaction.resolved", interaction=interaction_from_row(row).model_dump())
-        return updated
 
     async def checkout(self, ref: int | str, actor_id: str, run_id: str, *, ignore_blockers: bool = False) -> Ticket:
         """Atomically take ownership for one run. A 409 means someone else owns it: never retry.

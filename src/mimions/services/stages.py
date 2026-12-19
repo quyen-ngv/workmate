@@ -24,6 +24,7 @@ from mimions.domain.run import Usage, WakeSource
 from mimions.domain.stage import (
     STAGE_STATUS_VI,
     STAGE_TITLES,
+    UNWAIVABLE,
     StageDef,
     StageOutcome,
     StageRun,
@@ -50,6 +51,7 @@ WAITING_KINDS = (
     InteractionKind.APPROVE_AUTOMATION.value,
     InteractionKind.ASK_COLLEAGUE.value,
     InteractionKind.ENV_ACCESS.value,
+    InteractionKind.WAIVE_CHECK.value,
 )
 
 
@@ -177,9 +179,10 @@ class StageService:
     # ---- stage runs -----------------------------------------------------------------------------------
 
     async def _open_run(self, ticket_id: int, stage: str) -> StageRun:
-        # A new stage run (next stage, redo, retry, reopen, switch, new attempt) makes every open gate card stale.
+        # A new stage run (next stage, redo, retry, reopen, switch, new attempt) makes every open gate card stale,
+        # and every request to waive a check: a waiver holds for one run only.
         for item in await self.office.interactions.pending(ticket_id=ticket_id):
-            if item.kind == InteractionKind.APPROVE_STAGE:
+            if item.kind in (InteractionKind.APPROVE_STAGE, InteractionKind.WAIVE_CHECK):
                 await self.office.interactions.cancel(item.id)
         row = await self.office.db.fetchone(
             "SELECT COALESCE(MAX(attempt), 0) AS n FROM stage_runs WHERE ticket_id = ? AND stage = ?", (ticket_id, stage)
@@ -321,8 +324,13 @@ class StageService:
             raise StageError(f"{ticket.key}: giai đoạn '{ticket.stage}' không có trong mẫu {tpl.name}")
         return stage
 
-    async def complete(self, ticket_id: int, *, run_id: str, summary: str, workspace: Path | None) -> dict[str, Any]:
-        """Called by the AI (stage_complete). Returns what happened: failed checks, a gate opened, or the next stage."""
+    async def complete(
+        self, ticket_id: int, *, run_id: str, summary: str, workspace: Path | None, waive: list[dict[str, Any]] | None = None
+    ) -> dict[str, Any]:
+        """Called by the AI (stage_complete). Returns what happened: failed checks, a gate opened, or the next stage.
+
+        `waive`: failing checks the AI asks to skip, each with a reason. Each becomes a card a person answers; the AI
+        never waives a check itself."""
         office = self.office
         ticket = await office.tickets.get(ticket_id)
         stage = await self.stage_def(ticket)
@@ -331,12 +339,21 @@ class StageService:
         compiled = await office.rules.compile(ticket=ticket, project=project, stage=stage.id)
         check_ids = list(stage.checks) + [f"rule:{r.id}" for r in compiled.checks]
         results = await self.checks.run(ticket, stage, srun, workspace=workspace, run_id=run_id, only=check_ids)
+        results = _apply_waivers(results, srun.waivers)
         await office.db.execute(
             "UPDATE stage_runs SET checks_json = ? WHERE id = ?", (json.dumps([r.model_dump() for r in results], ensure_ascii=False), srun.id)
         )
         failed = [r for r in results if r.failed]
         if failed:
-            return {"ok": False, "failed": [r.model_dump() for r in failed], "checks": [r.model_dump() for r in results]}
+            out: dict[str, Any] = {"ok": False, "failed": [r.model_dump() for r in failed], "checks": [r.model_dump() for r in results]}
+            asked, refused = await self._request_waivers(ticket, stage, srun, waive or [], failed, run_id=run_id)
+            if asked:
+                out["waive_requested"] = asked
+                await self._set_status(ticket.id, S.IN_REVIEW, run_id=run_id, comment=f"Chờ người duyệt xin miễn check: {', '.join(asked)}.")
+                await self._publish(ticket.id)
+            if refused:
+                out["waive_refused"] = refused
+            return out
         await office.db.execute(
             "UPDATE stage_runs SET finished_at = ?, outcome = ?, summary = ? WHERE id = ?",
             (utcnow(), StageOutcome.COMPLETED.value, summary.strip()[:4000], srun.id),
@@ -755,6 +772,160 @@ class StageService:
         office.scheduler.kick()
         return await self._publish(ticket.id)
 
+    # ---- bypass: waive a check, force a status ---------------------------------------------------------------
+    # People only (anyone may, like a gate; who did it is recorded): the AI asks through a card, never decides.
+
+    async def waive(self, ref: int | str, check_id: str, reason: str, *, by: str, via: str = "direct") -> StageRun:
+        """Count one check of the ticket's current stage run as passed. Always with a reason; ends with that run."""
+        office = self.office
+        ticket = await office.tickets.get(ref)
+        check_id, reason = check_id.strip(), reason.strip()
+        if check_id in UNWAIVABLE:
+            raise StageError(f"Check {check_id} không được miễn")
+        if not reason:
+            raise StageError("Cần nêu lý do miễn check")
+        if not ticket.stage:
+            raise StageError(f"{ticket.key} không chạy theo quy trình giai đoạn")
+        stage = await self.stage_def(ticket)
+        known = await self._check_ids(ticket, stage)
+        if check_id not in known:
+            raise StageError(f"Giai đoạn {stage_title(stage.id)} không có check '{check_id}' (có: {', '.join(known)})")
+        srun = await self.ensure_run(ticket)
+        name = await office.teams.name_of(by)
+        entry = {"check": check_id, "by": by, "by_name": name, "reason": reason, "at": utcnow(), "via": via}
+        waivers = [w for w in srun.waivers if w.get("check") != check_id] + [entry]
+        await office.db.execute("UPDATE stage_runs SET waivers_json = ? WHERE id = ?", (json.dumps(waivers, ensure_ascii=False), srun.id))
+        await office.audit.record(
+            "stage:waive", "waived", ticket_id=ticket.id, target=f"{ticket.key}:{check_id}",
+            detail={"by": by, "by_name": name, "reason": reason, "via": via, "stage": stage.id, "stage_run_id": srun.id},
+        )  # fmt: skip
+        await office.tickets.add_comment(
+            ticket.id, f"⚠️ {name} miễn check {check_id} ở giai đoạn {stage_title(stage.id)}: {reason}", author_kind="system", author_id=None
+        )
+        await self._publish(ticket.id)
+        return await self.get_run(srun.id)
+
+    async def _check_ids(self, ticket: Ticket, stage: StageDef) -> list[str]:
+        """The checks `complete` runs for this stage: the stage's own and the team's rule checks."""
+        project = await self.office.projects.get(ticket.project_id) if ticket.project_id else None
+        compiled = await self.office.rules.compile(ticket=ticket, project=project, stage=stage.id)
+        return list(stage.checks) + [f"rule:{r.id}" for r in compiled.checks]
+
+    async def _request_waivers(
+        self, ticket: Ticket, stage: StageDef, srun: StageRun, asks: list[dict[str, Any]], failed: list[CheckResult], *, run_id: str | None
+    ) -> tuple[list[str], list[str]]:
+        """A card for each failing check the AI asks to skip. Returns (checks waiting for a person, refusals with why)."""
+        office = self.office
+        asked: list[str] = []
+        refused: list[str] = []
+        failed_ids = {r.id for r in failed}
+        pending = [i for i in await office.interactions.pending(ticket_id=ticket.id) if i.kind == InteractionKind.WAIVE_CHECK]
+        for ask in asks:
+            check_id = str(ask.get("check") or "").strip()
+            reason = str(ask.get("reason") or "").strip()
+            if check_id in UNWAIVABLE:
+                refused.append(f"{check_id}: không bao giờ được miễn")
+            elif check_id not in failed_ids:
+                refused.append(f"{check_id}: không phải check đang fail")
+            elif not reason:
+                refused.append(f"{check_id}: thiếu lý do")
+            elif any(i.payload.get("check") == check_id for i in pending):
+                asked.append(check_id)  # already waiting for a person
+            else:
+                payload = {
+                    "ticket": ticket.key,
+                    "title": ticket.title,
+                    "stage": stage.id,
+                    "stage_title": stage_title(stage.id),
+                    "stage_run_id": srun.id,
+                    "check": check_id,
+                    "reason": reason[:2000],
+                    "failed": [{"id": r.id, "summary": r.summary} for r in failed],
+                }
+                await office.interactions.create(InteractionKind.WAIVE_CHECK, payload, ticket_id=ticket.id, run_id=run_id)
+                asked.append(check_id)
+        return asked, refused
+
+    async def answer_waive(self, item: Interaction, response: dict[str, Any], *, by: str) -> Interaction:
+        """A person approves or refuses the AI's request to skip a check; the AI is woken with the answer either way."""
+        office = self.office
+        if item.kind != InteractionKind.WAIVE_CHECK or item.ticket_id is None:
+            raise StageError("Không phải thẻ xin miễn check")
+        ticket = await office.tickets.get(item.ticket_id)
+        srun = await self.current_run(ticket)
+        if ticket.stage != item.payload.get("stage") or srun is None or srun.id != item.payload.get("stage_run_id"):
+            await office.interactions.cancel(item.id)
+            raise Conflict(f"{ticket.key} đã sang lượt khác của giai đoạn: thẻ xin miễn hết hiệu lực")
+        approved = bool(response.get("approved"))
+        note = str(response.get("note") or "").strip()
+        check_id = str(item.payload["check"])
+        name = await office.teams.name_of(by)
+        resolved = await office.interactions.resolve(item.id, {"approved": approved, "note": note, "by_name": name, "at": utcnow()}, by=by)
+        if approved:
+            reason = str(item.payload["reason"]) + (f" (ghi chú duyệt: {note})" if note else "")
+            await self.waive(ticket.id, check_id, reason, by=by, via="card")
+            wake: dict[str, Any] = {"stage": ticket.stage, "waived": check_id}
+        else:
+            await office.audit.record(
+                "stage:waive", "rejected", ticket_id=ticket.id, target=f"{ticket.key}:{check_id}", detail={"by": by, "by_name": name, "note": note}
+            )
+            await office.tickets.add_comment(
+                ticket.id, f"👎 {name} không đồng ý miễn check {check_id}" + (f": {note}" if note else ""), author_kind="system", author_id=None
+            )
+            wake = {"stage": ticket.stage, "waive_rejected": check_id, "note": note}
+        if ticket.assignee_actor_id:
+            await office.wakes.enqueue(ticket.assignee_actor_id, WakeSource.MANUAL, ticket_id=ticket.id, payload=wake)
+            office.scheduler.kick()
+        await self._publish(ticket.id)
+        return resolved
+
+    async def force_status(self, ref: int | str, to: TicketStatus, reason: str, *, by: str) -> Ticket:
+        """Set any status, whatever TRANSITIONS allow. A running AI run is stopped first, so it never goes on with a
+        ticket a person just moved. `done` skips the stages that are left; done and cancelled close the ticket and
+        clean its workspace."""
+        office = self.office
+        ticket = await office.tickets.get(ref)
+        reason = reason.strip()
+        if not reason:
+            raise StageError("Cần nêu lý do ép trạng thái")
+        name = await office.teams.name_of(by)
+        await self._stop_running(ticket.id)
+        if to == S.DONE and ticket.stage and ticket.status != S.DONE:
+            await self._skip_rest(ticket, reason=reason)
+        updated = await office.tickets.force_status(ticket.id, to, by_name=name, reason=reason)
+        await office.audit.record(
+            "ticket:force_status", to.value, ticket_id=ticket.id, target=ticket.key,
+            detail={"by": by, "by_name": name, "from": ticket.status.value, "to": to.value, "reason": reason},
+        )  # fmt: skip
+        if to in (S.DONE, S.CANCELLED) and ticket.status != to:
+            from mimions.engine.workspace import cleanup_ticket
+
+            root = await office.tickets.root_of(ticket.id)
+            asyncio.get_running_loop().create_task(cleanup_ticket(updated, office.settings.workspaces_dir / root.key))
+        office.scheduler.kick()
+        return await self._publish(updated.id)
+
+    async def _stop_running(self, ticket_id: int) -> None:
+        for run in await self.office.runs.for_ticket(ticket_id, limit=5):
+            if run.status.value == "running":
+                await self.office.scheduler.stop_run(run.id)
+                self.finished_runs.add(run.id)
+
+    async def _skip_rest(self, ticket: Ticket, *, reason: str) -> None:
+        """Mark the open run and every stage still ahead as skipped, cancel the ticket's open cards."""
+        office = self.office
+        skipped = (utcnow(), StageOutcome.SKIPPED.value, reason[:2000])
+        current = await self.current_run(ticket)
+        if current is not None and current.finished_at is None:
+            await office.db.execute("UPDATE stage_runs SET finished_at = ?, outcome = ?, summary = ? WHERE id = ?", (*skipped, current.id))
+        tpl = await self.template_of(ticket)
+        ids = [s.id for s in tpl.stages]
+        for stage_id in ids[ids.index(ticket.stage) + 1 :] if ticket.stage in ids else []:
+            run = await self._open_run(ticket.id, stage_id)
+            await office.db.execute("UPDATE stage_runs SET finished_at = ?, outcome = ?, summary = ? WHERE id = ?", (*skipped, run.id))
+        for item in await office.interactions.pending(ticket_id=ticket.id):
+            await office.interactions.cancel(item.id)
+
     # ---- controls -------------------------------------------------------------------------------------
 
     async def pause(self, ref: int | str, *, by: str) -> Ticket:
@@ -890,6 +1061,7 @@ class StageService:
             "paused": ticket.paused,
             "jira_key": ticket.jira_key,
             "pr_url": ticket.pr_url,
+            "waivers": srun.waivers if srun else [],
         }
 
     # ---- helpers ----------------------------------------------------------------------------------------
@@ -941,4 +1113,19 @@ def _stage_run(row: dict[str, Any]) -> StageRun:
         checks=json.loads(row["checks_json"] or "[]"),
         steps=[Step.model_validate(s) for s in json.loads(row["steps_json"] or "[]")],
         review=json.loads(row["review_json"] or "{}"),
+        waivers=json.loads(row["waivers_json"] or "[]"),
     )
+
+
+def _apply_waivers(results: list[CheckResult], waivers: list[dict[str, Any]]) -> list[CheckResult]:
+    """A failed check the run has a waiver for counts as passed, marked so nobody takes it for a real pass. A check
+    that passes on its own stays unmarked; no_secrets is never waived, whatever was saved."""
+    by_check = {w["check"]: w for w in waivers}
+    out: list[CheckResult] = []
+    for r in results:
+        w = by_check.get(r.id)
+        if r.failed and w is not None and r.id not in UNWAIVABLE:
+            mark = {k: w.get(k) for k in ("by", "by_name", "reason", "at", "via")}
+            r = r.model_copy(update={"status": "passed", "summary": f"⚠️ đã miễn ({r.summary})", "data": {**r.data, "waived": mark}})
+        out.append(r)
+    return out

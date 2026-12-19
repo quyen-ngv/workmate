@@ -51,20 +51,36 @@ def test_ac4_waiting_is_the_oldest_tool_without_a_result(clock: list[str]) -> No
     assert tracker.waiting("r") == {"tool": "code_outline", "since": clock[0], "call_id": "c1"}
 
 
-def test_ac4_waiting_none_without_a_tool_and_the_tool_itself_when_alone(clock: list[str]) -> None:
+def test_ac4_waiting_none_without_a_tool() -> None:
     tracker = ActivityTracker()
     assert tracker.waiting("r") is None
+
+
+def test_ac4_waiting_is_the_tool_itself_when_alone(clock: list[str]) -> None:
+    tracker = ActivityTracker()
     _use(tracker, "r", "Grep", "c1", pattern="x")
     assert tracker.waiting("r") == {"tool": "Grep", "since": clock[0], "call_id": "c1"}
+
+
+def test_ac4_waiting_of_another_run_is_none(clock: list[str]) -> None:
+    tracker = ActivityTracker()
+    _use(tracker, "r", "Grep", "c1", pattern="x")
     assert tracker.waiting("other") is None
 
 
-def test_ac5_a_result_moves_waiting_to_the_next_tool_then_none(clock: list[str]) -> None:
+def test_ac5_a_result_moves_waiting_to_the_next_tool(clock: list[str]) -> None:
     tracker = ActivityTracker()
     _use(tracker, "r", "code_outline", "c1", path="a.py")
     _use(tracker, "r", "Grep", "c2", pattern="x")
     tracker.classify("r", "tool_result", {"id": "c1", "text": "ok"})
     assert tracker.waiting("r") == {"tool": "Grep", "since": clock[1], "call_id": "c2"}
+
+
+def test_ac5_the_last_result_leaves_no_tool_waiting(clock: list[str]) -> None:
+    tracker = ActivityTracker()
+    _use(tracker, "r", "code_outline", "c1", path="a.py")
+    _use(tracker, "r", "Grep", "c2", pattern="x")
+    tracker.classify("r", "tool_result", {"id": "c1", "text": "ok"})
     tracker.classify("r", "tool_result", {"id": "c2", "text": "Found 1"})
     assert tracker.waiting("r") is None
 
@@ -75,11 +91,15 @@ def test_ac3_stage_complete_waiting_for_its_checks_is_no_tool_wait(clock: list[s
     assert tracker.waiting("r") is None
 
 
-def test_ac1_every_tool_line_names_its_tool() -> None:
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [("Grep", {"pattern": "x"}), ("Read", {"file_path": "a"}), ("Bash", {"command": "pytest"}), ("Edit", {"file_path": "a"}), ("doc_put", {"key": "plan"})],
+)
+def test_ac1_every_tool_line_names_its_tool(tool: str, args: dict[str, Any]) -> None:
     tracker = ActivityTracker()
-    for tool, args in [("Grep", {"pattern": "x"}), ("Read", {"file_path": "a"}), ("Bash", {"command": "pytest"}), ("Edit", {"file_path": "a"}), ("doc_put", {"key": "plan"})]:
-        line = tracker.classify("r", "tool_use", {"tool": tool, "input": args, "id": tool})
-        assert line is not None and line.fields["tool"] == tool
+    line = tracker.classify("r", "tool_use", {"tool": tool, "input": args, "id": "c1"})
+    assert line is not None
+    assert line.fields["tool"] == tool
 
 
 # ---- AC-10, AC-11: the short line of what the run is doing -----------------------------------------------------------
@@ -298,16 +318,28 @@ def test_ac1_ac2_ac3_ac5_ac6_ac13_page_functions_pass_their_node_tests() -> None
     assert done.returncode == 0, done.stdout + done.stderr
 
 
+async def test_ac9_take_live_returns_the_tokens_counted_during_the_turn(office: Office) -> None:  # noqa: F811
+    _ticket_id, run_id = await _running(office)
+    await office.runs.event(run_id, "usage", _tokens(500))
+    taken = await office.runs.take_live(run_id)
+    assert taken.input_tokens == 500
+
+
+async def test_ac9_live_tokens_are_gone_once_taken(office: Office) -> None:  # noqa: F811
+    _ticket_id, run_id = await _running(office)
+    await office.runs.event(run_id, "usage", _tokens(500))
+    await office.runs.take_live(run_id)
+    again = await office.runs.take_live(run_id)
+    assert again.input_tokens == 0
+
+
 async def test_ac9_end_of_turn_replaces_the_live_tokens_with_the_final_ones(office: Office) -> None:  # noqa: F811
     ticket_id, run_id = await _running(office)
     await office.runs.event(run_id, "usage", _tokens(500))
     srun = await office.stages.current_run(await office.tickets.get(ticket_id))
-    assert srun is not None
-    taken = await office.runs.take_live(run_id)
-    assert taken.input_tokens == 500
-    await office.stages.add_usage(srun.id, Usage(input_tokens=700), 0.0, None)
+    await office.runs.take_live(run_id)
+    await office.stages.add_usage(srun.id, Usage(input_tokens=700), 0.0, None)  # type: ignore[union-attr]
     assert _total((await office.stages.status(ticket_id))["usage"]) == 700
-    assert (await office.runs.take_live(run_id)).input_tokens == 0
 
 
 async def test_ac9_a_whole_turn_counts_its_final_tokens_once(office: Office, runtime: FakeRuntime) -> None:  # noqa: F811

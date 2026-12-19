@@ -41,9 +41,15 @@ CHECK_DOING = {
     "repo:setup": "cài đặt môi trường project",
     "repo:lint": "chạy lint",
     "repo:": "chạy lệnh của project",
-    "tests_catch_change": "đặt code về bản main rồi chạy lại test, xem test có bắt được thay đổi không",
+    "tests_catch_change": "đặt code về bản main trong một bản sao tạm rồi chạy lại test, xem test có bắt được thay đổi không",
     "flaky_rerun": "chạy lại test lần nữa để xem kết quả có ổn định không",
 }
+
+
+def duration_text(seconds: float) -> str:
+    """A duration as people say it: "~40 giây" under a minute, "~2 phút" from one minute on."""
+    whole = round(seconds)
+    return f"~{whole} giây" if whole < 60 else f"~{round(whole / 60)} phút"
 
 
 # how a turn ended, in words that do not read as "ran out" when it simply finished
@@ -110,9 +116,11 @@ class ActivityTracker:
         if kind == "check_start":
             cid = str(payload.get("id") or "")
             what = CHECK_DOING.get(cid) or CHECK_DOING.get(cid.split(":", 1)[0] + ":", "")
+            last_s = payload.get("last_s")
+            last = f", lần trước {duration_text(float(last_s))}" if isinstance(last_s, int | float) else ""
             return Activity(
                 kind="check",
-                title=f"Office đang chạy check {cid} ({payload.get('n')}/{payload.get('of')}){' — ' + what if what else ''}",
+                title=f"Office đang chạy check {cid} ({payload.get('n')}/{payload.get('of')}{last}){' — ' + what if what else ''}",
                 status="running",
                 call_id=payload.get("call_id"),
                 fields={"id": cid},

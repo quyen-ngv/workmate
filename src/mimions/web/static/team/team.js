@@ -421,13 +421,14 @@ Tôi sẽ hỏi lại những điểm còn thiếu, rồi đề xuất ticket v�
 
 function renderTabs() {
   const sides = [["files", "Files"], ["changes", "Changes"], ["dossier", "Dossier"], ["sources", "Nguồn"], ["rules", "Rules"], ["access", "Access"]];
+  // the open tabs scroll inside their own strip, so the Files / Changes / Dossier… toggles always stay in view (AO-7)
   $("#tabs").innerHTML = `
-    ${state.open.map((key) => {
+    <div class="tabs-scroll">${state.open.map((key) => {
       const t = ticketInfo(key);
       const label = isIde(key) ? `💻 ${ides.get(key)?.ide.title() || key.slice(IDE.length).replace(/^(project|ticket):/, "")}` : t ? t.title : key;
       return `<button class="tab ${state.focus === key ? "on" : ""}" data-tab="${esc(key)}"><span class="dot ${esc(t?.status || "")}"></span>
         <span class="name">${esc(label)}</span><span class="x" data-close="${esc(key)}">×</span></button>`;
-    }).join("")}
+    }).join("")}</div>
     <div class="tabs-right">
       <button class="toggle ${state.split ? "on" : ""}" data-split title="Xem 2 việc cạnh nhau">⫴</button>
       ${isIde(state.focus) ? "" : sides.map(([id, label]) => `<button class="toggle ${state.side === id ? "on" : ""}" data-side="${id}">${label}</button>`).join("")}

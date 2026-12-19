@@ -685,6 +685,38 @@ def test_ao15_board_orders_queue_with_positions(office_client, tmp_path: Path) -
     assert {by_key[x["key"]]["status"] for x in (a, b, cc)} == {"in_line"}
 
 
+def test_ao15_board_status_of_each_kind(office_client, tmp_path: Path) -> None:
+    """AC-2 (TC-7/8): on the board a running ticket is working, a card needs_you, a ticket in line in_line,
+    a real dependency blocked and a failed last run failed; only the last two get the red dot."""
+    from mimions.domain.ids import new_id
+    from mimions.domain.run import Run, RunKind, RunStatus
+    from mimions.domain.work import InteractionKind
+
+    office, c = office_client
+    login(c)
+    _h, a, _b, _cc, _k = _chain(office, c, tmp_path)
+    w, n, d, f = (c.post("/api/tasks", json={"title": t, "template": "code"}, headers=HEADERS).json() for t in "WNDF")
+
+    async def prepare() -> None:
+        ai = await office.ensure_ai()
+        ids = {x["key"]: (await office.tickets.get(x["key"])).id for x in (w, n, d, f)}
+        for ticket_id in ids.values():
+            await office.db.execute("DELETE FROM wake_requests WHERE ticket_id = ?", (ticket_id,))
+        await office.runs.start(Run(id=new_id("run"), actor_id=ai.id, kind=RunKind.TICKET, ticket_id=ids[w["key"]]))
+        await office.interactions.create(InteractionKind.QUESTION, {"question": "?"}, ticket_id=ids[n["key"]])
+        await office.tickets.add_blocker(ids[d["key"]], ids[w["key"]])
+        failed = await office.runs.start(Run(id=new_id("run"), actor_id=ai.id, kind=RunKind.TICKET, ticket_id=ids[f["key"]]))
+        await office.runs.finish(failed.id, RunStatus.FAILED, error="boom")
+
+    c.portal.call(prepare)
+    by_key = {t["ticket"]: t["status"] for t in c.get("/api/board", headers=HEADERS).json()["tickets"]}
+    got = [by_key[x["key"]] for x in (w, n, a, d, f)]
+    assert got == ["working", "needs_you", "in_line", "blocked", "failed"]
+    css = (TEAM_JS.parent / "team.css").read_text(encoding="utf-8")
+    red = next(line for line in css.splitlines() if "var(--danger)" in line and line.startswith(".dot."))
+    assert [s for s in got if f".dot.{s}" in red] == ["blocked", "failed"]
+
+
 def test_ao15_control_front(office_client, tmp_path: Path) -> None:
     """AC-3 / AC-6 (TC-10, TC-28): front on C (#3) then on A (#2): accepted, the board follows, one audit row each."""
     office, c = office_client

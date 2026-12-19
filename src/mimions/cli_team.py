@@ -79,7 +79,7 @@ async def cmd_stage(office: Office, args: argparse.Namespace) -> None:
     elif action == "front":
         old = await stages.front(args.key, " ".join(args.text), by=LOCAL_OWNER_ID)
         out(f"đã đưa {args.key} lên #1 (trước: #{old})")
-    st =await stages.status(args.key, viewer=LOCAL_OWNER_ID)
+    st = await stages.status(args.key, viewer=LOCAL_OWNER_ID)
     out(f"{st['ticket']} · {st['title']}")
     out(f"  giai đoạn: {st['stage']} (lần {st['attempt']}) · {st['status_label']}" + (f" · chờ {', '.join(st['who'])}" if st["who"] else ""))
     for w in st["waivers"]:

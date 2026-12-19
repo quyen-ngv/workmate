@@ -48,6 +48,8 @@ def _stale(states: list[IndexState]) -> str:
     for s in states:
         if s.state == "error":
             notes.append(f"⚠ {s.repo}: chỉ mục lỗi ({s.error})")
+        elif s.updating:
+            notes.append(f"⚠ {s.repo}: chỉ mục ở commit {str(s.indexed_commit)[:10]}, đang cập nhật")
         elif s.state == "stale":
             notes.append(f"⚠ {s.repo}: chỉ mục ở {str(s.indexed_commit)[:10]}, nhánh chính đã tới {str(s.head_commit)[:10]}")
         elif s.level == "text":
@@ -67,7 +69,8 @@ async def repo_list(_args: dict[str, Any], ctx: ToolCtx) -> str:
         return NOT_INDEXED
     lines = []
     for s in await office.codeintel.ensure(repos):
-        lines.append(f"- {s.repo}: {s.state}, mức {s.level}, {s.files} file, {s.symbols} ký hiệu, {s.edges} cạnh, commit {str(s.indexed_commit)[:10]}")
+        lines.append(f"- {s.repo}: {s.state}{' (đang cập nhật)' if s.updating else ''}, mức {s.level}, {s.files} file, {s.symbols} ký hiệu, {s.edges} cạnh, "
+                     f"commit {str(s.indexed_commit)[:10]}")  # fmt: skip
     return "\n".join(lines)
 
 
@@ -92,21 +95,23 @@ async def code_outline(args: dict[str, Any], ctx: ToolCtx) -> str:
         outline = ctx.office.codeintel.query.outline(repo.slug, path)
         if outline is None:
             continue
+        stale = _stale(await ctx.office.codeintel.status([repo]))
         if not outline.symbols:
-            return f"{repo.slug}:{outline.path} ({outline.lines} dòng, {outline.lang or 'không rõ ngôn ngữ'}): không có ký hiệu nào. Dùng code_read để đọc."
+            return f"{repo.slug}:{outline.path} ({outline.lines} dòng, {outline.lang or 'không rõ ngôn ngữ'}): không có ký hiệu nào. Dùng code_read để đọc." + stale
         depth = {s.qualified: s.qualified.count(".") for s in outline.symbols}
         base = min(depth.values())
         lines = [f"{'  ' * min(depth[s.qualified] - base, 4)}{s.start}-{s.end}  [{s.kind}] {s.signature or s.name}" + (f"  — {s.doc}" if s.doc else "") for s in outline.symbols]
-        return f"{repo.slug}:{outline.path} · {outline.lines} dòng · commit {outline.commit[:10]}\n" + "\n".join(lines)
+        return f"{repo.slug}:{outline.path} · {outline.lines} dòng · commit {outline.commit[:10]}\n" + "\n".join(lines) + stale
     raise ToolError(f"Không có file {path} trong chỉ mục. Kiểm tra đường dẫn bằng code_search.")
 
 
 async def code_symbol(args: dict[str, Any], ctx: ToolCtx) -> str:
     repos = await _repos(ctx, args.get("repo"))
     found = ctx.office.codeintel.query.symbol(_need(args, "name", "symbol"), [r.slug for r in repos], limit=min(int(args.get("limit") or 8), 20))
+    stale = _stale(await ctx.office.codeintel.status(repos))
     if not found:
-        return "Không có ký hiệu nào tên như vậy. Thử code_search."
-    return "\n".join(f"- [{s.kind}] {s.qualified}\n  {s.signature}\n  Nguồn: {s.cite}" + (f"\n  {s.doc}" if s.doc else "") for s in found)
+        return "Không có ký hiệu nào tên như vậy. Thử code_search." + stale
+    return "\n".join(f"- [{s.kind}] {s.qualified}\n  {s.signature}\n  Nguồn: {s.cite}" + (f"\n  {s.doc}" if s.doc else "") for s in found) + stale
 
 
 def _graph_lines(graph: Subgraph, *, root_ids: set[int]) -> list[str]:
@@ -125,13 +130,15 @@ async def code_refs(args: dict[str, Any], ctx: ToolCtx) -> str:
     if direction not in ("callers", "callees"):
         raise ToolError("direction là 'callers' (ai gọi nó) hoặc 'callees' (nó gọi ai)")
     matched, graph = ctx.office.codeintel.query.references(_need(args, "symbol", "name"), [r.slug for r in repos], direction=direction, depth=min(int(args.get("depth") or 1), 3))
+    stale = _stale(await ctx.office.codeintel.status(repos))
     if not matched:
-        return "Không có ký hiệu nào tên như vậy. Thử code_symbol hoặc code_search."
+        return "Không có ký hiệu nào tên như vậy. Thử code_symbol hoặc code_search." + stale
     head = "Khớp: " + ", ".join(s.qualified for s in matched)
     lines = _graph_lines(graph, root_ids={s.id for s in matched})
     if not lines:
-        return f"{head}\nKhông thấy {'ai gọi' if direction == 'callers' else 'lời gọi nào tới mã trong repo'}. Lời gọi qua biến không rõ kiểu có thể không được nhận ra: kiểm lại bằng code_search."
-    return f"{head}\n" + "\n".join(lines) + ("\n(đã cắt bớt)" if graph.truncated else "")
+        none = "ai gọi" if direction == "callers" else "lời gọi nào tới mã trong repo"
+        return f"{head}\nKhông thấy {none}. Lời gọi qua biến không rõ kiểu có thể không được nhận ra: kiểm lại bằng code_search." + stale
+    return f"{head}\n" + "\n".join(lines) + ("\n(đã cắt bớt)" if graph.truncated else "") + stale
 
 
 async def code_read(args: dict[str, Any], ctx: ToolCtx) -> str:
@@ -172,7 +179,7 @@ async def code_impact(args: dict[str, Any], ctx: ToolCtx) -> str:
             out.append(f"{title} ({len(nodes)}):\n" + "\n".join(shown) + ("\n- …" if len(nodes) > 40 else ""))
     if len(out) <= 1 and not impact.callers:
         out.append("Không thấy nơi nào gọi tới. Cạnh gọi được suy từ cú pháp, không có thông tin kiểu: kiểm lại bằng code_search trước khi kết luận không ai dùng.")
-    return "\n\n".join(out)
+    return "\n\n".join(out) + _stale(await ctx.office.codeintel.status(repos))
 
 
 async def code_pack(args: dict[str, Any], ctx: ToolCtx) -> str:
@@ -185,7 +192,8 @@ async def code_pack(args: dict[str, Any], ctx: ToolCtx) -> str:
         out.append(f"## Khung {o.repo}:{o.path} ({o.lines} dòng)\n" + "\n".join(f"{s.start}-{s.end}  [{s.kind}] {s.signature or s.name}" for s in o.symbols))
     for h in pack.items:
         out.append(f"### {h.cite}" + (f"  ({h.symbol})" if h.symbol else "") + f"\n{_numbered(h.text, h.start)}")
-    return f"Gói đọc ~{pack.tokens} token" + (", đã cắt theo ngân sách" if pack.truncated else "") + f" · commit {pack.items[0].commit[:10]}\n\n" + "\n\n".join(out)
+    stale = _stale(await ctx.office.codeintel.status(repos))
+    return f"Gói đọc ~{pack.tokens} token" + (", đã cắt theo ngân sách" if pack.truncated else "") + f" · commit {pack.items[0].commit[:10]}\n\n" + "\n\n".join(out) + stale
 
 
 async def service_map_tool(args: dict[str, Any], ctx: ToolCtx) -> str:

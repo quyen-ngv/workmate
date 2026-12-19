@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,7 +30,10 @@ from mimions.ports.intel import IndexState, Subgraph, cite
 if TYPE_CHECKING:
     from mimions.app import Office
 
+log = logging.getLogger(__name__)
+
 READ_LIMIT_LINES = 400
+HEAD_WAIT_S = 2.0
 READ_LIMIT_BYTES = 256 * 1024
 
 
@@ -55,7 +59,9 @@ class CodeIntelService:
     def __init__(self, office: Office) -> None:
         self.office = office
         self._store: IndexStore | None = None
-        self._lock = asyncio.Lock()  # one indexing pass at a time
+        self._lock = asyncio.Lock()  # one indexing pass at a time; fair: a waiting tool goes before the sweep's next repo
+        self._pending: set[str] = set()  # repos read as they are while a background pass waits to bring them up to date
+        self._tasks: set[asyncio.Task[Any]] = set()
         self.options = IndexOptions()
 
     @property
@@ -124,8 +130,6 @@ class CodeIntelService:
     async def run_forever(self, every_s: float) -> None:
         """Indexing in the background, behind ticket runs: a pass is put off while a run is active, three times at
         most, so a busy office still gets a fresh index."""
-        import logging
-
         waited = 0
         while True:
             await asyncio.sleep(every_s)
@@ -136,7 +140,7 @@ class CodeIntelService:
             try:
                 await self.sweep()
             except Exception:  # a pass that breaks must not stop the next one
-                logging.getLogger(__name__).exception("index sweep failed")
+                log.exception("index sweep failed")
 
     # ---- sources ---------------------------------------------------------------------------------------------
 
@@ -180,25 +184,53 @@ class CodeIntelService:
         states = []
         for repo in repos:
             row = self.store.repo(repo.slug)
-            if row is not None and row["state"] == "ready" and self._lock.locked():
-                # another pass holds the lock (a background sweep of a big repo takes minutes): an AI's code tool
-                # reads the index it has, a little behind, instead of hanging until that pass ends (AO-13, 19/12)
-                states.append(state_of(self.store, repo.slug))
+            ready = row is not None and row["state"] == "ready"
+            if ready and repo.slug in self._pending:
+                states.append(self._state(repo.slug))
                 continue
             head = None
-            if row is not None and row["state"] == "ready" and repo.path is not None:
+            if ready and repo.path is not None:
+                # a plain folder walks every file for its commit: while a pass holds the lock a tool waits for it a little only
+                wait = HEAD_WAIT_S if self._lock.locked() else None
                 try:
-                    head = await asyncio.to_thread(lambda r=repo: local_source(r.path, r.branch).commit())  # type: ignore[arg-type]
-                except SyncError:
+                    head = await asyncio.wait_for(asyncio.to_thread(lambda r=repo: local_source(r.path, r.branch).commit()), wait)  # type: ignore[arg-type]
+                except (SyncError, TimeoutError):
                     head = None
-            if row is not None and row["state"] == "ready" and head is not None and head == row["indexed_commit"]:
-                states.append(state_of(self.store, repo.slug))
+            if ready and head is not None and head == row["indexed_commit"]:  # type: ignore[index]
+                states.append(self._state(repo.slug))
+            elif ready and self._lock.locked():
+                # another pass holds the lock (a background sweep of a big repo takes minutes): an AI's code tool
+                # reads the index it has, a little behind, and the repo is brought up to date behind it (AO-13, 19/12)
+                self._refresh_later(repo)
+                states.append(self._state(repo.slug))
             else:
                 states.append(await self.index(repo))
         return states
 
+    def _refresh_later(self, repo: Repo) -> None:
+        """One background pass per repository, queued on the lock behind the pass that holds it."""
+        if repo.slug in self._pending:
+            return
+        self._pending.add(repo.slug)
+
+        async def run() -> None:
+            try:
+                await self.index(repo)
+            except Exception:  # the next sweep tries again
+                log.exception("background index of %s failed", repo.slug)
+            finally:
+                self._pending.discard(repo.slug)
+
+        task = asyncio.create_task(run())
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    def _state(self, slug: str) -> IndexState:
+        state = state_of(self.store, slug)
+        return state.model_copy(update={"updating": True}) if slug in self._pending else state
+
     async def status(self, repos: list[Repo]) -> list[IndexState]:
-        return [state_of(self.store, r.slug) for r in repos]
+        return [self._state(r.slug) for r in repos]
 
     async def drop(self, slug: str) -> bool:
         """Forget the index of one repository and give its pages back to the disk (VACUUM), never in the middle of a

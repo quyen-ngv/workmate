@@ -1266,6 +1266,7 @@ async function pageTicketChecks(key) {
         <option value="" ${own.test_scope ? "" : "selected"}>Theo cài đặt chung (đang ${office.scope === "all" ? "toàn bộ" : "chỉ test liên quan"})</option>
         <option value="changed" ${own.test_scope === "changed" ? "selected" : ""}>Chỉ test liên quan tới thay đổi</option>
         <option value="all" ${own.test_scope === "all" ? "selected" : ""}>Toàn bộ test</option></select></label>
+      ${flagSel("repo:test", "Chạy test ở bước Làm (repo:test)")}
       ${flagSel("tests_catch_change", "Check mutant (tests_catch_change)")}
       ${flagSel("flaky_rerun", "Check flaky (flaky_rerun, bước PR)")}
     </div>
@@ -1879,7 +1880,7 @@ document.addEventListener("click", (e) => {
   if (ds.saveTicketChecks !== undefined) return act(async () => {
     const pick = (n) => $(`[data-tc="${n}"]`).value;
     const flag = (n) => (pick(n) === "" ? null : pick(n) === "on");
-    await api(`/api/tickets/${ds.saveTicketChecks}/checks`, { method: "POST", body: { test_scope: pick("test_scope") || null, tests_catch_change: flag("tests_catch_change"), flaky_rerun: flag("flaky_rerun") } });
+    await api(`/api/tickets/${ds.saveTicketChecks}/checks`, { method: "POST", body: { test_scope: pick("test_scope") || null, repo_test: flag("repo:test"), tests_catch_change: flag("tests_catch_change"), flaky_rerun: flag("flaky_rerun") } });
     $("#overlay").hidden = true;
     toast("Đã lưu; áp dụng từ vòng kiểm tra kế tiếp của ticket");
     await refresh(ds.saveTicketChecks);

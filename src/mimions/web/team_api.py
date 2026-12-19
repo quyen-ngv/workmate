@@ -691,6 +691,7 @@ class TicketChecksBody(BaseModel):
     """One ticket's own choices; None = follow the office settings."""
 
     test_scope: str | None = None
+    repo_test: bool | None = None  # the check "repo:test"
     tests_catch_change: bool | None = None
     flaky_rerun: bool | None = None
 
@@ -1017,7 +1018,7 @@ def register_setup(app: FastAPI, office: Office) -> None:
             settings.test_scope = body.scope
         off = set(settings.checks_off)
         for check in OPTIONAL:
-            on = getattr(body, check)
+            on = getattr(body, check, None)
             if on is not None:
                 off.discard(check) if on else off.add(check)
         settings.checks_off = sorted(off)
@@ -1037,7 +1038,9 @@ def register_setup(app: FastAPI, office: Office) -> None:
         if body.test_scope is not None and body.test_scope not in ("changed", "all"):
             raise HTTPException(422, "test_scope: changed, all")
         before = await office.tickets.get(key)
-        ticket = await office.tickets.set_check_options(key, clean_options(body.model_dump()))
+        chosen = body.model_dump()
+        chosen["repo:test"] = chosen.pop("repo_test")
+        ticket = await office.tickets.set_check_options(key, clean_options(chosen))
         await office.audit.record("ticket:checks", "changed", target=ticket.key, detail={"from": ticket_options(before), "to": ticket_options(ticket)})
         return {"ticket": ticket.model_dump(), "options": ticket_options(ticket), "office": _tests_setup(office.settings)}
 

@@ -31,6 +31,7 @@ from mimions.domain.dossier import SYNC_SECTION, parse_dossier, render_dossier, 
 from mimions.domain.errors import OfficeError
 from mimions.domain.stage import StageDef, StageRun
 from mimions.domain.work import Project, Ticket
+from mimions.engine.workspace import drop_worktree
 from mimions.proctree import kill_tree
 
 from . import check_errors, external_checks, test_scope
@@ -79,6 +80,9 @@ AC_HEAD = re.compile(r"(?i)^AC[-\s]?\d+[ \t]*(?:\[\w+\][ \t]*)*[:.\-–]?[ \t]*"
 # Same line only: an empty "Cách kiểm:" must not take the text of the next line
 HOW_TO_CHECK = re.compile(r"(?im)\bcách kiểm[ \t]*(?:\*\*)?[ \t]*:[ \t]*(?:\*\*)?[ \t]*(.*)$")
 NO_HANDOFF_LINE = "chưa ghi cách kiểm"
+# tests_catch_change builds its mutant in workspaces_dir/.mutant-<KEY> (AO-19); the office removes any left at start
+MUTANT_PREFIX = ".mutant-"
+MUTANT_TESTS_NAMED = 10  # test files named in the check's summary, the rest counted
 
 
 class CheckResult(BaseModel):
@@ -170,12 +174,20 @@ class CheckRunner:
                 # a check that runs the project's commands takes minutes: say so before, so the activity shows what
                 # the office is doing instead of a finished line and silence (AO-19); the result replaces this line
                 call_id = f"check:{check_id}:{time.time():.0f}"
-                await office.runs.event(run_id, "check_start", {"id": check_id, "n": n, "of": len(check_ids), "call_id": call_id})
+                start = {"id": check_id, "n": n, "of": len(check_ids), "call_id": call_id}
+                last_s = await self._last_seconds(ticket, check_id)
+                await office.runs.event(run_id, "check_start", start if last_s is None else {**start, "last_s": last_s})
             memo_key = await self._memo_key(ctx, check_id) if _runs_code(check_id) and check_id not in NEVER_MEMO else None
             kept = self._memo.get(memo_key) if memo_key else None
             if kept is not None and not not_synced:
-                # the same commit, a clean tree and the same commands: the result cannot differ (AO-25)
-                result = kept.model_copy(update={"summary": f"{kept.summary} (giữ kết quả lần trước: commit {memo_key[2][:8]} không đổi)"})
+                # the same commit, a clean tree and the same commands: the result cannot differ (AO-25). It took no time,
+                # so it carries no seconds: the next estimate comes from a real run (AO-19 BR-2)
+                result = kept.model_copy(
+                    update={
+                        "summary": f"{kept.summary} (giữ kết quả lần trước: commit {memo_key[2][:8]} không đổi)",
+                        "data": {k: v for k, v in kept.data.items() if k != "seconds"},
+                    }
+                )
                 results.append(result)
                 if run_id:
                     await office.runs.event(run_id, "check", {**result.model_dump(), **({"call_id": call_id} if call_id else {})})
@@ -185,10 +197,13 @@ class CheckRunner:
                 # coverage reads the report of the repo:test that did not run, so it would score an old one (SI-37)
                 result = CheckResult(id=check_id, status="skipped", summary=f"{NOT_SYNCED} (xem check main_synced)")
             else:
+                started = time.monotonic()
                 try:
                     result = await self._one(check_id, ctx)
                 except Exception as exc:  # a broken check must never pass silently
                     result = CheckResult(id=check_id, status="failed", summary=f"check crashed: {type(exc).__name__}: {exc}")
+                if _runs_code(check_id):  # the estimate of its next run ("lần trước ~N", AO-19)
+                    result = result.model_copy(update={"data": {**result.data, "seconds": round(time.monotonic() - started, 1)}})
             not_synced = not_synced or (check_id == "main_synced" and result.failed)
             if memo_key and result.status in ("passed", "failed") and memo_key == await self._memo_key(ctx, check_id):
                 self._memo[memo_key] = result
@@ -196,6 +211,16 @@ class CheckRunner:
             if run_id:
                 await office.runs.event(run_id, "check", {**result.model_dump(), **({"call_id": call_id} if call_id else {})})
         return results
+
+    async def _last_seconds(self, ticket: Ticket, check_id: str) -> float | None:
+        """How long the check's last real run took: on this ticket, else on another ticket of its project (AO-19 BR-2)."""
+        row = await self.office.db.fetchone(
+            "SELECT json_extract(c.value, '$.data.seconds') AS seconds FROM stage_runs r JOIN tickets t ON t.id = r.ticket_id, "
+            "json_each(r.checks_json) c WHERE json_extract(c.value, '$.id') = ? AND json_extract(c.value, '$.data.seconds') IS NOT NULL "
+            "AND (r.ticket_id = ? OR t.project_id = ?) ORDER BY r.ticket_id = ? DESC, r.id DESC LIMIT 1",
+            (check_id, ticket.id, ticket.project_id, ticket.id),
+        )
+        return float(row["seconds"]) if row else None
 
     async def _memo_key(self, ctx: CheckContext, check_id: str) -> tuple[Any, ...] | None:
         """(ticket, check, HEAD, what runs) for a clean git workspace; None when the result may not be kept."""
@@ -1332,26 +1357,35 @@ def no_red_reason(handoff: str) -> str | None:
     return None
 
 
-def _restore_head(ws: Path, back: list[str], gone: list[str]) -> list[int]:
-    """Put the mutant's files back at HEAD. Plain blocking git, not awaited: a cancelled check (the run stopped by
-    the watchdog, the office closing) must still leave the ticket's tree at its commit (AO-9, 19/12)."""
-    import subprocess
+async def _make_mutant(scratch: Path, base: str, main: str, code_files: dict[str, str]) -> str:
+    """Put the changed code files of the scratch worktree back to the merge base; why it failed, "" when it did not."""
+    for path, kind in code_files.items():
+        if kind == "A":
+            try:
+                (scratch / path).unlink(missing_ok=True)  # not there at the merge base
+            except OSError as exc:
+                return f"không xoá được {path}: {exc}"
+            continue
+        put, out, _ = await run_argv(["git", "checkout", base, "--", path], scratch, timeout=60)
+        if put != 0:
+            return f"không đặt được {path} về điểm chung với {main}: {out.strip()[-150:]}"
+    return ""
 
-    codes = [0]
-    for argv in ([["git", "checkout", "HEAD", "--", *back]] if back else []) + (
-        [["git", "rm", "-q", "-f", "--ignore-unmatch", "--", *gone]] if gone else []
-    ):
-        try:
-            codes.append(subprocess.run(argv, cwd=ws, capture_output=True, timeout=120, check=False).returncode)
-        except (OSError, subprocess.TimeoutExpired):
-            codes.append(1)
-    return codes
+
+def _ran(plan: test_scope.Plan) -> str:
+    """The test files a run took, for its summary: the names, or the plan's words for the whole suite."""
+    if not plan.tests:
+        return plan.note
+    names = ", ".join(plan.tests[:MUTANT_TESTS_NAMED])
+    more = f" và {len(plan.tests) - MUTANT_TESTS_NAMED} file khác" if len(plan.tests) > MUTANT_TESTS_NAMED else ""
+    return f"{len(plan.tests)} file test: {names}{more}"
 
 
 async def check_tests_catch_change(ctx: CheckContext) -> CheckResult:
-    """One mutant, no library: put the files the branch changed (not the tests) back to the merge base, run the
-    project's test command once, and put the tree back at HEAD whatever happens. A red run proves the tests look at
-    the change; a green run means they pass without it (SELF-9)."""
+    """One mutant, no library: in a scratch worktree at HEAD, put the files the branch changed (not the tests) back to
+    the merge base and run the tests the change needs once. A red run proves the tests look at the change; a green run
+    means they pass without it (SELF-9). The ticket's worktree is never touched: people, the AI and the code index keep
+    reading it while the tests run (AO-19)."""
     cid = "tests_catch_change"
 
     def skip(why: str) -> CheckResult:
@@ -1385,62 +1419,56 @@ async def check_tests_catch_change(ctx: CheckContext) -> CheckResult:
         return skip("diff không có file code ngoài test")
     timeout = float(profile.get("timeouts", {}).get("test", 900)) if isinstance(profile.get("timeouts"), dict) else 900.0
     runner = ctx.office.stages.checks
-    argv_list = (await test_plan(ctx, argv_list)).commands  # chosen at HEAD, before the files go back to the base
+    env = runner._env(ctx)
+    plan = await test_plan(ctx, argv_list)  # chosen in the ticket's worktree: the same commit as the scratch one
+    ran = f" · chạy {_ran(plan)}"
+    scratch = ctx.office.settings.workspaces_dir / f"{MUTANT_PREFIX}{ctx.ticket.key}"
+    await drop_worktree(ws, scratch)  # left over by an office that stopped mid-check
+    scratch.parent.mkdir(parents=True, exist_ok=True)
+    made, out, _ = await run_argv(["git", "worktree", "add", "--detach", str(scratch), head], ws, timeout=120)
+    if made != 0:
+        await drop_worktree(ws, scratch)
+        return CheckResult(id=cid, status="failed", summary=f"không tạo được worktree tạm để thử bỏ phần code thay đổi: {out.strip()[-200:]}")
     outputs: list[str] = []
     code = 0
     problem = ""  # why the mutant could not be made or run: the verdict would be about the wrong tree
     try:
-        for path, kind in code_files.items():
-            if kind == "A":
-                try:
-                    (ws / path).unlink(missing_ok=True)  # not there at the merge base
-                except OSError as exc:
-                    problem = f"không xoá được {path}: {exc}"
-            else:
-                put, out, _ = await run_argv(["git", "checkout", base, "--", path], ws, timeout=60)
-                if put != 0:
-                    problem = f"không đặt được {path} về điểm chung với {main}: {out.strip()[-150:]}"
-            if problem:
+        for argv in command_list(profile, "setup"):  # a fresh worktree has no dependencies yet (BR-1)
+            done, out, secs = await run_argv(argv, scratch, timeout=timeout, env=env)
+            outputs.append(f"$ {' '.join(argv)}\n{out}\n(exit {done}, {secs:.0f}s)")
+            if done != 0:
+                problem = f"lệnh setup `{' '.join(argv)[:80]}` lỗi trong worktree tạm (exit {done})"
                 break
+        problem = problem or await _make_mutant(scratch, base, main, code_files)
         if not problem:
-            for argv in argv_list:
-                code, out, secs = await runner.run_tests(argv, ws, timeout=timeout, env=runner._env(ctx))
+            for argv in plan.commands:
+                code, out, secs = await runner.run_tests(argv, scratch, timeout=timeout, env=env)
                 outputs.append(f"$ {' '.join(argv)}\n{out}\n(exit {code}, {secs:.0f}s)")
                 if code != 0:  # the first command that does not pass decides
                     break
-    except Exception as exc:  # the tree is still put back below, and then checked
+    except Exception as exc:  # the verdict would be about nothing: reported, and the scratch worktree still goes
         problem = f"lệnh test ném lỗi: {type(exc).__name__}: {exc}"
     finally:
-        back = [f for f, k in code_files.items() if k != "D"]
-        gone = [f for f, k in code_files.items() if k == "D"]  # the branch deleted them: absent at HEAD
-        restored = _restore_head(ws, back, gone)
+        await drop_worktree(ws, scratch)
     ref = runner._save(ctx, cid, "\n\n".join(outputs))
-    head_after, clean_after = await git_state(ws)
-    if head_after != head or not clean_after or any(restored):
-        status = (await run_argv(["git", "status", "--porcelain"], ws, timeout=30))[1].strip()
-        return CheckResult(
-            id=cid, status="failed", output_ref=ref, data={"exit": code},
-            summary=f"không trả được cây làm việc về HEAD sau khi thử bỏ phần code thay đổi, còn: {' '.join(status.split())[:200]}. "
-                    "Chạy `git checkout HEAD -- .` rồi xem lại",
-        )  # fmt: skip
     if problem:
-        return CheckResult(id=cid, status="failed", output_ref=ref, summary=f"{problem} (cây đã trả về HEAD)", data={"exit": code})
-    data: dict[str, Any] = {"exit": code, "files": sorted(code_files)[:50]}
+        return CheckResult(id=cid, status="failed", output_ref=ref, summary=problem, data={"exit": code})
+    data: dict[str, Any] = {"exit": code, "files": sorted(code_files)[:50], **plan.data}
     if code in (124, 127):
         what = "hết giờ" if code == 124 else "không chạy được"
-        return CheckResult(id=cid, status="skipped", summary=f"lệnh test {what} (exit {code}) trên code cũ nên không cho kết luận", output_ref=ref, data=data)
+        return CheckResult(id=cid, status="skipped", summary=f"lệnh test {what} (exit {code}) trên code cũ nên không cho kết luận{ran}", output_ref=ref, data=data)
     if code != 0:
         data["note"] = "module mới chưa có ở code cũ thì test đỏ vì lỗi import: tín hiệu yếu hơn"
-        return CheckResult(id=cid, status="passed", summary=f"test đỏ khi bỏ phần code thay đổi (exit {code})", output_ref=ref, data=data)
+        return CheckResult(id=cid, status="passed", summary=f"test đỏ khi bỏ phần code thay đổi (exit {code}){ran}", output_ref=ref, data=data)
     reason = no_red_reason(ctx.docs.get("handoff", ""))
     if reason:
         return CheckResult(
-            id=cid, status="passed", summary=f"⚠️ test vẫn qua khi bỏ phần code thay đổi, handoff miễn: {reason}", output_ref=ref, data={**data, "exempt": reason}
+            id=cid, status="passed", summary=f"⚠️ test vẫn qua khi bỏ phần code thay đổi, handoff miễn: {reason}{ran}", output_ref=ref, data={**data, "exempt": reason}
         )
     return CheckResult(
         id=cid, status="failed", output_ref=ref, data=data,
         summary="test vẫn qua khi bỏ phần code thay đổi: test chưa kiểm phần vừa sửa (thêm assert vào hành vi mới; "
-                "nếu là refactor thuần thì ghi 'không cần test đỏ: <lý do>' vào handoff)",
+                f"nếu là refactor thuần thì ghi 'không cần test đỏ: <lý do>' vào handoff){ran}",
     )  # fmt: skip
 
 

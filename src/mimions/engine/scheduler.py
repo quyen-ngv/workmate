@@ -45,7 +45,7 @@ class Scheduler:
         self._busy: dict[tuple[str, str], str] = {}  # (actor_id, slot) → run_id; slot is "ticket:<id>" or "chat"
         self._direct_busy: dict[str, str] = {}  # run_id → project_id, for projects edited in place
         self.waiting: dict[int, tuple[str, str]] = {}  # ticket_id → (ticket key it waits for, why): same files
-        self._prints: dict[int, tuple[float, set[str]]] = {}  # ticket_id → (read at, files it touches)
+        self._prints: dict[int, tuple[float, tuple[dict[str, overlap.Ranges], dict[str, int]]]] = {}  # ticket_id → (read at, (parts of files it touches, their sizes))
         self._paused_until = 0.0
         self.hold: str | None = None  # why no new run starts now (a restart waits for the runs in progress)
         self._quota_file = office.settings.data_dir / "quota.json"
@@ -214,21 +214,24 @@ class Scheduler:
             other = await office.tickets.get(other_id)
             if not other.stage or not await self._edits_code(other):
                 continue
-            files = overlap.shared(await self._footprint(ticket), await self._footprint(other))
+            mine, size = await self._footprint(ticket)
+            theirs, size2 = await self._footprint(other)
+            files = overlap.clashing(mine, theirs, {**size2, **size})
             if files:
                 shown = ", ".join(files[:3]) + (f" (+{len(files) - 3})" if len(files) > 3 else "")
                 if self.waiting.get(ticket.id, ("", ""))[0] != other.key:
                     log.warning("%s waits for %s: both edit %s", ticket.key, other.key, shown)
-                return other.key, f"chờ {other.key} vì cùng sửa {shown}"
+                return other.key, f"chờ {other.key} vì cùng sửa một đoạn code trong {shown}"
         return None
 
-    async def _footprint(self, ticket: Ticket) -> set[str]:
-        """The files a ticket touches, read again at most every FOOTPRINT_TTL_S (it asks git: not on every tick)."""
-        at, paths = self._prints.get(ticket.id, (0.0, set()))
+    async def _footprint(self, ticket: Ticket) -> tuple[dict[str, overlap.Ranges], dict[str, int]]:
+        """The parts of files a ticket touches and their sizes, read again at most every FOOTPRINT_TTL_S (it asks
+        git: not on every tick)."""
+        at, found = self._prints.get(ticket.id, (0.0, ({}, {})))
         if time.monotonic() - at > FOOTPRINT_TTL_S:
-            paths = await overlap.footprint(self.office, ticket)
-            self._prints[ticket.id] = (time.monotonic(), paths)
-        return paths
+            found = await overlap.footprint_lines(self.office, ticket)
+            self._prints[ticket.id] = (time.monotonic(), found)
+        return found
 
     async def _edits_code(self, ticket: Ticket) -> bool:
         tpl = await self.office.teams.template(ticket)

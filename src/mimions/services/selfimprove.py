@@ -155,8 +155,9 @@ class SelfImproveService:
             (since,),
         )
         names = {r["id"]: f"{r['key'] or r['kind']}{'/' + r['stage'] if r['stage'] else ''} ({r['id']})" for r in runs}
+        people, corrections = await self.corrections(since)
         if not names:
-            return "", 0
+            return people[:DIGEST_LIMIT], corrections
         marks = ",".join("?" * len(names))
         events = await db.fetchall(
             f"SELECT run_id, kind, payload_json FROM run_events WHERE run_id IN ({marks}) "
@@ -199,9 +200,79 @@ class SelfImproveService:
             parts.append("## Check không qua\n" + "\n".join(checks[:12]))
         if deviations:
             parts.append("## Làm khác plan\n" + "\n".join(deviations[:8]))
-        count = len(failed) + sum(len(v) for v in by_tool.values()) + len(health) + len(checks) + len(deviations)
-        text = f"{len(runs)} run kết thúc từ {since}.\n\n" + "\n\n".join(parts)
+        count = len(failed) + sum(len(v) for v in by_tool.values()) + len(health) + len(checks) + len(deviations) + corrections
+        # what people had to correct comes first: it says most plainly where the AI went wrong (AO-33)
+        text = f"{len(runs)} run kết thúc từ {since}.\n\n" + "\n\n".join(([people] if people else []) + parts)
         return (text[:DIGEST_LIMIT] + ("\n…(đã cắt)" if len(text) > DIGEST_LIMIT else "")), count
+
+    async def corrections(self, since: str) -> tuple[str, int]:
+        """What people had to correct since `since` (AO-33): gates sent back and the notes left at a gate, checks waived,
+        statuses forced, directions given mid-work, stages reopened, and runs that cost or lasted far more than usual.
+        Each line names its ticket. Self-improvement tickets are left out."""
+        db = self.office.db
+        own = "ticket_id NOT IN (SELECT ticket_id FROM self_improve)"
+        keys = {r["id"]: r["key"] for r in await db.fetchall("SELECT id, key FROM tickets")}
+
+        def cut(text: Any, limit: int = 240) -> str:
+            return " ".join(str(text or "").split())[:limit]
+
+        rejected, notes = [], []
+        for row in await db.fetchall(
+            f"SELECT ticket_id, payload_json, response_json FROM interactions WHERE kind = 'approve_stage' AND status = 'answered' AND resolved_at >= ? AND {own} "
+            "ORDER BY resolved_at DESC LIMIT 100",
+            (since,),
+        ):
+            answer, card = json.loads(row["response_json"] or "{}"), json.loads(row["payload_json"] or "{}")
+            where = f"{keys.get(row['ticket_id'], '?')}/{card.get('stage') or '?'}"
+            if answer.get("approved") is False:
+                rejected.append(f"- {where}: {cut(answer.get('note')) or '(không ghi lý do)'}")
+            elif cut(answer.get("note")):
+                notes.append(f"- {where}: {cut(answer.get('note'))}")
+        waived, forced = [], []
+        for row in await db.fetchall(
+            f"SELECT ticket_id, action, outcome, detail_json FROM audit_log WHERE action IN ('stage:waive', 'ticket:force_status') AND ts >= ? AND {own} ORDER BY id DESC LIMIT 100",
+            (since,),
+        ):
+            detail = json.loads(row["detail_json"] or "{}")
+            key = keys.get(row["ticket_id"], "?")
+            if row["action"] == "stage:waive" and row["outcome"] == "waived":
+                waived.append(f"- {key}/{detail.get('stage') or '?'}: miễn {detail.get('check') or '?'} — {cut(detail.get('reason'))}")
+            elif row["action"] == "ticket:force_status":
+                forced.append(f"- {key}: {detail.get('from')} → {detail.get('to')} — {cut(detail.get('reason'))}")
+        steers, reopened = [], []
+        for row in await db.fetchall(
+            f"SELECT ticket_id, author_kind, body FROM comments WHERE created_at >= ? AND {own} AND (author_kind = 'steer' OR body LIKE '↩️ Quay lại giai đoạn%') "
+            "ORDER BY id DESC LIMIT 100",
+            (since,),
+        ):
+            line = f"- {keys.get(row['ticket_id'], '?')}: {cut(row['body'], 300)}"
+            (steers if row["author_kind"] == "steer" else reopened).append(line)
+        # runs far above the usual: 3 times the median cost or time of the last 200 ticket runs
+        usual = await db.fetchall(
+            "SELECT cost_usd, (julianday(finished_at) - julianday(started_at)) * 86400 AS seconds FROM runs "
+            "WHERE ticket_id IS NOT NULL AND finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 200"
+        )
+        costs = sorted(float(r["cost_usd"] or 0) for r in usual if float(r["cost_usd"] or 0) > 0)
+        times = sorted(float(r["seconds"] or 0) for r in usual if float(r["seconds"] or 0) > 0)
+        cost_mid = costs[len(costs) // 2] if costs else 0.0
+        time_mid = times[len(times) // 2] if times else 0.0
+        heavy = []
+        for row in await db.fetchall(
+            f"SELECT id, ticket_id, cost_usd, (julianday(finished_at) - julianday(started_at)) * 86400 AS seconds FROM runs "
+            f"WHERE ticket_id IS NOT NULL AND finished_at >= ? AND {own} ORDER BY cost_usd DESC LIMIT 200",
+            (since,),
+        ):
+            cost, seconds = float(row["cost_usd"] or 0), float(row["seconds"] or 0)
+            dear = cost_mid > 0 and cost >= max(3 * cost_mid, 1.0)
+            long = time_mid > 0 and seconds >= max(3 * time_mid, 1800)
+            if dear or long:
+                heavy.append(f"- {keys.get(row['ticket_id'], '?')} ({row['id']}): ${cost:.2f}, {seconds / 60:.0f} phút (thường: ${cost_mid:.2f}, {time_mid / 60:.0f} phút)")
+        groups = [
+            ("Cổng bị người từ chối", rejected, 10), ("Ghi chú của người khi duyệt cổng", notes, 10), ("Người phải chỉ dẫn giữa chừng", steers, 10),
+            ("Stage bị mở lại", reopened, 8), ("Check được miễn", waived, 8), ("Trạng thái bị ép", forced, 8), ("Run tốn hoặc lâu bất thường", heavy, 6),
+        ]  # fmt: skip
+        parts = [f"## {title}\n" + "\n".join(lines[:limit]) for title, lines, limit in groups if lines]
+        return "\n\n".join(parts), sum(len(lines) for _title, lines, _limit in groups)
 
     async def review(self, reason: str, *, manual: bool = False) -> Ticket | None:
         """Open one self-improvement ticket from what went wrong since the last review. None when a limit or a
@@ -410,14 +481,18 @@ def _sha(merge: dict[str, Any]) -> str:
 def _brief(reason: str, digest: str) -> str:
     return f"""Ticket tự cải tiến ({reason}). Code của chính office này (Mimions) nằm trong project của ticket.
 
-Dưới đây là những gì chạy chưa tốt từ lần soi trước, lấy từ log các run (tool call, lệnh, check, cảnh báo của watchdog).
-Xem chi tiết một run bằng tool `run_events` (id run ở trong ngoặc).
+Dưới đây là những gì chạy chưa tốt từ lần soi trước: trước hết là chỗ người phải sửa (cổng bị từ chối, ghi chú khi duyệt,
+chỉ dẫn giữa chừng, stage mở lại, check được miễn, trạng thái bị ép, run tốn bất thường), rồi tới log các run (tool call,
+lệnh, check, cảnh báo của watchdog). Mỗi dòng ghi ticket nó lấy từ đó. Xem chi tiết một run bằng tool `run_events` (id run ở trong ngoặc).
 
 Việc cần làm:
 1. Tìm nguyên nhân gốc trong code. Chọn MỘT cải tiến đáng nhất: sửa lỗi của office, prompt / hướng dẫn cho AI,
    tool trả lỗi khó hiểu, check báo sai… Lỗi do môi trường máy hay do người dùng thì không sửa code.
 2. Sửa gọn, có test cho đúng chỗ đó, toàn bộ test phải qua. Không đụng secrets, config của người dùng, dữ liệu trong ~/.mimions.
-3. Nếu không có gì đáng sửa: gọi `self_improve_skip` với lý do.
+3. Cùng một loại sửa của người lặp lại từ 2 lần (cùng ý trong ghi chú cổng, chỉ dẫn, lý do miễn check): trước hết đề xuất
+   một check hoặc lint tất định bắt được nó (services/checks.py, rule loại check, ruff); thêm một dòng vào prompt / rule
+   hướng dẫn chỉ là lựa chọn sau, và phải nói vì sao không viết được thành check.
+4. Nếu không có gì đáng sửa: gọi `self_improve_skip` với lý do.
 
 Bản merge vào nhánh chính sẽ chạy test lần nữa; office tự khởi động lại trên bản mới, không lên được thì tự quay về bản cũ
 và ticket này quay lại bước build kèm lỗi.

@@ -50,7 +50,7 @@ class Settings(BaseModel):
     # runtime is probed this often, and a person is asked after this long without it.
     network_probe_s: float = 60
     network_wait_max_s: float = 86400
-    network_probe_urls: dict[str, str] = {"Claude": "https://api.anthropic.com", "Kiro": "https://q.us-east-1.amazonaws.com"}
+    network_probe_urls: dict[str, str] = {}  # per runtime, over engine/failures.py DEFAULT_API_URLS
     cost_cap_ticket_usd: float = 0  # a ticket pauses and asks a person once its runs cost this much (0 = no cap)
     cost_cap_stage_usd: float = 0  # the same for one attempt of one stage
     context_window: int = 200_000  # tokens of the model's context, for the fill shown on a run

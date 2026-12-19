@@ -26,6 +26,9 @@ class FailureKind(StrEnum):
 
 RETRIED = {FailureKind.NETWORK, FailureKind.RUNTIME_START}
 
+# The API each runtime calls; settings.network_probe_urls replaces one runtime's address without losing the others.
+DEFAULT_API_URLS = {"Claude": "https://api.anthropic.com", "Kiro": "https://q.us-east-1.amazonaws.com"}
+
 # TLS failures by their own words (Node/OpenSSL), never the bare word "certificate": a test or tool error naming a
 # certificate file is the AI's work, not the network.
 TLS = (
@@ -139,7 +142,7 @@ def api_url(runtime: str, urls: Mapping[str, str], env: Mapping[str, str]) -> st
     ANTHROPIC_BASE_URL when the machine sets one (a company proxy)."""
     if runtime == "Claude" and env.get("ANTHROPIC_BASE_URL"):
         return env["ANTHROPIC_BASE_URL"]
-    return urls[runtime]
+    return urls.get(runtime) or DEFAULT_API_URLS[runtime]
 
 
 def resume_prompt(command: str | None) -> str:

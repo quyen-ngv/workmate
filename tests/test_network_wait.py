@@ -392,3 +392,11 @@ def test_ac4_api_url_of_runtime(runtime_name: str, env: dict[str, Any], expected
     settings = Settings(data_dir="x")
 
     assert failures.api_url(runtime_name, settings.network_probe_urls, env) == expected
+
+
+def test_ac4_api_url_missing_from_settings_falls_back_to_default() -> None:
+    from mimions.engine import failures
+
+    only_kiro = {"Kiro": "https://q.eu-central-1.amazonaws.com"}
+
+    assert failures.api_url("Claude", only_kiro, {}) == CLAUDE_API

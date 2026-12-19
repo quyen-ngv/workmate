@@ -831,13 +831,14 @@ class Executor:
             # Out of retries for the network (AO-36): the ticket waits for the network and runs again by itself.
             result.error = failures.run_error(result.failure_kind, runtime, result.retries, result.error)
             not_before = datetime.now(UTC) + timedelta(seconds=office.settings.network_probe_s)
+            api = failures.api_url(runtime, office.settings.network_probe_urls, os.environ)
             await office.tickets.transition(
                 ticket.id, S.TODO, by="office", run_id=run_id, comment=f"⏳ Chờ mạng, thử lại lúc {not_before.astimezone():%H:%M}. {result.error}"
             )
             await office.wakes.wait_network(
                 actor_id,
                 ticket.id,
-                api=failures.api_url(runtime, office.settings.network_probe_urls, os.environ),
+                api=api,
                 command=result.cut_command,
                 not_before=not_before.isoformat(timespec="seconds"),
             )

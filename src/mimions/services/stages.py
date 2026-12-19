@@ -346,6 +346,9 @@ class StageService:
             "UPDATE stage_runs SET checks_json = ? WHERE id = ?", (json.dumps([r.model_dump() for r in results], ensure_ascii=False), srun.id)
         )
         failed = [r for r in results if r.failed]
+        # one event per call, not per check: the eval counts the rounds a stage took (AO-32)
+        if run_id:
+            await office.runs.event(run_id, "stage_complete", {"stage": stage.id, "failed": [r.id for r in failed]})
         if failed:
             out: dict[str, Any] = {"ok": False, "failed": [r.model_dump() for r in failed], "checks": [r.model_dump() for r in results]}
             asked, refused = await self._request_waivers(ticket, stage, srun, waive or [], failed, run_id=run_id)

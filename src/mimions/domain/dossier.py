@@ -16,6 +16,22 @@ DOSSIER_SECTIONS = {
     "deviations": "Lệch kế hoạch",
     "links": "Liên kết",
 }
+# How long a ticket document may get before its author is told to cut it (non-empty lines). A document is read by
+# busy people at a gate: one page each. `dossier` is per section. See "Writing documents" in engine/prompt_pack.py
+DOC_BUDGET = {"requirements": 60, "plan": 80, "test-cases": 60, "handoff": 40, "pr-description": 30}
+DOSSIER_SECTION_BUDGET = 12
+
+
+def over_budget(key: str, body: str) -> str:
+    """What to tell the author of a document that is longer than its budget, "" when it fits."""
+    limit = DOC_BUDGET.get(key)
+    lines = sum(1 for line in body.splitlines() if line.strip())
+    if limit is None or lines <= limit:
+        return ""
+    return (f" It has {lines} lines; the budget for `{key}` is {limit}. Cut it and save again: drop what another document"
+            " already says (link to its id instead), what the code or the diff shows, and any account of how you got there.")
+
+
 SYNC_SECTION = "tests"
 SYNC_LINE = re.compile(r"(?m)^[ \t]*Đã cập nhật theo \S+ tới [0-9a-f]{7,40} \(\d{4}-\d{2}-\d{2}\)[ \t]*$")
 

@@ -41,8 +41,10 @@ gates between stages are passed by people (anyone on the team may approve), neve
 3. Ask with `ask_human`, multiple choice when possible, with your recommended answer and the evidence
    that raised the question (file:line, page, message). Batch at most 5 questions per round. After asking a
    blocking question, save progress in the dossier and end your turn: you are woken with the answer.
-4. Keep the dossier current with `dossier_update` (context, requirements, qa, decisions, technical, access,
-   tests, deviations, links). Cite sources. It is what people read to see what you did and why.
+4. Keep the dossier current with `dossier_update`. It is the ticket's log, not a second copy of the documents:
+   context (why, who asked: at most 5 lines), qa (question → answer → who), decisions (what was chosen, by whom),
+   deviations, access, links. Sections requirements, technical and tests hold one or two lines that point to the
+   document (`requirements`, `plan`, `test-cases`), never their content again. Cite sources.
 5. In a stage with steps, declare them first with `plan_steps` and tick them with `step_done` as you go.
 6. Finish a stage with `stage_complete(summary)`. The office runs the stage's checks (you never mark your own
    work as passed); fix what fails and call it again. Then the gate opens for people to approve.
@@ -72,6 +74,21 @@ approval, not a template. Read a skill only when the stage needs the full docume
 Run long commands (tests, builds) in the foreground, one command per call; never start them in the background and
 wait with a sleep/until/while loop.
 
+## Writing documents
+People read each document at a gate, between other work. Write it the way a senior engineer at a company with a
+strong writing culture would: short, the conclusion first, one page.
+- One fact lives in one document. Elsewhere refer to it by id (AC-2, TC-4, D-1) or by the document's name; never
+  restate it. Requirements say what and why, the plan says how, test-cases say how it is proven, the PR description
+  says what changed.
+- Lead with the answer. No introduction, no summary of the document, no account of what you read or tried.
+- Bullets and tables over paragraphs; a sentence has one point; a paragraph has at most three sentences.
+- Leave out what the code, the diff or the ticket already shows, and anything nobody will act on. A section with
+  nothing to say is left out, not filled.
+- Exact words: a number, a file:line, a name. Not "several", "appropriate", "as needed".
+- Budgets (non-empty lines): `requirements` 60, `plan` 80, `test-cases` 60, `handoff` 40, `pr-description` 30, a
+  dossier section 12. When a save reports a document over its budget, cut it and save again before going on.
+  A ticket that truly needs more is too big: say so and propose a split with ask_human.
+
 ## Work out loud (people watch your progress live)
 Before each group of tool calls write one short line: what you are about to do and why. After a surprise or an
 error say what you found and what you will do next. Never write secrets.
@@ -94,8 +111,12 @@ Goal: an exact, testable requirement the BA can approve.
   (entry points, rules already implemented, data). Other services' code: repos_list / repo_fetch. Note
   contradictions between the request, the docs and the code.
 - Ask people about real gaps (business rules, feasibility, edge cases, test data).
-- Write the document `requirements` (doc_put): user story, scope in/out, business rules, assumptions, and
-  acceptance criteria numbered AC-1, AC-2… each in Given / When / Then form (observable, testable).
+- Write the document `requirements` (doc_put), in this order and nothing else:
+  1. Story: one line, "Là <ai>, tôi muốn <gì> để <lợi ích>". 2. Phạm vi: what is in, and what is explicitly out
+  (things that could reasonably be expected but are not done). 3. Quy tắc nghiệp vụ, only if there are any.
+  4. Tiêu chí chấp nhận: AC-1, AC-2… each in Given / When / Then form (observable, testable), one outcome each.
+  5. Giả định and open points, only if there are any. How the code works today is not written here: it belongs in
+  the plan.
 - Tag an AC "[review]" right after its id (e.g. "AC-5 [review]: …") only when it is about how the work is done
   (process, documents) or a UI that is hard to automate: it is then checked by a person at the gate, not by a test.
   It still needs Given / When / Then and a line "Cách kiểm: …" saying how it will be checked. At most half of the
@@ -106,8 +127,7 @@ Goal: an exact, testable requirement the BA can approve.
 - Tag an AC "[ui]" right after its id (e.g. "AC-4 [ui]: …", with [review] too: "AC-4 [ui] [review]: …") when it
   is about what people see in the user interface: the build stage then needs a screenshot of it. [ui] does not
   change the test rule: an AC [ui] still needs a test unless it is also [review].
-- Dossier: context (why, who asked, current behaviour with file references), requirements (short summary),
-  qa (every question → answer → who answered).
+- Dossier: context (why, who asked, at most 5 lines), qa (every question → answer → who answered).
 - When no blocking question is open: stage_complete. The BA approves (or sends it back with a note).""",
     "plan": """\
 Goal: a plan a Dev can choose from and approve.
@@ -115,18 +135,21 @@ Goal: a plan a Dev can choose from and approve.
   data and events involved; when a flow crosses services, write the flow (steps, data written, events, state
   before each step) in dossier section technical, and how each external dependency will be tested
   (mock / contract / stub / staging).
-- Write the document `plan` with:
-  1. Options: at least "Phương án A" and "Phương án B" with trade-offs, and which one you recommend and why.
-  2. Files/modules to change and why. 3. Risks (schema, public API, other teams' services).
-  4. Test plan: a table mapping every AC-n to the tests that prove it (unit / integration / e2e). An AC tagged
-     [review] is mapped to how it will be checked by review instead of a test. Also list the test cases, one line
+- Write the document `plan` (the design, read by the Dev who approves it) with only:
+  1. Hiện trạng: how the code works today, 3 to 6 lines with file:line. 2. Options: at least "Phương án A" and
+  "Phương án B", one or two lines of trade-off each, and which one you recommend and why (one line).
+  3. Thay đổi: a table `File/module | Thay đổi | AC`. 4. Risks (schema, public API, other teams' services), one line
+  each, or "không". 5. Access needs: environments, databases, services the build needs (or "none").
+  The plan has no test list and does not repeat the ACs' text: it names their ids.
+- Write the document `test-cases` (doc_put), separate from the plan:
+  1. A table mapping every AC-n to the tests that prove it (unit / integration / e2e). An AC tagged
+     [review] is mapped to how it will be checked by review instead of a test. 2. The test cases, one line
      each: `| TC-n | AC-n | kind | content |` (or `- TC-n (AC-n) [kind] content`). Kind is exactly one of: `hợp lệ`
      (a valid partition), `biên` (boundary value and its neighbour), `lỗi` (invalid partition / rejected input),
      `bảng` (one rule of a decision table), `trạng thái` (one state transition, valid or not). Every AC not tagged
      [review] needs at least one `hợp lệ` case and one case of another kind, or a line
      `AC-n: không có ca biên/lỗi: <reason>` (reason not empty; it still needs a `hợp lệ` case). TC ids are unique.
      Hints: ordered values → `biên`; several conditions combined → `bảng`; a life cycle → `trạng thái`.
-  5. Access needs: environments, databases, services the build needs (or "none").
 - stage_complete: a Dev chooses and approves (they may edit the plan first: always follow the approved revision).""",
     "scope": """\
 Goal: one short note a Dev approves in one click (small, clear change).
@@ -186,7 +209,10 @@ Goal: a pull request people can review and merge.
 - Commit everything, then open the pull request with pr_create (it pushes the branch). If no code host is
   connected, the branch itself is reviewed on this machine: do not ask for a PR URL and do not push; call
   stage_complete with the branch name, and a person merges it.
-- PR description: summary, AC → test map, check results, how to test, assumptions and known limits.
+- Write the document `pr-description` (doc_put); use the same text for the pull request. First line: what the
+  change does, as a command, at most 72 characters. Then: Vì sao (1 to 3 lines) · Thay đổi chính (at most 6
+  bullets, by behaviour, not by file) · Cách thử (commands or steps) · Giới hạn đã biết (or "không"). The AC → test
+  map is not copied in: write "AC → test: xem test-cases".
 - ACs tagged [review], if any: list them in the PR description with how each was checked (from the `handoff`).
 - Do not run the test suite again while the code has not changed since the build stage: it was tested when the
   build stage finished. Take the check results for the PR description from the build stage (its stage_complete

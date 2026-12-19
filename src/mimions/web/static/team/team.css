@@ -283,6 +283,7 @@ code, pre { font-family: var(--mono); font-size: var(--fs-sm); }
 .empty { color: var(--faint); padding: var(--gap-5); text-align: center; margin: auto; }
 
 /* ---- side panel ------------------------------------------------------------------------------- */
+.doc-tabs { display: flex; flex-wrap: wrap; gap: 2px; padding-bottom: var(--gap-2); margin-bottom: var(--gap-2); border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg); z-index: 1; }
 .side-tabs { display: flex; gap: 2px; padding: var(--gap-2); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .side-body { flex: 1; min-height: 0; overflow: auto; padding: var(--gap-2) var(--gap-3); }
 .file { display: flex; gap: var(--gap-2); font-family: var(--mono); font-size: var(--fs-sm); padding: 2px 0; }

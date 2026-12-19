@@ -19,6 +19,7 @@ const state = {
   open: JSON.parse(localStorage.getItem("ao.open") || "[]"),
   focus: localStorage.getItem("ao.focus") || null,
   split: localStorage.getItem("ao.split") === "1",
+  docTab: {},  // ticket key → the document shown in the Dossier pane
   chat: { conv: null, ai: null, messages: [], pending: [], thinking: false },  // the start chat with the office AI
   side: localStorage.getItem("ao.side") || "files",
   details: {}, // key → {ticket, stage, detail}
@@ -1103,10 +1104,13 @@ async function renderSide() {
       }
     } else if (state.side === "dossier") {
       const docs = state.details[key]?.detail.documents || [];
-      const order = ["dossier", "requirements", "plan", "handoff", "report", "document", "kb-draft"];
-      docs.sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
-      body.innerHTML = docs.map((d) => `<div class="doc"><h2>${esc(d.key)} <span class="chip">bản ${d.revision}${d.approved_revision ? ` · duyệt bản ${d.approved_revision}` : ""}</span>
-        <button class="btn small" data-doc-open="${esc(d.key)}" data-doc-key="${esc(key)}" title="Đọc rộng hơn">⤢</button></h2>${md(d.body, { key })}</div>`).join("<hr>") || `<div class="empty">Chưa có tài liệu.</div>`;
+      // one document at a time, in the order people read them; the dossier (the ticket's log) comes last
+      const rank = (k) => { const i = DOC_ORDER.indexOf(k); return i < 0 ? DOC_ORDER.length : i; };
+      docs.sort((a, b) => rank(a.key) - rank(b.key));
+      const shown = docs.find((d) => d.key === state.docTab[key]) || docs[0];
+      const tabs = docs.map((d) => `<button class="toggle ${d === shown ? "on" : ""}" data-doc-tab="${esc(d.key)}" data-doc-key="${esc(key)}">${esc(DOC_TITLE[d.key] || d.key)}</button>`).join("");
+      body.innerHTML = shown ? `<div class="doc-tabs">${tabs}</div><div class="doc"><h2>${esc(DOC_TITLE[shown.key] || shown.key)} <span class="chip">bản ${shown.revision}${shown.approved_revision ? ` · duyệt bản ${shown.approved_revision}` : ""}</span>
+        <button class="btn small" data-doc-open="${esc(shown.key)}" data-doc-key="${esc(key)}" title="Đọc rộng hơn">⤢</button></h2>${md(shown.body, { key })}</div>` : `<div class="empty">Chưa có tài liệu.</div>`;
     } else if (state.side === "sources") {
       const list = await api(`/api/tickets/${key}/sources`);
       body.innerHTML = list.map((s) => sourceRow(key, s)).join("") || `<div class="empty">Ticket không nhắc nguồn nào.</div>`;
@@ -1124,6 +1128,10 @@ async function renderSide() {
     body.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
   }
 }
+
+// The ticket's documents as tabs of the Dossier pane, in reading order
+const DOC_ORDER = ["requirements", "plan", "test-cases", "handoff", "pr-description", "report", "document", "kb-draft", "dossier"];
+const DOC_TITLE = { requirements: "Yêu cầu", plan: "Thiết kế", "test-cases": "Test case", handoff: "Bàn giao", "pr-description": "PR", "kb-draft": "Kiến thức", dossier: "Nhật ký" };
 
 const SOURCE_KIND = { ticket: "ticket", jira: "Jira", file: "file", url: "URL", comment: "comment" };
 
@@ -1881,6 +1889,7 @@ document.addEventListener("click", (e) => {
     if (!confirm(`Merge nhánh của ${key} vào ${ds.merge}? Office chạy test trên kết quả merge; test lỗi hoặc xung đột thì ${ds.merge} giữ nguyên.`)) return;
     return act(async () => { await api(`/api/tickets/${key}/merge/start`, { method: "POST" }); toast("Đang merge, kết quả sẽ hiện ở timeline"); await refresh(key); });
   }
+  if (ds.docTab !== undefined) { state.docTab[ds.docKey] = ds.docTab; return renderSide(); }
   if (ds.reopen !== undefined && key) { pageReopen(key); return; }
   if (ds.ticketChecks !== undefined && key) return act(() => pageTicketChecks(key));
   if (ds.saveTicketChecks !== undefined) return act(async () => {

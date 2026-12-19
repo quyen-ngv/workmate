@@ -639,12 +639,18 @@ async def check_plan_ac(ctx: CheckContext) -> CheckResult:
     return CheckResult(id="plan_ac", status="passed", summary=f"{len(acs)} AC", data={"acs": acs})
 
 
+def _plan_and_cases(ctx: CheckContext) -> str:
+    """The plan with the ticket's `test-cases` document: the AC → test map and the cases live there since the
+    documents were split; older tickets have them inside the plan."""
+    return ctx.docs.get("plan", "") + "\n" + ctx.docs.get("test-cases", "")
+
+
 async def check_plan_has_ac_map(ctx: CheckContext) -> CheckResult:
     requirements = ctx.docs.get("requirements", "")
     acs = list(ac_blocks(requirements))
     if not acs:
         return CheckResult(id="plan_has_ac_map", status="skipped", summary="requirements không có AC đánh số")
-    plan = ctx.docs.get("plan", "")
+    plan = _plan_and_cases(ctx)
     tagged = review_ids(requirements)
     review = [a for a in acs if a in tagged]
     missing = [a for a in acs if not re.search(rf"\bAC[-\s]?{a.split('-')[1]}\b", plan, re.IGNORECASE)]
@@ -705,7 +711,7 @@ async def check_test_design(ctx: CheckContext) -> CheckResult:
     needed = [a for a in acs if a not in tagged]
     if not needed:
         return CheckResult(id="test_design", status="skipped", summary="requirements không có AC đánh số cần ca kiểm" if not acs else "mọi AC đều kiểm bằng review")
-    cases, unmapped, unclassified, exempt = read_test_plan(ctx.docs.get("plan", ""))
+    cases, unmapped, unclassified, exempt = read_test_plan(_plan_and_cases(ctx))
     ids = [c["id"] for c in cases]
     duplicates = list(dict.fromkeys(i for i in ids if ids.count(i) > 1))
     unknown = list(dict.fromkeys(c["ac"] for c in cases if c["ac"] not in acs))

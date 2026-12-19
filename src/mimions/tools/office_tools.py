@@ -9,6 +9,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from mimions.domain.dossier import over_budget
 from mimions.domain.errors import OfficeError
 from mimions.domain.run import WakeSource
 from mimions.domain.work import InteractionKind, Priority, ProjectAccess, TicketStatus
@@ -307,7 +308,7 @@ async def doc_put(args: dict[str, Any], ctx: ToolCtx) -> str:
     except OfficeError as exc:
         raise ToolError(str(exc)) from exc
     await ctx.office.docs.on_saved(await ctx.office.tickets.get(ticket_id), doc.key)  # what this revision is written from
-    return f"Saved '{doc.key}' revision {doc.revision}."
+    return f"Saved '{doc.key}' revision {doc.revision}." + over_budget(doc.key, doc.body)
 
 
 async def ask_user(args: dict[str, Any], ctx: ToolCtx) -> str:

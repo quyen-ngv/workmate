@@ -8,7 +8,7 @@ import json
 import re
 from typing import Any
 
-from mimions.domain.dossier import DOSSIER_SECTIONS, SYNC_SECTION, keep_sync_line, parse_dossier, render_dossier
+from mimions.domain.dossier import DOSSIER_SECTION_BUDGET, DOSSIER_SECTIONS, SYNC_SECTION, keep_sync_line, parse_dossier, render_dossier
 from mimions.domain.errors import OfficeError
 from mimions.domain.work import InteractionKind
 
@@ -180,7 +180,10 @@ async def dossier_update(args: dict[str, Any], ctx: ToolCtx) -> str:
             )
         except OfficeError:
             continue
-        return f"Dossier section '{section}' saved (revision {saved.revision})."
+        lines = sum(1 for line in body.splitlines() if line.strip())
+        long = (f" It has {lines} lines; a dossier section holds at most {DOSSIER_SECTION_BUDGET}. Cut it: the dossier is"
+                " a log that points to the documents, it does not repeat them.") if lines > DOSSIER_SECTION_BUDGET else ""
+        return f"Dossier section '{section}' saved (revision {saved.revision})." + long
     raise ToolError("The dossier keeps changing; read it again and retry.")
 
 

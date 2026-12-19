@@ -106,10 +106,13 @@ class PullRequestWatcher:
         srun = await office.stages.current_run(ticket)
         if srun is None or srun.stage != "pr":
             return None
+        row = await office.db.fetchone("SELECT ci_json FROM stage_runs WHERE id = ?", (srun.id,))
+        before = row["ci_json"] if row else "{}"
+        seen = json.loads(before or "{}")
         checks = await host.ci(repo, head)
         status = ci.summarize([c["state"] for c in checks])
         red = [c for c in checks if c["state"] == "failed"]
-        step = ci.next_step(srun.ci, head, status)
+        step = ci.next_step(seen, head, status)
         errors = ""
         if step != ci.NOTHING:
             for check in red:
@@ -117,9 +120,16 @@ class PullRequestWatcher:
                 check["errors"] = office.redact(await host.ci_errors(repo, check))
                 check["description"] = office.redact(check.get("description") or "")
             errors = render_ci(red)
-        state = ci.record(srun.ci, head, status, [c["name"] for c in red], step, at=utcnow())
-        if state != srun.ci:
-            await office.db.execute("UPDATE stage_runs SET ci_json = ? WHERE id = ?", (json.dumps(state, ensure_ascii=False), srun.id))
+        state = ci.record(seen, head, status, [c["name"] for c in red], step, at=utcnow())
+        if state != seen:
+            # written only over the state this pass read: another poll (a webhook) or a person's answer that came in
+            # while the code host was asked wins, and this pass neither wakes nor writes; the next one looks again
+            cur = await office.db.execute(
+                "UPDATE stage_runs SET ci_json = ? WHERE id = ? AND ci_json = ?", (json.dumps(state, ensure_ascii=False), srun.id, before)
+            )
+            if cur.rowcount != 1:
+                log.info("CI of %s changed meanwhile: this pass is dropped", ticket.key)
+                return None
             office.bus.publish("ticket.stage", ticket_id=ticket.id, stage=ticket.stage)
         if step == ci.WAKE:
             return await self._wake(ticket, srun, head, red, errors, len(state["rounds"]))

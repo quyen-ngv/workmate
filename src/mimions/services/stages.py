@@ -1032,7 +1032,10 @@ class StageService:
         name = await office.teams.name_of(by)
         resolved = await office.interactions.resolve(item.id, {"approved": approved, "note": note, "by_name": name, "at": utcnow()}, by=by)
         commit = str(item.payload.get("commit") or "")
-        state = ci.give_round(srun.ci, commit, at=utcnow()) if approved else ci.take_over(srun.ci)
+        # read again right before the write: a poll may have kept a newer head commit since current_run
+        row = await office.db.fetchone("SELECT ci_json FROM stage_runs WHERE id = ?", (srun.id,))
+        latest = json.loads(row["ci_json"] or "{}") if row else {}
+        state = ci.give_round(latest, commit, at=utcnow()) if approved else ci.take_over(latest)
         await office.db.execute("UPDATE stage_runs SET ci_json = ? WHERE id = ?", (json.dumps(state, ensure_ascii=False), srun.id))
         await office.audit.record(
             "stage:ci", "more" if approved else "taken", ticket_id=ticket.id, target=ticket.key, detail={"by": by, "by_name": name, "commit": commit, "note": note}

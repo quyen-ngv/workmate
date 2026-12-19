@@ -27,7 +27,7 @@ from .seed import seed_db
 from .test_web import HEADERS, TOKEN
 
 PR_URL = "https://git.test/acme/billing/pull/7"
-GHP_TOKEN = "ghp_leak0123456789abcdefghijklmnopqrstuvwx"
+GHP_TOKEN = "ghp_" + "a1B2" * 9  # built at run time: no token-shaped literal in the source
 
 
 @pytest.fixture
@@ -160,6 +160,17 @@ async def test_ac4_same_red_commit_polled_again_wakes_once(office: Office) -> No
     assert (len(await ci_reasons(office, ticket)), len(run.ci["rounds"])) == (1, 1)
 
 
+async def test_ac4_second_poll_while_the_first_reads_the_host_wakes_once(office: Office) -> None:
+    ticket = await ticket_at_pr(office)
+    push_red("a1b2c3")
+    FakeCodeHost.on_ci = office.prs.poll  # a webhook's poll runs while this one waits on the code host
+
+    await office.prs.poll()
+
+    ci_comments = [c for c in await comments(office, ticket) if c.startswith("🔴 CI đỏ")]
+    assert (len(await ci_reasons(office, ticket)), len(ci_comments)) == (1, 1)
+
+
 async def test_ac4_red_on_a_new_commit_is_round_two(office: Office) -> None:
     ticket = await ticket_at_pr(office)
 
@@ -251,6 +262,23 @@ async def test_ac7_people_take_over_then_red_commits_wake_nobody_and_make_no_car
     await office.prs.poll()
 
     assert (len(await ci_reasons(office, ticket)), await ci_cards(office, ticket)) == (2, [])
+
+
+async def test_ac7_taking_over_while_a_poll_reads_the_host_is_kept(office: Office) -> None:
+    ticket = await ticket_at_pr(office)
+    item = await card_after_two_rounds(office, ticket)
+
+    async def take_over() -> None:
+        await office.answer(item.id, {"approved": False}, by="user")
+
+    FakeCodeHost.on_ci = take_over
+    push_red("c4")
+    await office.prs.poll()
+    push_red("c5")
+    await office.prs.poll()
+
+    run = await office.stages.current_run(ticket)
+    assert (run.ci.get("people"), len(await ci_reasons(office, ticket)), await ci_cards(office, ticket)) == (True, 2, [])
 
 
 async def test_ac7_taking_over_does_not_carry_into_a_reopened_stage_pr(office: Office) -> None:

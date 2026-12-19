@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Awaitable, Callable
 from typing import Any, ClassVar
 
 from pydantic import BaseModel
@@ -57,6 +58,7 @@ class FakeCodeHost(_Base):
     checks: ClassVar[dict[str, list[CiCheck]]] = {}  # commit → its CI checks
     errors: ClassVar[dict[str, str]] = {}  # check name → what `ci_errors` tells
     ci_failure: ClassVar[ConnectorError | None] = None  # raised by `ci_checks` when set
+    on_ci: ClassVar[Callable[[], Awaitable[Any]] | None] = None  # awaited once inside `ci_checks`: what happens meanwhile
 
     def parse_pr_url(self, url: str) -> tuple[RepoRef, int] | None:
         m = re.match(r"^https://git\.test/([\w-]+/[\w-]+)/pull/(\d+)", url)
@@ -73,6 +75,9 @@ class FakeCodeHost(_Base):
     async def ci_checks(self, repo: RepoRef, commit: str) -> list[CiCheck]:
         if FakeCodeHost.ci_failure is not None:
             raise FakeCodeHost.ci_failure
+        meanwhile, FakeCodeHost.on_ci = FakeCodeHost.on_ci, None
+        if meanwhile is not None:
+            await meanwhile()
         return list(FakeCodeHost.checks.get(commit, []))
 
     async def ci_errors(self, repo: RepoRef, check: CiCheck) -> str:
@@ -141,7 +146,7 @@ def install() -> None:
     for name, cls in FAKES.items():
         registry.register(name, cls)
     FakeCodeHost.created, FakeCodeHost.state, FakeCodeHost.comments, FakeCodeHost.replies = [], "open", [], []
-    FakeCodeHost.head, FakeCodeHost.checks, FakeCodeHost.errors, FakeCodeHost.ci_failure = "", {}, {}, None
+    FakeCodeHost.head, FakeCodeHost.checks, FakeCodeHost.errors, FakeCodeHost.ci_failure, FakeCodeHost.on_ci = "", {}, {}, None, None
     FakeTracker.issues, FakeTracker.searches, FakeTracker.comments = {}, [], []
     FakeWiki.published = []
 

@@ -1,0 +1,10 @@
+{
+  "_source": "kiro-cli 2.37.0, engine v3, captured by spikes/p7_capture.py; path anonymised",
+  "sessionId": "sess_fixture",
+  "toolCall": {"toolCallId": "run_command_tooluse_x", "status": "pending", "title": "echo ok"},
+  "options": [
+    {"optionId": "accept", "name": "Allow", "kind": "allow_once"},
+    {"optionId": "reject", "name": "Deny", "kind": "reject_once"}
+  ],
+  "_meta": {"kiro": {"toolId": "run_command", "command": "echo ok", "consent": {"capability": "shell", "resource": "echo ok", "askType": "implicit", "persistableConsent": false, "workspaceRoot": "C:\\ws\\proj"}, "consentRound": 1}}
+}

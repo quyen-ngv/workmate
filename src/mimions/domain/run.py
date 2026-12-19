@@ -116,3 +116,4 @@ class TurnResult(BaseModel):
     failure_kind: str | None = None  # engine/failures.py FailureKind, set by the executor on an ERROR turn
     retries: int = 0  # automatic retries the executor made before this result
     structured: dict[str, Any] | None = None  # the answer matching TurnSpec.output_schema, when the runtime supports it
+    context_tokens: int = 0  # the size of the context at the last answer of the turn (input + cache), 0 when unknown

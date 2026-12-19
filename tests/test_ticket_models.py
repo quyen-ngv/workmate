@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 import httpx
 import pytest
@@ -321,3 +323,13 @@ async def test_ac3_ticket_change_is_audited(office, client) -> None:
     await client.post(f"/api/tickets/{ticket.key}/models", json={"model": "opus"})
     row = await office.db.fetchone("SELECT detail_json FROM audit_log WHERE action = 'ticket:models'")
     assert row is not None and json.loads(row["detail_json"]) == {"from": {"model": "sonnet"}, "to": {"model": "opus"}}
+
+
+# ---- AC-12: every criterion has a test ----------------------------------------------------------------------------
+
+
+def test_ac12_each_criterion_from_ac1_to_ac11_has_a_test() -> None:
+    names = " ".join(name for name in globals() if name.startswith("test_"))
+    js_names = (Path(__file__).parent / "test_static_js.py").read_text(encoding="utf-8")
+    missing = [ac for ac in range(1, 12) if not re.search(rf"_ac{ac}_", f"{names} {js_names}")]
+    assert missing == []

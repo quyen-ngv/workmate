@@ -17,9 +17,10 @@ from pydantic import BaseModel, Field
 from mimions.app import Office
 from mimions.domain.errors import NotFound, OfficeError
 from mimions.domain.queue import order_board
-from mimions.domain.stage import TEMPLATE_TITLES, default_templates
+from mimions.domain.stage import TEMPLATE_TITLES, default_templates, stage_marks
 from mimions.domain.team import LOCAL_OWNER_ID, MCP_DEFAULT_ALLOWED, TeamSettings
 from mimions.domain.work import TicketStatus
+from mimions.engine.activity import doing
 from mimions.runtimes import kiro_acp
 from mimions.runtimes.kiro_acp import KiroAcpRuntime
 from mimions.services.docflow import pack_templates
@@ -273,7 +274,12 @@ def register(app: FastAPI, office: Office) -> None:
             ticket = await office.tickets.get(row["id"])
             st = await office.stages.status(ticket, viewer=viewer, queue=queue)
             last = await office.runs.last_activity(st["run_id"]) if st["run_id"] else None
-            items.append({**st, "id": ticket.id, "team_id": ticket.team_id, "updated_at": ticket.updated_at, "activity": last})
+            # what it does in a few words and the tool it waits for (AO-16): the sidebar never shows a raw pattern
+            waiting = office.runs.activity.waiting(st["run_id"]) if st["run_id"] else None
+            items.append({
+                **st, "id": ticket.id, "team_id": ticket.team_id, "updated_at": ticket.updated_at, "activity": last, "waiting": waiting,
+                "doing": doing(last, st["steps"]) if st["run_id"] else None,
+            })  # fmt: skip
         backlog_count, backlog = await office.proposals.backlog()
         return {
             "tickets": order_board(items, queue),
@@ -331,12 +337,14 @@ def register(app: FastAPI, office: Office) -> None:
         for s in shape["stages"]:
             s["title"] = s["title"] or stage_title(s["id"])  # the reopen sheet shows names, sends ids
         viewer = await acting_user(request, office)
+        runs = await office.stages.runs(ticket.id)
         return {
             "status": await office.stages.status(ticket, viewer=viewer),
             "viewer": viewer,
             "cards": await card_rights(ticket, viewer),
             "template": shape,
-            "stage_runs": [r.model_dump() for r in await office.stages.runs(ticket.id)],
+            "marks": stage_marks([s.id for s in template.stages], ticket, runs),
+            "stage_runs": [r.model_dump() for r in runs],
             "review": await office.stages.last_review(ticket.id),
             "review_acs": await office.stages.review_acs(ticket.id),
             "ui_evidence": await office.stages.ui_evidence(ticket.id),
@@ -720,6 +728,7 @@ class TestsBody(BaseModel):
     tests_catch_change: bool | None = None
     flaky_rerun: bool | None = None
     merge_test: bool | None = None  # the test run on the merge result
+    round_limit: int | None = None  # failed stage_complete rounds before a person is called; 0 = no limit
 
 
 class TicketChecksBody(BaseModel):
@@ -730,6 +739,7 @@ class TicketChecksBody(BaseModel):
     tests_catch_change: bool | None = None
     flaky_rerun: bool | None = None
     merge_test: bool | None = None
+    round_limit: int | None = None
     cost_cap_usd: float | None = None  # this ticket's own cost cap (0 = no cap); None = the office's cap
 
 
@@ -743,7 +753,16 @@ class BudgetBody(BaseModel):
 def _tests_setup(settings: Any) -> dict[str, Any]:
     from mimions.services.test_scope import OPTIONAL
 
-    return {"scope": settings.test_scope, **{check: check not in settings.checks_off for check in OPTIONAL}}
+    return {
+        "scope": settings.test_scope,
+        **{check: check not in settings.checks_off for check in OPTIONAL},
+        "round_limit": settings.check_round_limit,
+    }
+
+
+def _check_round_limit(value: int | None) -> None:
+    if value is not None and value < 0:
+        raise HTTPException(422, "round_limit: số nguyên ≥ 0 (0 = không giới hạn)")
 
 
 class AiBody(BaseModel):
@@ -1054,10 +1073,13 @@ def register_setup(app: FastAPI, office: Office) -> None:
 
         if body.scope is not None and body.scope not in SCOPES:
             raise HTTPException(422, f"scope: {', '.join(SCOPES)}")
+        _check_round_limit(body.round_limit)
         settings = office.settings
         before = _tests_setup(settings)
         if body.scope is not None:
             settings.test_scope = body.scope
+        if body.round_limit is not None:
+            settings.check_round_limit = body.round_limit
         off = set(settings.checks_off)
         for check in OPTIONAL:
             on = getattr(body, check, None)
@@ -1067,6 +1089,7 @@ def register_setup(app: FastAPI, office: Office) -> None:
         path = settings.config_path
         data = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.exists() else {}
         data["test_scope"], data["checks_off"] = settings.test_scope, settings.checks_off
+        data["check_round_limit"] = settings.check_round_limit
         path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
         after = _tests_setup(settings)
         await office.audit.record("setup:tests", "changed", target="office", detail={"from": before, "to": after})
@@ -1109,6 +1132,7 @@ def register_setup(app: FastAPI, office: Office) -> None:
 
         if body.test_scope is not None and body.test_scope not in SCOPES:
             raise HTTPException(422, f"test_scope: {', '.join(SCOPES)}")
+        _check_round_limit(body.round_limit)
         before = await office.tickets.get(key)
         chosen = body.model_dump()
         chosen["repo:test"] = chosen.pop("repo_test")

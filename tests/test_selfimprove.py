@@ -241,3 +241,10 @@ def test_the_supervisor_rolls_back_code_that_does_not_start(tmp_path) -> None:
     assert result["rolled_back"] and "ImportError" in result["reason"] and "đã quay về" in result["reason"]
     assert (tmp_path / "state").read_text() == "3"
     assert "ImportError" in (home / "logs" / "serve.log").read_text(encoding="utf-8")
+
+
+async def test_the_first_review_reads_the_whole_history(office: Office) -> None:
+    await add_run(office, error="lỗi từ tháng trước")
+    await office.db.execute("UPDATE runs SET finished_at = '2020-01-01T00:00:00+00:00'")
+    ticket = await office.self_improve.review("lịch")
+    assert ticket is not None and "lỗi từ tháng trước" in ticket.description

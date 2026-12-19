@@ -217,7 +217,7 @@ class SelfImproveService:
             if manual:
                 raise OfficeError(f"Đã mở {self.config.max_per_day} ticket tự cải tiến trong 24 giờ qua")
             return None
-        since = await self._last_review() or (datetime.now(UTC) - timedelta(days=1)).isoformat()
+        since = await self._last_review() or "2000-01-01"  # the first review reads the whole history
         digest, signals = await self.digest(since)
         if not signals and not manual:
             return None

@@ -540,6 +540,22 @@ function reviewList(items) {
   return `<div class="review"><div class="who">Điểm review</div><ul>${rows}</ul></div>`;
 }
 
+// Checks of the current stage run that need a person: a failed one can be waived ("Miễn", with a reason; never
+// no_secrets), a waived one says by whom and why. Waivers saved before the checks ran show too.
+const UNWAIVABLE = ["no_secrets"];
+function checkList(d, t) {
+  const run = (d.stage?.stage_runs || []).filter((r) => r.stage === t.stage).pop();
+  if (!run) return "";
+  const waived = new Map((run.waivers || []).map((w) => [w.check, w]));
+  const failed = run.finished_at ? [] : (run.checks || []).filter((c) => c.status === "failed" && !waived.has(c.id));
+  if (!failed.length && !waived.size) return "";
+  const rows = failed.map((c) => `<li class="check-failed">❌ <b>${esc(c.id)}</b> ${esc(c.summary)}
+      ${UNWAIVABLE.includes(c.id) ? `<span class="chip">không miễn được</span>` : `<button class="btn small" data-waive="${esc(c.id)}" title="Coi check này là đã qua trong lượt này (cần lý do)">Miễn</button>`}</li>`)
+    .concat([...waived.values()].map((w) => `<li class="check-waived">⚠️ <b>${esc(w.check)}</b> <span class="chip warn">đã miễn</span>
+      <div class="reply">bởi ${esc(w.by_name)} · ${esc(String(w.at || "").slice(0, 16).replace("T", " "))} · ${esc(w.reason)}</div></li>`));
+  return `<div class="review checks"><div class="who">Kiểm tra (lần ${esc(run.attempt)})</div><ul>${rows.join("")}</ul></div>`;
+}
+
 // Acceptance criteria tagged [review]: how to check them (requirements) and how the AI did (handoff).
 function reviewAcList(items) {
   if (!(items || []).length) return "";
@@ -780,6 +796,13 @@ function card(item, key) {
     return `<div class="card" data-card="${esc(item.id)}"><div class="who">🔑 AI xin quyền ${esc(p.level_label)} vào ${esc(p.resource)} (${esc(p.env)}) trong ${esc(p.ttl_h)}h — cần duyệt (ai cũng duyệt được)</div>
       <div class="q">${esc(p.reason)}</div><div class="opts"><button class="btn good" data-approve="1">Cho phép</button><button class="btn bad" data-approve="0">Không</button></div></div>`;
   }
+  if (item.kind === "waive_check") {
+    const failed = (p.failed || []).map((c) => `<li>❌ ${esc(c.id)}: ${esc(c.summary)}</li>`).join("");
+    return `<div class="card" data-card="${esc(item.id)}"><div class="who">⚠️ AI xin miễn check <b>${esc(p.check)}</b> (${esc(p.stage_title)}) — ai cũng duyệt được</div>
+      <div class="q">${esc(p.reason)}</div>${failed ? `<ul>${failed}</ul>` : ""}
+      <div class="composer inline"><textarea placeholder="Ghi chú khi đồng ý / không đồng ý…" data-text></textarea></div>
+      <div class="opts"><button class="btn good" data-approve="1">Đồng ý miễn</button><button class="btn bad" data-approve="0">Không, sửa đi</button></div></div>`;
+  }
   if (item.kind === "approve_tool") {
     const where = p.project ? ` trong ${esc(p.project)}` : "";
     const remember = (p.suggestions || []).filter((s) => s.scope !== "exact" || (p.suggestions || []).length === 1).slice(0, 3);
@@ -890,17 +913,20 @@ function renderPane(key) {
         <span>lần ${st.attempt || 1}</span><span>${(tokens(st.usage) / 1000).toFixed(1)}k tok${st.usage?.credits ? ` · ${Number(st.usage.credits).toFixed(2)} credit` : ""}</span>
         ${t.jira_url ? `<a href="${esc(t.jira_url)}" target="_blank" rel="noreferrer">${esc(t.jira_key)}</a>` : ""}
         ${t.pr_url ? `<a href="${esc(t.pr_url)}" target="_blank" rel="noreferrer">PR</a>` : ""}
-        ${closed ? `<span class="pane-controls"><button class="btn small primary" data-reopen title="Đưa ticket về một giai đoạn để AI làm tiếp">↩ Mở lại</button></span>` : `<span class="pane-controls">
+        ${closed ? `<span class="pane-controls"><button class="btn small primary" data-reopen title="Đưa ticket về một giai đoạn để AI làm tiếp">↩ Mở lại</button>
+          <button class="btn small" data-force title="Đặt trạng thái bất kỳ, bỏ qua quy tắc chuyển (cần lý do)">Ép trạng thái</button></span>` : `<span class="pane-controls">
           ${st.status === "paused" ? `<button class="btn small" data-cmd="resume">▶ Tiếp</button>` : `<button class="btn small" data-cmd="pause">⏸ Dừng</button>`}
           <button class="btn small" data-cmd="retry" title="Làm lại giai đoạn">↻</button>
           ${mergeButton(d.stage?.merge)}
           ${t.stage === "pr" ? `<button class="btn small" data-cmd="merged">PR đã merge</button>` : ""}
           ${t.stage_template === "code" && ["understand", "plan"].includes(t.stage) ? `<button class="btn small" data-cmd="quick" title="Việc nhỏ: 1 ghi chú ngắn, 1 lần duyệt">⇄ Sửa nhỏ</button>` : ""}
           ${t.stage_template === "quick" && ["scope", "build"].includes(t.stage) ? `<button class="btn small" data-cmd="full" title="Quy trình đầy đủ: requirements, plan, kiến thức">⇄ Đầy đủ</button>` : ""}
+          <button class="btn small" data-force title="Đặt trạng thái bất kỳ, bỏ qua quy tắc chuyển (cần lý do). Ép done: các giai đoạn còn lại được bỏ qua">Ép trạng thái</button>
         </span>`}
       </div>
     </div>
     ${steps.length ? `<div class="steps">${steps.map((s, i) => `<div class="s ${s.done ? "done" : i === cur ? "cur" : ""}">${s.done ? "☑" : i === cur ? "▶" : "☐"} ${esc(s.text)}</div>`).join("")}</div>` : ""}
+    ${closed ? "" : checkList(d, t)}
     ${t.stage === "pr" || closed ? reviewList(d.stage?.review) + reviewAcList(d.stage?.review_acs) + uiEvidenceList(d.stage?.ui_evidence, t.key) : ""}
     ${docPanel(d, t)}
     ${linkPanel(d, t)}
@@ -1790,6 +1816,22 @@ document.addEventListener("click", (e) => {
     return act(async () => { await api(`/api/tickets/${key}/control`, { method: "POST", body: { cmd: "grow", text: text.trim() } }); toast("Đã bổ sung: AI phân tích phần mới"); await refresh(key); });
   }
   if (ds.flow && key) return act(async () => { await api(`/api/tickets/${key}/control`, { method: "POST", body: { cmd: "flow", stage: ds.flow } }); toast("Đã đổi quy trình"); await refresh(key); });
+  if (ds.waive && key) return act(async () => {
+    const text = (prompt(`Lý do miễn check ${ds.waive} (bắt buộc; chỉ có hiệu lực trong lượt này của giai đoạn):`) || "").trim();
+    if (!text) return toast("Cần nêu lý do", true);
+    await api(`/api/tickets/${key}/control`, { method: "POST", body: { cmd: "waive", check: ds.waive, text } });
+    toast(`Đã miễn ${ds.waive}`);
+    await refresh(key);
+  });
+  if (ds.force !== undefined && key) return act(async () => {
+    const status = (prompt("Ép sang trạng thái nào? backlog | todo | in_progress | in_review | blocked | done | cancelled") || "").trim();
+    if (!status) return;
+    const text = (prompt("Lý do ép trạng thái (bắt buộc):") || "").trim();
+    if (!text) return toast("Cần nêu lý do", true);
+    await api(`/api/tickets/${key}/control`, { method: "POST", body: { cmd: "force", status, text } });
+    toast(`Đã ép trạng thái ${status}`);
+    await refresh(key);
+  });
   if (ds.cmd && key) return act(async () => { await api(`/api/tickets/${key}/control`, { method: "POST", body: { cmd: ds.cmd } }); await refresh(key); });
   if (ds.send !== undefined && key) {
     const box = $("[data-steer]", pane);

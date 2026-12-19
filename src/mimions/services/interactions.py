@@ -205,7 +205,7 @@ class InteractionService:
         )
 
 
-CLOSED_TICKET_KINDS = (InteractionKind.APPROVE_STAGE.value, InteractionKind.QUESTION.value)
+CLOSED_TICKET_KINDS = (InteractionKind.APPROVE_STAGE.value, InteractionKind.QUESTION.value, InteractionKind.WAIVE_CHECK.value)
 
 
 async def cancel_closed_ticket_cards(tx: Tx, tickets_sql: str, params: tuple[Any, ...]) -> list[str]:

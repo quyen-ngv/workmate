@@ -49,9 +49,11 @@ class TaskBody(BaseModel):
 
 
 class ControlBody(BaseModel):
-    cmd: str  # pause | resume | retry | stop | steer | merged | reopen
+    cmd: str  # pause | resume | retry | stop | steer | merged | reopen | waive | force
     text: str = ""
     stage: str = ""  # reopen: the stage to go back to
+    check: str = ""  # waive: the check to count as passed (text = the reason)
+    status: str = ""  # force: the status to set (text = the reason)
 
 
 CLOSED = (TicketStatus.DONE, TicketStatus.CANCELLED)
@@ -470,6 +472,13 @@ def register(app: FastAPI, office: Office) -> None:
             if not body.text.strip():
                 raise HTTPException(422, "Cần lý do mở lại")
             ticket = await stages.reopen(key, body.stage.strip(), reason=body.text.strip(), by=by)
+        elif cmd == "waive":  # check = the check, text = the reason
+            await stages.waive(key, body.check, body.text, by=by)
+            ticket = await office.tickets.get(key)
+        elif cmd == "force":  # status = the status to set, text = the reason
+            if body.status not in TicketStatus._value2member_map_:
+                raise HTTPException(422, f"Không có trạng thái '{body.status}' (có: {', '.join(s.value for s in TicketStatus)})")
+            ticket = await stages.force_status(key, TicketStatus(body.status), body.text, by=by)
         else:
             raise HTTPException(422, f"không rõ lệnh {body.cmd}")
         office.scheduler.kick()

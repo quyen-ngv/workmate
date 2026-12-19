@@ -80,6 +80,11 @@ class StageOutcome(StrEnum):
     REOPENED = "reopened"  # moved back to an earlier stage
     SWITCHED = "switched"  # the ticket moved to another workflow (quick ↔ code)
     STOPPED = "stopped"
+    SKIPPED = "skipped"  # the ticket was forced to done before this stage ran or finished
+
+
+# Checks nobody may waive.
+UNWAIVABLE = frozenset({"no_secrets"})
 
 
 class Step(BaseModel):
@@ -104,6 +109,7 @@ class StageRun(BaseModel):
     checks: list[dict[str, Any]] = Field(default_factory=list)
     steps: list[Step] = Field(default_factory=list)
     review: dict[str, Any] = Field(default_factory=dict)  # review findings with ids and replies (services/review.py)
+    waivers: list[dict[str, Any]] = Field(default_factory=list)  # checks people waived in this run (services/stages.py waive)
 
 
 STAGE_TITLES = {

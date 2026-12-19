@@ -68,6 +68,8 @@ class FakeOffice:
         self.fail: list[tuple[int, str] | None] = []  # what the next answers do: (status, error), None = network error
         self.held = asyncio.Event()  # cleared: the ticket's reload after an answer waits (the card must not wait)
         self.held.set()
+        self.replied = asyncio.Event()  # cleared: an answer is stored but its reply waits
+        self.replied.set()
         self.loads = 0  # times the page loaded the ticket
         self.ws: WebSocketRoute | None = None
 
@@ -91,6 +93,7 @@ class FakeOffice:
         self.answers.append((id_, body))
         self.pending = [x for x in self.pending if x["id"] != id_]
         self.chat_pending = [x for x in self.chat_pending if x["id"] != id_]
+        await self.replied.wait()
         await route.fulfill(json={"ok": True, "response": {"created": ["AO-40", "AO-41"]}})
 
     async def handle(self, route: Route) -> None:
@@ -309,6 +312,25 @@ async def test_ac4_su_kien_truc_tiep_ve_lai_pane_the_van_da_tra_loi_tai_cho_cu(b
 
     await expect(card(page, "q1").locator(".card-done")).to_have_text("✓ Đã trả lời: Giữ AO-15 · Owner")
     assert await top(page, "q1") == before
+
+
+async def test_ac4_ticket_tai_lai_truoc_khi_post_tra_ve_the_van_da_tra_loi_tai_cho_cu(browser):
+    office = FakeOffice([question("q1"), question("q2", "Câu thứ hai?")])
+    page = await open_page(browser, office)
+    before = (await top(page, "q1"), await top(page, "q2"))
+    office.replied.clear()
+    await card(page, "q1").get_by_role("button", name="⭐ Giữ AO-15").click()
+    async with asyncio.timeout(5):
+        while not office.answers:
+            await asyncio.sleep(0.02)
+    loads = office.loads
+    office.push("interaction.resolved", {"interaction": {"ticket_id": 38}})
+    await reloaded(page, office, loads)  # the page drew pending=[q2] while the answer of q1 was on its way
+
+    office.replied.set()
+
+    await expect(card(page, "q1").locator(".card-done")).to_have_text("✓ Đã trả lời: Giữ AO-15 · Owner")
+    assert (await top(page, "q1"), await top(page, "q2")) == before
 
 
 async def test_ac5_tai_lai_trang_the_da_tra_loi_khong_con(browser):

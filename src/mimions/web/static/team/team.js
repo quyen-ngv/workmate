@@ -37,6 +37,7 @@ const state = {
   // Cards answered on this page (AO-38): id → {key, item, label, who, folded}. Kept until the page reloads or the
   // ticket's tab closes; never sent to the server.
   answered: {},
+  sending: {}, // card id → {key, item} while its answer is on the way: it keeps its place and nothing on it is pressed
   cardOrder: {}, // pane key → the card ids it showed last: cards keep their places, new ones go last
   overCards: null, // pane key whose cards the mouse is on: their box keeps its height, an answered card stays unfolded
   sideShown: [], // ticket keys of the VIỆC list in the order last drawn
@@ -1059,7 +1060,8 @@ function proposalCard(item) {
 
 // The cards a pane shows (AO-38): those it showed keep their places, an answered one stays, new ones go last.
 function paneCards(key, pending) {
-  const items = cardList(state.cardOrder[key], pending, state.answered);
+  // a reload can land after the office stored an answer but before its reply: the card is no longer pending then
+  const items = cardList(state.cardOrder[key], pending, { ...state.sending, ...state.answered });
   state.cardOrder[key] = items.map((item) => item.id);
   return items;
 }
@@ -1080,6 +1082,8 @@ function paintCards(box) {
       c.classList.add("answered");
       for (const el of c.querySelectorAll("button, textarea, input, select")) el.disabled = true;
       c.insertAdjacentHTML("afterbegin", `<div class="card-done">${esc(answeredText(done.label, done.who))}</div>`);
+    } else if (state.sending[c.dataset.card]) {
+      for (const button of c.querySelectorAll("button")) button.disabled = true;
     } else if (!done && error && !c.querySelector(".card-error")) {
       c.insertAdjacentHTML("beforeend", `<div class="card-error" role="alert">⚠ ${esc(error)}</div>`);
     }
@@ -2475,14 +2479,17 @@ async function answerCard(key, id, body, label) {
   const pane = $(`.pane[data-pane="${CSS.escape(key)}"]`);
   // no second click while the answer is on its way
   for (const button of pane?.querySelectorAll(`[data-card="${CSS.escape(id)}"] button`) || []) button.disabled = true;
+  if (item) state.sending[id] = { key, item };
   let reply;
   try {
     reply = await api(`/api/interactions/${id}/answer`, { method: "POST", body });
   } catch (err) {
+    delete state.sending[id];
     draft.error = plainError(err.message);
     renderPane(key);
     return null;
   }
+  delete state.sending[id];
   if (item) state.answered[id] = { key, item, label, who: meName(), folded: state.overCards !== key };
   delete state.cardDrafts[id];
   renderPane(key);

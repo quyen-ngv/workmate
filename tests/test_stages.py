@@ -122,7 +122,7 @@ async def test_code_ticket_goes_through_stages_with_gates_anyone_passes(office: 
     # plan: a fresh session; the first plan has no options → checks fail; then a good plan → Dev gate
     async def plan(ctx: TurnCtx) -> TurnResult:
         assert ctx.spec.resume_session_id is None
-        assert "Current stage: plan" in ctx.spec.system_prompt and "Khách cần hoàn tiền" in ctx.spec.system_prompt
+        assert "Current stage: plan" in ctx.spec.system_prompt and "Khách cần hoàn tiền" in ctx.spec.prompt  # AO-35: the dossier is in the first turn
         await ctx.office("doc_put", {"key": "plan", "body": "Sửa RefundService.", "base_revision": None})
         out = await ctx.office("stage_complete", {"summary": "plan"})
         assert "plan_has_options" in out and "plan_has_ac_map" in out
@@ -779,25 +779,44 @@ async def test_ac1_ac2_gate_notes_reach_plan_and_build(office: Office, runtime: 
     assert lines[at - 1].startswith(TRUTH.format(1)) and lines[at + 1] == "owner/lead/dev được miễn check."  # AC-8
 
 
-async def test_ac3_ac4_ac6_rejection_and_steer_become_directives(office: Office, runtime: FakeRuntime, people) -> None:
+async def test_ac6_blank_gate_note_is_no_directive(office: Office, people) -> None:
+    ticket = await office.tickets.create("Ghi chú trống", description="x")
+    card = await office.interactions.create(InteractionKind.APPROVE_STAGE, {"stage": "understand", "gate": "requirement"}, ticket_id=ticket.id)
+    await office.interactions.resolve(card.id, {"approved": True, "note": "   ", "by_name": "Owner"}, by="Owner")  # TC-11
+
+    found = await office.stages.directives(ticket)
+
+    assert found == []
+
+
+async def test_ac3_rejection_note_is_a_directive(office: Office, people) -> None:
+    ticket = await office.tickets.create("Trả lại", description="x")
+    rejected = await office.interactions.create(InteractionKind.APPROVE_STAGE, {"stage": "plan", "gate": "plan"}, ticket_id=ticket.id)
+    await office.interactions.resolve(rejected.id, {"approved": False, "note": "thiếu AC lỗi", "by_name": "Lan"}, by="Lan")
+    approved = await office.interactions.create(InteractionKind.APPROVE_STAGE, {"stage": "plan", "gate": "plan"}, ticket_id=ticket.id)
+    await office.interactions.resolve(approved.id, {"approved": True, "note": "", "by_name": "Lan"}, by="Lan")
+
+    found = await office.stages.directives(ticket)
+
+    assert [(d.code, d.source, d.text) for d in found] == [("CD-1", "trả lại cổng plan", "thiếu AC lỗi")]  # TC-13
+
+
+async def test_ac3_ac4_pr_prompt_lists_rejection_and_steer(office: Office, runtime: FakeRuntime, people) -> None:
     team, lan, _, _ = people
     owner = person("Owner")
+    office.settings.auto_pr = False  # the AI runs stage pr, so its prompt can be read
     ticket = await office.tickets.create("Ép trạng thái", description="x")
     await office.stages.start(ticket.key, template="code", by="user", team_id=team.id)
     await office.scheduler.wait_idle(timeout=20)
-
-    async def answer(stage: str, gate: str, response: dict, by: str) -> None:
+    for stage, gate, response, by in (
+        ("understand", "requirement", {"approved": True, "note": ""}, owner.id),
+        ("plan", "plan", {"approved": False, "note": "thiếu AC lỗi"}, lan.id),
+        ("plan", "plan", {"approved": True, "note": ""}, lan.id),
+    ):
         card = await office.interactions.create(InteractionKind.APPROVE_STAGE, {"stage": stage, "gate": gate, "docs": []}, ticket_id=ticket.id)
         await office.answer(card.id, response, by=by)
         await office.scheduler.wait_idle(timeout=20)
-
-    await answer("understand", "requirement", {"approved": True, "note": "   "}, owner.id)
-    assert await office.stages.directives(ticket) == []  # AC-6, TC-11
-    await answer("plan", "plan", {"approved": False, "note": "thiếu AC lỗi"}, lan.id)
-    await answer("plan", "plan", {"approved": True, "note": ""}, lan.id)
-    assert [(d.code, d.source, d.text) for d in await office.stages.directives(ticket)] == [("CD-1", "trả lại cổng plan", "thiếu AC lỗi")]  # TC-13
-    assert (await office.tickets.get(ticket.id)).stage == "build"
-    await office.stages.steer(ticket.id, "dừng run khi ép status", by=owner.id)
+    await office.stages.steer(ticket.id, "dừng run khi ép status", by=owner.id)  # at stage build
     await office.tickets.add_comment(ticket.id, "🧭 Chỉ dẫn từ Hoa: không phải steer", author_kind="actor", author_id="Mimions")  # TC-8
     await office.scheduler.wait_idle(timeout=20)
     # TC-17: a newer requirements revision that nobody approved does not move the line
@@ -819,6 +838,39 @@ async def test_ac3_ac4_ac6_rejection_and_steer_become_directives(office: Office,
     assert '- CD-2 · Owner · steer ở bước build: "dừng run khi ép status"' in system and "CD-3" not in system  # AC-4, TC-8
     assert "CD-n: <how you handled it>" not in system  # pr does not answer them
     assert TRUTH.format(1) in seen[0].prompt
+
+
+async def test_ac4_steer_keeps_the_stage_it_was_given_in(office: Office, people) -> None:
+    team, _, _, _ = people
+    ticket = await office.tickets.create("Steer", description="x")
+    await office.stages.start(ticket.key, template="code", by="user", team_id=team.id)
+    await office.scheduler.wait_idle(timeout=20)
+    await office.stages.steer(ticket.id, "giữ API cũ", by=person("Owner").id)
+    card = await office.interactions.create(InteractionKind.APPROVE_STAGE, {"stage": "understand", "gate": "requirement", "docs": []}, ticket_id=ticket.id)
+    await office.answer(card.id, {"approved": True, "note": ""}, by="Lan")
+    await office.scheduler.wait_idle(timeout=20)
+    # the steer looks as if given after the plan run started (timestamps are per second)
+    await office.db.execute("UPDATE comments SET created_at = '2999-01-01T00:00:00+00:00' WHERE ticket_id = ? AND author_kind = 'steer'", (ticket.id,))
+
+    found = await office.stages.directives(ticket)
+
+    assert [(d.code, d.source, d.text) for d in found] == [("CD-1", "steer ở bước understand", "giữ API cũ")]
+
+
+async def test_ac4_older_steer_takes_the_stage_running_then(office: Office, people) -> None:
+    team, _, _, _ = people
+    ticket = await office.tickets.create("Steer", description="x")
+    await office.stages.start(ticket.key, template="code", by="user", team_id=team.id)
+    await office.scheduler.wait_idle(timeout=20)
+    card = await office.interactions.create(InteractionKind.APPROVE_STAGE, {"stage": "understand", "gate": "requirement", "docs": []}, ticket_id=ticket.id)
+    await office.answer(card.id, {"approved": True, "note": ""}, by="Lan")
+    await office.scheduler.wait_idle(timeout=20)
+    # a steer written before AO-18 has no audit line
+    await office.tickets.add_comment(ticket.id, "🧭 Chỉ dẫn từ Owner: giữ API cũ", author_kind="steer", author_id="Owner")
+
+    found = await office.stages.directives(ticket)
+
+    assert [(d.code, d.source, d.text) for d in found] == [("CD-1", "steer ở bước plan", "giữ API cũ")]
 
 
 async def test_ac7_remarks_on_items_are_not_directives(office: Office, people) -> None:

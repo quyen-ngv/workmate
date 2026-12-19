@@ -38,6 +38,7 @@ log = logging.getLogger(__name__)
 
 EVAL_GATE = "eval"  # the gate after build where the runner grades the case
 PERSON = "eval"  # the name the runner answers cards with
+NO_COLLEAGUE = "Không có đồng nghiệp nào trong eval: tự quyết theo đề xuất của bạn."
 GIT_TIMEOUT_S = 600
 STOP_WAIT_S = 60  # how long a stopped ticket's run may take to end before the worktree is graded
 CLOSED = (TicketStatus.DONE, TicketStatus.CANCELLED)
@@ -238,6 +239,8 @@ def people_answer(item: Interaction) -> dict[str, Any] | None:
     if item.kind == InteractionKind.QUESTION:
         options = payload.get("options") or []
         return {"answer": payload.get("recommended") or (options[0] if options else "Làm theo đề xuất của bạn.")}
+    if item.kind == InteractionKind.ASK_COLLEAGUE:  # the temporary office has no colleague who would answer
+        return {"answer": NO_COLLEAGUE, "answered_by": PERSON}
     if item.kind in (InteractionKind.APPROVE_STAGE, InteractionKind.APPROVE_TOOL):
         return {"approved": True}
     if item.kind in REFUSED_KINDS:

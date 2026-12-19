@@ -16,7 +16,8 @@ from mimions.__main__ import build_parser, cmd_eval
 from mimions.domain.evalcase import EvalCaseError, EvalResult, format_table, load_case
 from mimions.domain.run import TurnResult, TurnStatus, Usage
 from mimions.domain.stage import StageDef, StageTemplate
-from mimions.services.evals import EvalConfig, EvalRunner
+from mimions.domain.work import Interaction, InteractionKind
+from mimions.services.evals import EvalConfig, EvalRunner, people_answer
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import IDENT, build_repo, git
@@ -356,6 +357,14 @@ async def test_ac4_build_failing_its_checks_up_to_the_round_limit_fails_at_once_
     [result] = await EvalRunner(config(tmp_path, time_cap_s=60.0), runtime).run_files([path])
 
     assert (result.passed, result.reason) == (False, "hết vòng check ở giai đoạn build (3 vòng)")
+
+
+def test_ac5_a_question_to_a_colleague_gets_an_answer_so_the_case_does_not_wait_for_the_cap() -> None:
+    card = Interaction(id="ix_1", kind=InteractionKind.ASK_COLLEAGUE, ticket_id=1, payload={"to": "Lan", "question": "Dùng bảng nào?"})
+
+    response = people_answer(card)
+
+    assert response == {"answer": "Không có đồng nghiệp nào trong eval: tự quyết theo đề xuất của bạn.", "answered_by": "eval"}
 
 
 # ---- AC-6 / AC-7: isolation ---------------------------------------------------------------------------

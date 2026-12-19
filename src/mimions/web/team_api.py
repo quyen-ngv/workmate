@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from mimions.app import Office
 from mimions.domain.errors import NotFound, OfficeError
 from mimions.domain.queue import order_board
-from mimions.domain.stage import TEMPLATE_TITLES, default_templates
+from mimions.domain.stage import TEMPLATE_TITLES, default_templates, stage_marks
 from mimions.domain.team import LOCAL_OWNER_ID, MCP_DEFAULT_ALLOWED, TeamSettings
 from mimions.domain.work import TicketStatus
 from mimions.engine.activity import doing
@@ -325,12 +325,14 @@ def register(app: FastAPI, office: Office) -> None:
         for s in shape["stages"]:
             s["title"] = s["title"] or stage_title(s["id"])  # the reopen sheet shows names, sends ids
         viewer = await acting_user(request, office)
+        runs = await office.stages.runs(ticket.id)
         return {
             "status": await office.stages.status(ticket, viewer=viewer),
             "viewer": viewer,
             "cards": await card_rights(ticket, viewer),
             "template": shape,
-            "stage_runs": [r.model_dump() for r in await office.stages.runs(ticket.id)],
+            "marks": stage_marks([s.id for s in template.stages], ticket, runs),
+            "stage_runs": [r.model_dump() for r in runs],
             "review": await office.stages.last_review(ticket.id),
             "review_acs": await office.stages.review_acs(ticket.id),
             "ui_evidence": await office.stages.ui_evidence(ticket.id),

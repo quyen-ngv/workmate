@@ -12,9 +12,9 @@ from typing import TYPE_CHECKING, Any
 
 from mimions.domain.errors import NotFound
 from mimions.domain.work import S
-from mimions.engine.workspace import Workspace, ticket_env, without_office_venv
+from mimions.engine.workspace import Workspace, drop_worktree, ticket_env, without_office_venv, worktree_git_dir
 
-from .checks import command_list, run_argv
+from .checks import MUTANT_PREFIX, command_list, run_argv
 
 if TYPE_CHECKING:
     from mimions.app import Office
@@ -84,7 +84,27 @@ class WorkspaceCare:
             lines.append(f"{ticket.key}: {'đã xoá' if not path.exists() else 'không xoá được'} {path}")
         return lines
 
+    async def drop_leftovers(self) -> list[str]:
+        """Remove the scratch worktrees of mutant runs an office stopped in the middle of (AO-19). Returns the paths."""
+        root = self.office.settings.workspaces_dir
+        if not root.is_dir():
+            return []
+        dropped: list[str] = []
+        for path in sorted(p for p in root.iterdir() if p.is_dir() and p.name.startswith(MUTANT_PREFIX)):
+            git_dir = worktree_git_dir(path)
+            if git_dir is not None:
+                await drop_worktree(git_dir, path)
+            elif path.exists():
+                await asyncio.to_thread(shutil.rmtree, path, True)
+            dropped.append(str(path))
+        return dropped
+
     async def run_forever(self) -> None:
+        try:
+            for path in await self.drop_leftovers():
+                log.info("removed a leftover mutant worktree: %s", path)
+        except Exception:
+            log.exception("removing leftover mutant worktrees failed")
         while True:
             try:
                 for line in await self.sweep(self.office.settings.workspace_keep_days):

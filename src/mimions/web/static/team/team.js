@@ -1074,7 +1074,7 @@ function renderPane(key) {
   const t = d.detail.ticket;
   const st = d.stage?.status || {};
   const stages = d.stage?.template?.stages || [];
-  const idx = stages.findIndex((s) => s.id === t.stage);
+  const marks = d.stage?.marks || {}; // past | cur | skipped per stage, from the server (a ticket forced to done has no current stage)
   const steps = st.steps || [];
   const cur = steps.findIndex((s) => !s.done);
   const pending = d.detail.pending || [];
@@ -1089,7 +1089,7 @@ function renderPane(key) {
         <button class="btn small" data-ide-open="ticket:${esc(t.key)}" title="Mở thư mục làm việc của ticket: xem, sửa, xem thay đổi">💻 Code</button>
         ${closed ? `<span class="chip ${esc(t.status)}">${t.status === "cancelled" ? "Đã huỷ" : "Đã xong"} · ${esc(st.stage_title || "")}</span>`
           : `<span class="chip ${esc(st.status)}">${esc(st.stage_title || "")} · ${esc(st.waiting_for ? st.status_label : STATUS_LABEL[st.status] || st.status || "")}</span>${waitChip(paneWait(key))}`}</div>
-      <div class="stepper">${stages.map((s, i) => `<span class="${i === idx ? "cur" : i < idx ? "past" : ""}">${esc(s.id)}${s.gate ? ' <b class="gate">✋</b>' : ""}</span>`).join("→")}</div>
+      <div class="stepper">${stages.map((s) => `<span class="${marks[s.id] || ""}"${marks[s.id] === "skipped" ? ' title="bỏ qua"' : ""}>${esc(s.id)}${s.gate ? ' <b class="gate">✋</b>' : ""}</span>`).join("→")}</div>
       <div class="pane-meta">
         ${st.who?.length ? `<span>chờ ${esc(st.who.join(", "))}</span>` : ""}
         ${steps.length ? `<span>bước ${st.steps_done}/${steps.length}</span>` : ""}

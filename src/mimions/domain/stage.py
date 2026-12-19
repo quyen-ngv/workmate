@@ -12,6 +12,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from .work import Ticket, TicketStatus
+
 
 class GatePolicy(BaseModel):
     """A gate: anyone may pass it, and one approval is enough. Who approved is kept in the card's history."""
@@ -84,6 +86,23 @@ class StageOutcome(StrEnum):
     SWITCHED = "switched"  # the ticket moved to another workflow (quick ↔ code)
     STOPPED = "stopped"
     SKIPPED = "skipped"  # the ticket was forced to done before this stage ran or finished
+
+
+def stage_marks(stage_ids: list[str], ticket: Ticket, runs: list[StageRun]) -> dict[str, str]:
+    """How the stepper shows each stage: "past", "cur", "skipped" or "" (not reached). A ticket forced to done keeps
+    the stage it stood at, whose run and the ones after were marked skipped: none of them is current (AO-19)."""
+    done = ticket.status == TicketStatus.DONE
+    at = stage_ids.index(ticket.stage) if ticket.stage in stage_ids else -1
+    last = {run.stage: run.outcome for run in sorted(runs, key=lambda run: run.id)}
+    marks: dict[str, str] = {}
+    for index, stage_id in enumerate(stage_ids):
+        if last.get(stage_id) == StageOutcome.SKIPPED.value and (done or index <= at):
+            marks[stage_id] = "skipped"
+        elif index < at or (index == at and done):
+            marks[stage_id] = "past"
+        else:
+            marks[stage_id] = "cur" if index == at else ""
+    return marks
 
 
 # Checks nobody may waive.

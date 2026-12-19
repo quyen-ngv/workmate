@@ -40,6 +40,12 @@ async def cmd_init(office: Office, _args: argparse.Namespace) -> None:
         out(f"• {tip}")
 
 
+async def cmd_workspaces(office: Office, args: argparse.Namespace) -> None:
+    days = office.settings.workspace_keep_days if args.days is None else args.days
+    for line in await office.workspace_care.sweep(days, dry_run=args.dry_run):
+        out(line)
+
+
 async def cmd_serve(office: Office, args: argparse.Namespace) -> None:
     """Run the office with the web UI (scheduler + notifier + HTTP in one process)."""
     import webbrowser
@@ -255,6 +261,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("action", choices=["vacuum"])
     p.add_argument("--busy-timeout", type=float, default=5.0, help="seconds to wait while the office holds index.db (default 5)")
     p.set_defaults(fn=cmd_index)
+
+    p = sub.add_parser("workspaces", help="clean: remove the worktrees of done / cancelled tickets older than --days")
+    p.add_argument("action", choices=["clean"])
+    p.add_argument("--days", type=float, help="age in days since the ticket closed (default: workspace_keep_days of the config)")
+    p.add_argument("--dry-run", action="store_true", help="only list what would be removed")
+    p.set_defaults(fn=cmd_workspaces)
 
     cli_connections.register(sub)
     cli_team.register(sub)

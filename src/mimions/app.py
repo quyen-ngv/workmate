@@ -73,6 +73,7 @@ from mimions.services.tickets import TicketService
 from mimions.services.ui_preview import UiPreviewService
 from mimions.services.wakes import WakeService
 from mimions.services.webhooks import WebhookService
+from mimions.services.workspace_care import WorkspaceCare
 from mimions.store import Database
 
 log = logging.getLogger(__name__)
@@ -115,6 +116,7 @@ class Office:
         self.merges = MergeService(self)
         self.self_improve = SelfImproveService(self)
         self.workspaces = WorkspaceManager(settings.workspaces_dir)
+        self.workspace_care = WorkspaceCare(self)
         self.teams = TeamService(self.db, self.bus)
         self.stages = StageService(self)
         self.jira = JiraMirror(self)
@@ -189,6 +191,7 @@ class Office:
             self._tasks.append(asyncio.create_task(self.jira.run_forever(), name="jira"))
             self._tasks.append(asyncio.create_task(self.prs.run_forever(), name="pull-requests"))
             self._tasks.append(asyncio.create_task(self.access.run_forever(), name="access-expiry"))
+            self._tasks.append(asyncio.create_task(self.workspace_care.run_forever(), name="workspace-sweep"))
             self._tasks.append(asyncio.create_task(run_skill_curator(self), name="skills-curate"))
             if self.settings.doc_sweep_s > 0:
                 self._tasks.append(asyncio.create_task(self.docs.run_forever(self.settings.doc_sweep_s), name="doc-sweep"))

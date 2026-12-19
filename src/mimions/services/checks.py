@@ -711,13 +711,17 @@ async def check_plan_has_options(ctx: CheckContext) -> CheckResult:
     return CheckResult(id="plan_has_options", status="passed", summary=f"{count} phương án")
 
 
+FINISH_STEP = re.compile(r"(?i)^\W*(?:gọi|call|run|chạy)?\s*(?:`)?stage[_\s]complete(?:`)?(?:\s*\(.*\))?\W*$")
+
+
 async def check_steps_done(ctx: CheckContext) -> CheckResult:
     steps = ctx.stage_run.steps
     if not steps:
         if ctx.stage.requires_steps:
             return CheckResult(id="steps_done", status="failed", summary="chưa khai các bước (plan_steps)")
         return CheckResult(id="steps_done", status="skipped", summary="không có bước")
-    left = [s.text for s in steps if not s.done]
+    # a step that only calls stage_complete cannot be done before this check runs
+    left = [s.text for s in steps if not s.done and not FINISH_STEP.match(s.text)]
     if left:
         return CheckResult(id="steps_done", status="failed", summary=f"còn {len(left)} bước chưa xong: {left[0][:80]}")
     return CheckResult(id="steps_done", status="passed", summary=f"{len(steps)}/{len(steps)} bước xong")

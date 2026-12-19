@@ -67,7 +67,7 @@ class Rule(BaseModel):
     def specificity(self) -> int:
         return SPECIFICITY.get(scope_kind(self.scope), 0)
 
-    def excerpt(self, limit: int = 1200) -> str:
+    def excerpt(self, limit: int = 1600) -> str:
         """The body, cut at `limit` characters with a note saying where the rest is (never cut silently)."""
         text = self.body.strip()
         if len(text) <= limit:

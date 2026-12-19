@@ -175,19 +175,29 @@ async def pr_create(args: dict[str, Any], ctx: ToolCtx) -> str:
         )
     if ctx.ticket_id is None or ctx.workspace is None:
         raise ToolError("pr_create works inside a ticket's workspace.")
-    ticket = await office.tickets.get(ctx.ticket_id)
+    return await open_pull_request(
+        office, ctx.ticket_id, ctx.workspace, hosts, title=str(args.get("title") or ""), description=str(args.get("description") or ""),
+        repo=str(args.get("repo") or ""), destination=str(args.get("destination") or ""), author=ctx.actor.name,
+    )  # fmt: skip
+
+
+async def open_pull_request(
+    office: Any, ticket_id: int, workspace: Path, hosts: list[Any], *, title: str, description: str, repo: str = "", destination: str = "", author: str
+) -> str:
+    """Push the ticket's branch and open its pull request (the tool pr_create, and the office at stage pr, AO-27)."""
+    ticket = await office.tickets.get(ticket_id)
     project = await office.projects.get(ticket.project_id) if ticket.project_id else None
     bound = hosts[0] if project is not None and project.code_connection else None  # the project's own code host
-    repo = str(args.get("repo") or (project.repo_url if project else "") or "")
+    repo = repo or (project.repo_url if project else "") or ""
     if not repo:
         raise ToolError(
             "Which repository? Pass repo (PROJECT/repo on Bitbucket Server, owner/name elsewhere, or the repository's link), "
             "or a person sets the project's connection and repository in Cài đặt › Repo / dự án."
         )
-    code, branch = await _git(ctx.workspace, "rev-parse", "--abbrev-ref", "HEAD")
+    code, branch = await _git(workspace, "rev-parse", "--abbrev-ref", "HEAD")
     if code != 0 or branch in ("HEAD", ""):
         raise ToolError("The workspace is not on a branch.")
-    destination = str(args.get("destination") or (project.main_branch if project else "main"))
+    destination = destination or (project.main_branch if project else "main")
     if branch == destination:
         raise ToolError(f"You are on {destination}; work on the ticket branch.")
     try:
@@ -199,9 +209,9 @@ async def pr_create(args: dict[str, Any], ctx: ToolCtx) -> str:
         # environment only: nothing is written to .git/config and the token is redacted from whatever git prints.
         for secret in (auth.password, auth.bearer, base64.b64encode(f"{auth.username}:{auth.password}".encode()).decode() if auth.password else ""):
             office.redact.register(secret)
-        code, out = await _git(ctx.workspace, "push", auth.url, f"HEAD:refs/heads/{branch}", env=auth_env(auth, git_tls_config()))
+        code, out = await _git(workspace, "push", auth.url, f"HEAD:refs/heads/{branch}", env=auth_env(auth, git_tls_config()))
         out = office.redact(out)
-        _code, origin = await _git(ctx.workspace, "remote", "get-url", "origin")
+        _code, origin = await _git(workspace, "remote", "get-url", "origin")
         if code == 0 and _code == 0 and origin and bound.same_repo(origin) is False:
             await office.tickets.add_comment(
                 ticket.id,
@@ -211,17 +221,16 @@ async def pr_create(args: dict[str, Any], ctx: ToolCtx) -> str:
                 author_id=None,
             )
     else:  # no connection bound to the project: the folder's own remote and whatever credential git has on this machine
-        code, out = await _git(ctx.workspace, "push", "-u", "origin", branch)
+        code, out = await _git(workspace, "push", "-u", "origin", branch)
     if code != 0:
         raise ToolError(f"git push failed: {out[-800:]}")
-    description = str(args.get("description") or "")
     evidence = ui_evidence_markdown(await office.stages.ui_evidence(ticket.id)) if ticket.stage else ""
     if evidence:  # screenshots of the AC [ui] or why none could be taken (SI-23)
         description = f"{description.rstrip()}\n\n{evidence}".lstrip()
     pr: dict[str, Any] = {}
     for position, host in enumerate(hosts, 1):
         try:
-            pr = await host.pr_create(repo, branch, destination, str(args.get("title") or ticket.title), description)
+            pr = await host.pr_create(repo, branch, destination, title or ticket.title, description)
             break
         except OfficeError as exc:
             if getattr(exc, "kind", "") in NOT_THIS_HOST and position < len(hosts):
@@ -230,7 +239,7 @@ async def pr_create(args: dict[str, Any], ctx: ToolCtx) -> str:
     url = pr.get("url") or ""
     await office.db.execute("UPDATE tickets SET pr_url = ? WHERE id = ?", (url, ticket.id))
     await office.tickets.add_work_product(ticket.id, "link", url, {"note": f"pull request #{pr['id']}"})
-    await office.tickets.add_comment(ticket.id, f"🔗 PR #{pr['id']}: {url}", author_kind="actor", author_id=ctx.actor.name)
+    await office.tickets.add_comment(ticket.id, f"🔗 PR #{pr['id']}: {url}", author_kind="actor", author_id=author)
     office.bus.publish("ticket.updated", ticket=(await office.tickets.get(ticket.id)).model_dump())
     return f"Opened PR #{pr['id']} {url} ({branch} → {destination}). It is linked to the ticket."
 

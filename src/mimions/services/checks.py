@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import fnmatch
+import hashlib
 import json
 import logging
 import os
@@ -115,9 +116,13 @@ def _runs_code(check_id: str) -> bool:
     return check_id.startswith("repo:") or check_id in ("tests_catch_change", "flaky_rerun")
 
 
+NEVER_MEMO = ("flaky_rerun",)  # its point is to run again
+
+
 class CheckRunner:
     def __init__(self, office: Office) -> None:
         self.office = office
+        self._memo: dict[tuple[Any, ...], CheckResult] = {}  # a check's result for one commit (AO-25), kept until restart
         # one test command at a time on this machine: suites of several tickets running together slowed each other
         # to twice their time and failed on timeouts that were nobody's bug (AO-13 and AO-22, 19/12)
         self._tests = asyncio.Lock()
@@ -162,6 +167,15 @@ class CheckRunner:
                 # the office is doing instead of a finished line and silence (AO-19); the result replaces this line
                 call_id = f"check:{check_id}:{time.time():.0f}"
                 await office.runs.event(run_id, "check_start", {"id": check_id, "n": n, "of": len(check_ids), "call_id": call_id})
+            memo_key = await self._memo_key(ctx, check_id) if _runs_code(check_id) and check_id not in NEVER_MEMO else None
+            kept = self._memo.get(memo_key) if memo_key else None
+            if kept is not None and not not_synced:
+                # the same commit, a clean tree and the same commands: the result cannot differ (AO-25)
+                result = kept.model_copy(update={"summary": f"{kept.summary} (giữ kết quả lần trước: commit {memo_key[2][:8]} không đổi)"})
+                results.append(result)
+                if run_id:
+                    await office.runs.event(run_id, "check", {**result.model_dump(), **({"call_id": call_id} if call_id else {})})
+                continue
             if not_synced and (check_id.startswith("repo:") or check_id in ("coverage_changed_lines", "tests_catch_change")):
                 # The branch lacks main's new commits: building or testing it now would test old code (SI-21);
                 # coverage reads the report of the repo:test that did not run, so it would score an old one (SI-37)
@@ -172,10 +186,22 @@ class CheckRunner:
                 except Exception as exc:  # a broken check must never pass silently
                     result = CheckResult(id=check_id, status="failed", summary=f"check crashed: {type(exc).__name__}: {exc}")
             not_synced = not_synced or (check_id == "main_synced" and result.failed)
+            if memo_key and result.status in ("passed", "failed") and memo_key == await self._memo_key(ctx, check_id):
+                self._memo[memo_key] = result
             results.append(result)
             if run_id:
                 await office.runs.event(run_id, "check", {**result.model_dump(), **({"call_id": call_id} if call_id else {})})
         return results
+
+    async def _memo_key(self, ctx: CheckContext, check_id: str) -> tuple[Any, ...] | None:
+        """(ticket, check, HEAD, what runs) for a clean git workspace; None when the result may not be kept."""
+        head, clean = await git_state(ctx.workspace)
+        if not head or not clean:
+            return None
+        profile = ctx.project.profile if ctx.project else {}
+        scope = test_scope.scope_of(self.office.settings, profile, ctx.ticket)
+        commands = json.dumps(profile_commands(profile), sort_keys=True)
+        return (ctx.ticket.id, check_id, head, scope, hashlib.sha1(commands.encode()).hexdigest())
 
     def _derived(self, ticket: Ticket, stage: StageDef, check_ids: list[str]) -> list[str]:
         """The checks of a pass with the ones that follow from the pack, so no pack has to list them: a stage whose

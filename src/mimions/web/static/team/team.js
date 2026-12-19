@@ -1340,7 +1340,7 @@ async function pageInbox() {
 async function pageMetrics(project = "", days = 30) {
   const m = await api(`/api/metrics?project=${encodeURIComponent(project)}&days=${days}`);
   const n = (v, unit = "") => (v === null || v === undefined ? "—" : `${v}${unit}`);
-  const tile = (label, value, hint = "") => `<div class="card" style="padding:10px 14px;min-width:150px"><div class="hint">${esc(label)}</div><div style="font-size:1.5em;font-weight:600">${esc(String(value))}</div><div class="hint">${esc(hint)}</div></div>`;
+  const tile = (label, value, hint = "") => `<div style="padding:10px 14px;flex:1 1 170px;border:1px solid var(--line,#3334);border-radius:8px"><div class="hint">${esc(label)}</div><div style="font-size:1.5em;font-weight:600">${esc(String(value))}</div><div class="hint">${esc(hint)}</div></div>`;
   const pt = m.per_ticket || {};
   sheet("Số đo kết quả", `
     <div class="form">
@@ -1357,6 +1357,7 @@ async function pageMetrics(project = "", days = 30) {
       ${tile("Cổng bị từ chối", m.gates_rejected, `trên ${m.gates_answered} lần trả lời cổng`)}
       ${tile("Miễn check / ép trạng thái", `${m.waived} / ${m.forced}`)}
       ${tile("Vòng check fail / ticket", n(m.failed_rounds_per_ticket))}
+      ${tile("Finding của reviewer được sửa", n(m.review?.fix_rate, "%"), `${m.review?.fixed || 0}/${m.review?.findings || 0} · ${m.review?.wontfix || 0} không sửa · ${m.review?.out_of_scope || 0} ngoài phạm vi`)}
     </div>
     <h3>Theo giai đoạn</h3>
     <table class="list"><tr><th>Giai đoạn</th><th>Ticket</th><th>Lượt</th><th>Lượt / ticket</th><th>Chi phí trung vị</th><th>Thời gian trung vị</th><th>Cổng bị từ chối</th></tr>

@@ -28,6 +28,7 @@ class StageDef(BaseModel):
     gate: str | None = None  # gate name (see GatePolicy) passed after this stage
     requires_steps: bool = False  # the AI must declare plan_steps before finishing
     instructions: str = ""  # extra instructions (overrides nothing; added after the defaults)
+    tools: list[str] = Field(default_factory=list)  # tool groups / names this stage is offered (tools/groups.py); empty = the default
 
 
 class StageTemplate(BaseModel):

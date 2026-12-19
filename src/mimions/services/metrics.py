@@ -122,6 +122,19 @@ async def outcome(db: Any, *, project_id: str | None = None, days: float = 30) -
         ({"check": k, **v, "fail_rate": _rate(v["failed"], v["runs"])} for k, v in by_check.items() if v["failed"]), key=lambda c: -c["failed"]
     )[:15]
     out["failed_rounds_per_ticket"] = round(sum(len(v) for v in rounds.values()) / len(ids), 2)
+    # the AI reviewer: how many of its findings were real enough to be fixed (AO-28)
+    review = {"findings": 0, "serious": 0, "fixed": 0, "verified": 0, "wontfix": 0, "out_of_scope": 0}
+    for row in await db.fetchall(f"SELECT review_json FROM stage_runs WHERE ticket_id IN ({marks}) AND review_json IS NOT NULL", ids):
+        for f in (json.loads(row["review_json"] or "{}") or {}).get("findings") or []:
+            reply = (f.get("reply") or {}).get("action")
+            review["findings"] += 1
+            review["serious"] += f.get("severity") in ("high", "medium")
+            review["fixed"] += reply == "fixed"
+            review["verified"] += bool(f.get("verified"))
+            review["wontfix"] += reply == "wontfix"
+            review["out_of_scope"] += f.get("scope") == "out"
+    review["fix_rate"] = _rate(review["fixed"], review["findings"])
+    out["review"] = review
     return out
 
 

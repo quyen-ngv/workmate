@@ -19,8 +19,9 @@ from mimions.ports.connection import Capability
 from mimions.runtimes.base import TurnSpec
 from mimions.runtimes.router import is_kiro
 from mimions.services.chat import handle
-from mimions.services.checks import command_list
+from mimions.services.checks import command_list, run_argv
 from mimions.services.runs import ticket_session_key
+from mimions.tools import groups as tool_groups
 from mimions.tools.atlassian_tools import ATLASSIAN_TOOLS
 from mimions.tools.chat_tools import CHAT_TOOLS
 from mimions.tools.code_tools import CODE_TOOLS
@@ -163,6 +164,12 @@ class Executor:
                 replaced = {t.name for t in INFRA_TOOLS}
                 tools = [t for t in tools if t.name not in replaced] + STAGE_TOOLS + ATLASSIAN_TOOLS + INFRA_TOOLS + SELF_TOOLS
                 tools = await self._offered(tools, ticket)  # no Jira / wiki / code host for this ticket: no such tools
+                stage_def = (await office.stages.template_of(ticket)).stage(stage_run.stage)
+                every = tools
+                tools = tool_groups.for_stage(every, ticket.stage_template, stage_run.stage, stage_def.tools if stage_def else None)
+                if len(tools) != len(every):  # the measure AO-29 asks for: what the stage's tool list saves each turn
+                    title = f"Tool của stage {stage_run.stage}: {len(tools)}/{len(every)}, khoảng {tool_groups.weight(tools)}/{tool_groups.weight(every)} token mô tả"
+                    await office.runs.event(run_id, "tools", {"title": title, "offered": len(tools), "of": len(every)})
                 # the outside MCP servers (Kết nối, and any still in the team's settings), secrets merged in; one line
                 # in the run for each one left out
                 attached = await office.mcp_servers.for_run(team, office.sourcehub.scope(ticket))
@@ -232,7 +239,12 @@ class Executor:
                 result = await self._turn(spec, gate, extra_sink=edits)
             usage, cost = _add(usage, cost, result)
             session_id = result.session_id
-            if session_id and run_id not in office.stages.finished_runs:
+            fresh = False
+            if stage_run is not None and result.context_tokens:
+                fresh = await self._context_fill(ticket, run_id, result.context_tokens)
+            if fresh:
+                await office.db.execute("DELETE FROM sessions WHERE key = ?", (session_key,))
+            elif session_id and run_id not in office.stages.finished_runs:
                 await office.runs.save_session(session_key, actor.id, session_id, str(ws.path))
             if stage_run is not None:
                 await office.stages.add_usage(stage_run.id, usage, cost, session_id)
@@ -316,6 +328,58 @@ class Executor:
                     dirs.append(path.resolve())
         return dirs
 
+    async def _context_fill(self, ticket: Any, run_id: str, tokens: int) -> bool:
+        """Record how full the stage session's context is (AO-35). True: past the limit, the next turn starts a fresh
+        session from the dossier instead of resuming one the CLI would have to compact."""
+        office = self.office
+        pct = round(100 * tokens / max(office.settings.context_window, 1), 1)
+        fresh = pct >= office.settings.context_fresh_pct
+        title = f"Context {pct:g}% ({tokens // 1000}k/{office.settings.context_window // 1000}k token)" + (
+            ": lượt sau mở phiên mới từ dossier" if fresh else ""
+        )
+        await office.runs.event(run_id, "context", {"title": title, "tokens": tokens, "pct": pct, "fresh": fresh})
+        if fresh:
+            await office.tickets.add_comment(
+                ticket.id, f"🧠 {title}. Ghi tiến độ vào dossier trước khi dừng lượt.", author_kind="system", author_id=None
+            )
+        return fresh
+
+    async def _recovery_note(self, ticket: Any, stage_run: Any, wake: WakeRequest, cwd: str) -> str:
+        """For a turn after a crash or a restart (AO-35): where the last turn stopped, what the worktree holds and
+        which checks passed, so the AI picks up from there instead of starting over."""
+        reasons = wake.payload.get("reasons") or []
+        if not (wake.payload.get("recovery") or any(r.get("recovery") for r in reasons)):
+            return ""
+        office = self.office
+        lines = ["The last turn on this ticket was cut off (the office restarted or the process died). Pick up where it stopped:"]
+        row = await office.db.fetchone(
+            "SELECT id FROM runs WHERE ticket_id = ? AND stage_run_id = ? AND status != 'running' ORDER BY started_at DESC LIMIT 1",
+            (ticket.id, stage_run.id),
+        )
+        if row:
+            last = await office.db.fetchall(
+                "SELECT kind, payload_json FROM run_events WHERE run_id = ? AND kind IN ('tool_use', 'text') ORDER BY seq DESC LIMIT 4", (row["id"],)
+            )
+            for ev in reversed(last):
+                try:
+                    payload = json.loads(ev["payload_json"] or "{}")
+                except ValueError:
+                    continue
+                what = f"tool {payload.get('tool')} {json.dumps(payload.get('input') or {}, ensure_ascii=False)[:160]}" if ev["kind"] == "tool_use" else str(payload.get("text") or "")[:200]
+                lines.append(f"- last: {what}")
+        code, out, _ = await run_argv(["git", "status", "--short"], Path(cwd), timeout=30)
+        if code == 0:
+            lines.append("- uncommitted in the worktree: " + (", ".join(out.split()[1::2][:20]) or "nothing"))
+        code, out, _ = await run_argv(["git", "log", "--oneline", "-3"], Path(cwd), timeout=30)
+        if code == 0 and out.strip():
+            lines.append("- last commits: " + " | ".join(out.strip().splitlines()))
+        passed = [c["id"] for c in stage_run.checks if c.get("status") == "passed"]
+        failed = [c["id"] for c in stage_run.checks if c.get("status") == "failed"]
+        if passed or failed:
+            lines.append(f"- checks last time: passed {', '.join(passed) or '-'}; failed {', '.join(failed) or '-'}")
+        lines.append("Read the dossier's progress notes and the steps, check the worktree, then continue; do not redo finished steps.")
+        return "\n".join(lines)
+
     async def _stage_prompt(
         self,
         ticket: Ticket,
@@ -370,6 +434,7 @@ class Executor:
             office_runs_tests=bool(command_list((project.profile if project else None) or {}, "test")),
             sources=sources,
             context=doc_context,
+            recovery_note=await self._recovery_note(ticket, stage_run, wake, cwd),
             redo=redo,
             directives=await office.stages.directives(ticket),
             requirements_rev=next((d.approved_revision for d in documents if d.key == "requirements"), None),

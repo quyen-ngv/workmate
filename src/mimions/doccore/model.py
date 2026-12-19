@@ -150,6 +150,7 @@ class StageConfig(_Strict):
     checks: list[str] = Field(default_factory=list)
     gate: str | None = None
     requires_steps: bool = False
+    tools: list[str] = Field(default_factory=list)  # tool groups / names the stage is offered (tools/groups.py)
     instructions: str = ""  # after the pack is built: the full text (the named blocks, then what the stage wrote itself)
     instructions_from: list[str] = Field(default_factory=list)  # names of the pack's `instructions`, in order
 

@@ -46,7 +46,9 @@ class Plan:
         return {"scope": self.scope, "scope_note": self.note, "tests": len(self.tests)}
 
 
-OPTIONAL = ("tests_catch_change", "flaky_rerun")  # test checks the office settings or one ticket can turn off
+# test checks the office settings or one ticket can turn off. repo:test off = the owner takes the merge's test run
+# (the whole suite on the merge result) as the only one for that ticket
+OPTIONAL = ("repo:test", "tests_catch_change", "flaky_rerun")
 
 
 def ticket_options(ticket: Any) -> dict[str, Any]:

@@ -114,7 +114,7 @@ async def code_symbol(args: dict[str, Any], ctx: ToolCtx) -> str:
     return "\n".join(f"- [{s.kind}] {s.qualified}\n  {s.signature}\n  Nguồn: {s.cite}" + (f"\n  {s.doc}" if s.doc else "") for s in found) + stale
 
 
-def _graph_lines(graph: Subgraph, *, root_ids: set[int]) -> list[str]:
+def _graph_lines(graph: Subgraph) -> list[str]:
     nodes = {n.id: n for n in graph.nodes}
     lines = []
     for e in sorted(graph.edges, key=lambda e: (nodes[e.src].qualified, nodes[e.dst].qualified)):
@@ -134,7 +134,7 @@ async def code_refs(args: dict[str, Any], ctx: ToolCtx) -> str:
     if not matched:
         return "Không có ký hiệu nào tên như vậy. Thử code_symbol hoặc code_search." + stale
     head = "Khớp: " + ", ".join(s.qualified for s in matched)
-    lines = _graph_lines(graph, root_ids={s.id for s in matched})
+    lines = _graph_lines(graph)
     if not lines:
         none = "ai gọi" if direction == "callers" else "lời gọi nào tới mã trong repo"
         return f"{head}\nKhông thấy {none}. Lời gọi qua biến không rõ kiểu có thể không được nhận ra: kiểm lại bằng code_search." + stale

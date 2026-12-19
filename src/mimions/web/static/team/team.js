@@ -1338,8 +1338,32 @@ async function pageRules() {
     <label>Nội dung (guideline) / spec JSON (check, policy, gate)<textarea data-r="body" rows="4" placeholder='guideline: viết thường · check: {"cmd": ["mvn","-q","verify"]} · policy: {"deny_patterns": ["--force"]} · gate: {"when": {"paths": ["db/migrations/**"]}}'></textarea></label>
     <div><button class="btn primary" data-add-rule>Thêm rule</button></div>
     <table class="list"><tr><th>Id</th><th>Loại</th><th>Phạm vi · stage</th><th>Tiêu đề</th><th>Trạng thái</th><th></th></tr>
-    ${rules.map((r) => `<tr><td>${esc(r.id)} v${r.version}</td><td>${esc(r.kind)}</td><td>${esc(scopeName(r.scope))} · ${esc(r.stage)}</td><td>${esc(r.title)}${r.source ? ` <span class="chip">${esc(r.source)}</span>` : ""}</td><td>${esc(r.status)}</td>
+    ${rules.map((r) => `<tr><td>${esc(r.id)} v${r.version}</td><td>${esc(r.kind)}</td><td>${esc(scopeName(r.scope))} · ${esc(r.stage)}</td><td><a href="#" data-rule-open="${esc(r.id)}">${esc(r.title)}</a>${r.source ? ` <span class="chip">${esc(r.source)}</span>` : ""}${rulePaths(r) ? ` <span class="chip">${esc(rulePaths(r))}</span>` : ""}</td><td>${esc(r.status)}</td>
       <td>${r.status !== "active" ? `<button class="btn small good" data-rule-approve="${esc(r.id)}">Duyệt</button>` : ""}${r.status !== "disabled" ? `<button class="btn small" data-rule-disable="${esc(r.id)}">Tắt</button>` : ""}</td></tr>`).join("")}</table>`);
+}
+
+const rulePaths = (r) => ((r.spec?.when || {}).paths || []).join(", ");
+
+// One rule: its text as the AI gets it, and a form to change it (a save makes a new version).
+async function pageRule(id, edit = false) {
+  const { rule: r, versions } = await api(`/api/rules/${id}`);
+  const guide = r.kind === "guideline";
+  const head = `<div class="rev">${esc(r.id)} v${r.version} · ${esc(r.kind)} · ${esc(r.scope === "global" ? "Toàn bộ" : r.scope)} · bước: ${esc(r.stage)} · ${esc(r.status)}${rulePaths(r) ? ` · chỉ áp cho repo có file: ${esc(rulePaths(r))}` : ""}</div>`;
+  const back = `<button class="btn" data-page="rules">← Danh sách</button>`;
+  if (!edit) {
+    const spec = guide ? "" : `<pre>${esc(JSON.stringify(r.spec, null, 2))}</pre>`;
+    const hist = versions.length > 1 ? `<div class="rev">Các bản: ${versions.map((v) => `v${v.version}${v.updated_at ? ` (${esc(String(v.updated_at).slice(0, 10))})` : ""}`).join(" · ")}</div>` : "";
+    return sheet(r.title, `${head}<div class="doc">${md(r.body || "")}</div>${spec}${hist}<div>${back} <button class="btn primary" data-rule-edit="${esc(r.id)}">Sửa</button></div>`);
+  }
+  sheet(`Sửa ${r.id}`, `${head}
+    <div class="form">
+      <label class="grow">Tiêu đề<input data-re="title" value="${esc(r.title)}"></label>
+      <label>Bước (any, hoặc understand,plan,build,pr,close)<input data-re="stage" value="${esc(r.stage)}"></label>
+      ${guide ? `<label>Chỉ áp cho repo có file (vd. *.py, *.java; để trống = mọi repo)<input data-re="paths" value="${esc(rulePaths(r))}"></label>` : ""}
+    </div>
+    ${guide ? `<label>Nội dung (AI đọc tối đa 1.600 ký tự đầu)<textarea data-re="body" rows="20">${esc(r.body || "")}</textarea></label>`
+      : `<label>Spec JSON<textarea data-re="spec" rows="12">${esc(JSON.stringify(r.spec, null, 2))}</textarea></label>`}
+    <div>${back} <button class="btn primary" data-rule-save="${esc(r.id)}" data-rule-kind="${esc(r.kind)}">Lưu bản mới</button></div>`);
 }
 
 // ---- connections: every adapter the office knows, connected or not --------------------------------------------------
@@ -2139,6 +2163,19 @@ document.addEventListener("click", (e) => {
     const body = { title: r("title"), kind, scope: "global", stage: r("stage") || "any", body: kind === "guideline" ? text : "", spec: kind === "guideline" ? {} : JSON.parse(text || "{}") };
     await api("/api/rules", { method: "POST", body });
     await pageRules();
+  });
+  if (ds.ruleOpen) return act(() => pageRule(ds.ruleOpen));
+  if (ds.ruleEdit) return act(() => pageRule(ds.ruleEdit, true));
+  if (ds.ruleSave) return act(async () => {
+    const v = (n) => ($(`[data-re="${n}"]`)?.value || "").trim();
+    const body = { title: v("title"), stage: v("stage") || "any" };
+    if (ds.ruleKind === "guideline") {
+      const paths = v("paths").split(",").map((x) => x.trim()).filter(Boolean);
+      body.body = v("body");
+      body.spec = paths.length ? { when: { paths } } : {};
+    } else body.spec = JSON.parse(v("spec") || "{}");
+    await api(`/api/rules/${ds.ruleSave}`, { method: "PUT", body });
+    await pageRule(ds.ruleSave);
   });
   if (ds.ruleApprove) return act(async () => { await api(`/api/rules/${ds.ruleApprove}/approve`, { method: "POST" }); await pageRules(); });
   if (ds.ruleDisable) return act(async () => { await api(`/api/rules/${ds.ruleDisable}/disable`, { method: "POST" }); await pageRules(); });

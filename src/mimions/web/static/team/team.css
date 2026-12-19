@@ -83,6 +83,7 @@ code, pre { font-family: var(--mono); font-size: var(--fs-sm); }
 .brand { display: flex; align-items: center; gap: var(--gap-2); padding: var(--gap-3) var(--gap-4); font-weight: 600; border-bottom: 1px solid var(--line); }
 .brand .logo { width: 26px; height: 26px; display: block; }
 .side-scroll { flex: 1; overflow-y: auto; padding: var(--gap-2) 0; }
+.restart-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-1); padding: var(--gap-2) var(--gap-4); border-bottom: 1px solid var(--line); font-size: var(--fs-xs); }
 .side-title { display: flex; justify-content: space-between; align-items: center; padding: var(--gap-3) var(--gap-4) var(--gap-1); color: var(--faint); font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 0.06em; }
 .side-title button { background: none; border: 0; color: var(--faint); font-size: var(--fs-lg); line-height: 1; }
 .space, .tk { display: flex; align-items: center; gap: var(--gap-2); padding: 5px var(--gap-4); margin: 0 var(--gap-2); border-radius: var(--radius); cursor: pointer; border: 0; background: none; width: calc(100% - 2 * var(--gap-2)); text-align: left; }

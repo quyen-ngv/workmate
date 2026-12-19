@@ -2,7 +2,7 @@
 // panel with Files / Changes / Dossier / Nguồn / Rules / Access. Everything is live through the office's WebSocket.
 
 import { mountIde } from "./ide.js";
-import { addUsage, lineText, nextWaiting, nowText, waitView, waitingOf } from "./live.js";
+import { addUsage, lineText, nextWaiting, nowText, restartView, waitView, waitingOf } from "./live.js";
 
 const HEADERS = { "X-Requested-With": "mimions", "Content-Type": "application/json" };
 const ICON = {
@@ -43,6 +43,7 @@ const state = {
   acts: {}, // run id → activities
   views: {}, // "run:call" → the opened view under an activity line
   runTicket: {}, // run id → ticket key
+  restart: null, // GET /api/restart: a restart a person asked for, waiting for the runs in progress (AO-41)
 };
 
 // ---- helpers -------------------------------------------------------------------------------------------------
@@ -223,7 +224,7 @@ function save() {
 // ---- data ----------------------------------------------------------------------------------------------------
 
 async function loadBoard() {
-  state.board = await api(`/api/board?viewer=${encodeURIComponent(state.me)}`);
+  [state.board, state.restart] = await Promise.all([api(`/api/board?viewer=${encodeURIComponent(state.me)}`), api("/api/restart")]);
   renderSidebar();
   renderTabs();
 }
@@ -354,6 +355,14 @@ function dotWaitAttrs(t) {
   return wait ? ` data-wait-tool="${esc(wait.tool)}" data-wait-since="${esc(wait.since)}"` : "";
 }
 
+// The office waits for the runs in progress before it restarts (AO-41): what is left and the buttons.
+function restartLine() {
+  const { line } = restartView(state.restart);
+  if (!line) return "";
+  return `<div class="restart-line"><span>⏳ ${esc(line.text)}</span>
+    ${line.buttons.map((b) => `<button class="btn small" data-restart-cmd="${esc(b.cmd)}">${esc(b.label)}</button>`).join("")}</div>`;
+}
+
 function renderSidebar() {
   const { tickets, needs_you, closed_count } = state.board;
   const closedSections = closedSection("done", state.board.done_count) + closedSection("cancelled", state.board.cancelled_count);
@@ -370,6 +379,7 @@ function renderSidebar() {
   $("#sidebar").innerHTML = `
     <div class="brand"><img class="logo" src="/static/team/logo.svg" alt=""> Mimions
       ${needs_you ? `<span class="badge" title="Việc đang chờ bạn">${needs_you} cần bạn</span>` : ""}</div>
+    ${restartLine()}
     <div class="side-scroll">
       <button class="space chat-home ${state.focus ? "" : "on"}" data-chat-home><span class="ico">💬</span><span class="name">Trò chuyện với ${esc(state.chat.ai?.name || "Mimions")}</span>${state.chat.pending.length ? `<span class="badge">${state.chat.pending.length}</span>` : ""}</button>
       <div class="side-title">Việc <button data-new title="Việc mới">+</button></div>
@@ -1788,7 +1798,9 @@ function aiForm(ai) {
 }
 
 async function pageSetup() {
-  const [s, teamList, self] = await Promise.all([api("/api/setup"), api("/api/team"), api("/api/self-improve")]);
+  const [s, teamList, self, restart] = await Promise.all([api("/api/setup"), api("/api/team"), api("/api/self-improve"), api("/api/restart")]);
+  state.restart = restart;
+  const restartButton = restartView(restart).button;
   const c = s.connections;
   const integrations = s.integrations || [];  // outside systems in use, from the connections
   const status = (ok, text) => `<span class="chip ${ok ? "working" : ""}">${ok ? "✓ " : ""}${esc(text)}</span>`;
@@ -1815,6 +1827,14 @@ async function pageSetup() {
     <p class="hint">Ba lựa chọn này là mặc định chung. Từng ticket đổi riêng được bằng nút "Kiểm tra" trên ticket.</p>
     <p class="hint">Bật (mặc định): mỗi vòng kiểm tra, office chỉ chạy các file test bị sửa và các file test có nhắc tới file code bị sửa, nên nhanh hơn nhiều. Office vẫn chạy toàn bộ khi thay đổi đụng file mà mọi test phụ thuộc (conftest.py, pyproject.toml, package.json…), khi không tìm ra test liên quan, và một lần lúc merge.
       Tắt: chạy toàn bộ test ở mọi vòng. Project dùng lệnh test không nhận danh sách file thì khai thêm <code>test_changed</code> có <code>{tests}</code> trong profile.</p>
+
+    <h3>Khởi động lại</h3>
+    <div class="form">
+      <button class="btn primary" data-restart-cmd="graceful" ${restartButton.disabled ? "disabled" : ""}>Khởi động lại khi rảnh</button>
+      <label>Chờ tối đa (phút) rồi hỏi chờ tiếp hay cắt luôn<input type="number" min="1" step="1" data-restart-wait value="${esc(restart.wait_min)}"></label>
+    </div>
+    ${restartButton.hint ? `<p class="hint">${esc(restartButton.hint)}</p>` : ""}
+    <p class="hint">Không nhận lượt ticket mới (chat vẫn trả lời), chờ các lượt đang chạy xong rồi khởi động lại để nạp code mới. Từ dòng lệnh: <code>mimions restart --graceful</code>.</p>
 
     <h3>Repo / dự án</h3>
     <p class="hint">Thư mục repo trên máy này (để trống nếu repo chỉ nằm trên code host: office đọc qua kết nối). AI làm trên git worktree riêng cho mỗi việc, không sửa thẳng nhánh của bạn. Lệnh test/build để AI tự kiểm tra (để trống nếu chưa có).</p>
@@ -1998,6 +2018,14 @@ document.addEventListener("click", (e) => {
     const proj = s.projects.find((x) => x.id === t.dataset.ruleDel);
     await api(`/api/projects/${t.dataset.ruleDel}/permissions`, { method: "POST", body: { allow_rules: (proj.allow_rules || []).filter((r) => r !== t.dataset.rule) } });
     await pageSetup();
+  });
+  if (ds.restartCmd) return act(async () => {
+    const cmd = ds.restartCmd;
+    const call = { graceful: ["/api/restart", "POST", { mode: "graceful" }], now: ["/api/restart", "POST", { mode: "now" }], extend: ["/api/restart/extend", "POST"], cancel: ["/api/restart", "DELETE"] }[cmd];
+    state.restart = await api(call[0], { method: call[1], body: call[2] });
+    toast({ graceful: "Office sẽ khởi động lại khi các lượt đang chạy xong", now: "Office đang khởi động lại", extend: "Chờ thêm", cancel: "Đã huỷ khởi động lại" }[cmd]);
+    renderSidebar();
+    if (cmd === "graceful") await pageSetup();
   });
   if (ds.saveAi !== undefined) return act(async () => {
     const other = $('[data-ai="kiro"]').value.trim();
@@ -2335,6 +2363,12 @@ document.addEventListener("change", (e) => {
     await api("/api/setup/budget", { method: "POST", body: { [e.target.dataset.budget]: value } });
     toast(value ? `Trần chi phí: ${value} USD` : "Trần chi phí: không giới hạn");
   });
+  if (e.target.dataset?.restartWait !== undefined) act(async () => {
+    const minutes = Number(e.target.value);
+    if (!(minutes > 0)) { toast("Nhập số phút lớn hơn 0; chưa lưu gì"); return pageSetup(); }
+    await api("/api/setup/restart", { method: "POST", body: { wait_min: minutes } });
+    toast(`Khởi động lại khi rảnh: chờ tối đa ${minutes} phút`);
+  });
   if (e.target.dataset?.testScope !== undefined) act(async () => {
     const scope = e.target.value;
     await api("/api/setup/tests", { method: "POST", body: { scope } });
@@ -2433,6 +2467,11 @@ function connect() {
     }
     if (conv && kind.startsWith("interaction.") && (data.interaction?.payload?.conversation_id === conv)) {
       act(async () => { await loadChat(); renderChat(); renderSidebar(); });
+      return;
+    }
+    if (kind === "office.restart") {
+      state.restart = data;
+      renderSidebar();
       return;
     }
     if (kind === "run.usage") {

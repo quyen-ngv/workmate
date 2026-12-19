@@ -45,3 +45,33 @@ async def test_index_loop_sweeps_when_the_office_is_idle() -> None:
 
 async def test_index_loop_puts_a_pass_off_three_times_at_most_while_a_run_is_active() -> None:
     assert await passes({"actor": "run-1"}, sweeps_wanted=1) == 4
+
+
+async def test_a_ready_index_is_read_while_another_pass_holds_the_lock() -> None:
+    """AO-13 (19/12): after a restart the sweep reindexed a 27k-file repo for 8 minutes and code_outline on another
+    repo hung behind the lock. A repo with a ready index is read as it is; one never indexed still waits."""
+    from pathlib import Path
+
+    service = CodeIntelService(SimpleNamespace())  # type: ignore[arg-type]
+    rows = {"ready": {"state": "ready", "indexed_commit": "old"}, "new": None}
+    service._store = SimpleNamespace(repo=lambda slug: rows[slug])  # type: ignore[assignment]
+    indexed: list[str] = []
+
+    async def index(repo, **_kw):
+        indexed.append(repo.slug)
+        return repo.slug
+
+    service.index = index  # type: ignore[method-assign]
+    import mimions.services.codeintel as mod
+
+    real_state = mod.state_of
+    mod.state_of = lambda _store, slug: f"state:{slug}"  # type: ignore[assignment]
+    try:
+        ready = SimpleNamespace(slug="ready", path=Path("."), branch="main")
+        new = SimpleNamespace(slug="new", path=Path("."), branch="main")
+        async with service._lock:  # a sweep is indexing some other repo
+            got = await asyncio.wait_for(service.ensure([ready]), timeout=1)
+            assert got == ["state:ready"] and indexed == []
+            assert await service.ensure([new]) == ["new"]  # not indexed yet: indexes (waits for the lock in real life)
+    finally:
+        mod.state_of = real_state  # type: ignore[assignment]

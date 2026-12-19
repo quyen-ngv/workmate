@@ -177,6 +177,11 @@ class CodeIntelService:
         states = []
         for repo in repos:
             row = self.store.repo(repo.slug)
+            if row is not None and row["state"] == "ready" and self._lock.locked():
+                # another pass holds the lock (a background sweep of a big repo takes minutes): an AI's code tool
+                # reads the index it has, a little behind, instead of hanging until that pass ends (AO-13, 19/12)
+                states.append(state_of(self.store, repo.slug))
+                continue
             head = None
             if row is not None and row["state"] == "ready" and repo.path is not None:
                 try:

@@ -25,10 +25,10 @@ _PATH = re.compile(r"(?<![\w/~.:-])((?:[\w.-]+/)+[\w.-]+\.[A-Za-z0-9]{1,6})(?::\
 
 
 def edits_code(tpl: StageTemplate, stage_id: str | None) -> bool:
-    """From the first stage that runs code checks on: that stage and the ones after it write to the worktree."""
-    ids = [s.id for s in tpl.stages]
-    first = next((i for i, s in enumerate(tpl.stages) if any(c.startswith("repo:") or c == "tests_catch_change" for c in s.checks)), None)
-    return first is not None and stage_id in ids and ids.index(stage_id) >= first
+    """A stage that runs code checks writes to the worktree. The stages after it do not: pr only writes the
+    pr-description (the office opens the PR, AO-27) and close the dossier, so they never wait for another ticket."""
+    stage = next((s for s in tpl.stages if s.id == stage_id), None)
+    return stage is not None and any(c.startswith("repo:") or c == "tests_catch_change" for c in stage.checks)
 
 
 def plan_paths(body: str) -> set[str]:

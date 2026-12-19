@@ -30,7 +30,9 @@ import asyncio
 import contextlib
 import json
 import logging
+import ntpath
 import os
+import posixpath
 import re
 import shutil
 import sys
@@ -511,7 +513,7 @@ class _Turn:
         if mcp.get("serverName") == SERVER_NAME or str(call.get("title", "")).startswith(f"{SERVER_NAME}_"):
             verdict_ok = True  # office tools are gated inside the tool server, with their real arguments
         else:
-            name, args = _gate_view(call)
+            name, args = _gate_view(call, params.get("_meta"))
             # a tool of a team's MCP server gets the name the policy knows (mcp__<server>__<tool>), as with Claude
             mcp_name = _mcp_tool_name(call, self.spec.mcp_servers)
             if mcp_name:
@@ -690,9 +692,52 @@ def _mcp_tool_name(call: dict[str, Any], servers: Any) -> str | None:
     return None
 
 
-def _gate_view(call: dict[str, Any]) -> tuple[str, dict[str, Any]]:
-    """What a tool call is, in the office's terms (the names the policy and the activity view understand)."""
-    raw = call.get("rawInput") if isinstance(call.get("rawInput"), dict) else {}
+KIRO_TOOL_IDS = {
+    "fs_write": "Write", "str_replace": "Edit", "run_command": "Bash", "execute_bash": "Bash", "fs_read": "Read", "read_file": "Read",
+}
+KIRO_CAPABILITIES = {"fs_write": "Write", "fs_read": "Read", "shell": "Bash"}
+
+
+def _full_path(root: str, resource: str) -> str:
+    """kiro-cli names the file relative to the workspace root; the gate needs the full path. The root decides the path
+    style, so a Windows workspace gives a Windows path on any machine."""
+    if not root or ntpath.isabs(resource) or posixpath.isabs(resource):
+        return resource
+    if "\\" in root or ntpath.splitdrive(root)[0]:
+        return ntpath.join(root, resource)
+    return posixpath.join(root, resource)
+
+
+def _consent_view(meta: dict[str, Any] | None) -> tuple[str, dict[str, Any]] | None:
+    """The tool, file and command from `_meta.kiro` of a permission request (kiro-cli v3), or None when it does not
+    say enough."""
+    kiro = (meta or {}).get("kiro") or {}
+    consent = kiro.get("consent") or {}
+    tool = KIRO_TOOL_IDS.get(str(kiro.get("toolId") or "")) or KIRO_CAPABILITIES.get(str(consent.get("capability") or ""))
+    resource = str(consent.get("resource") or "")
+    if tool == "Bash":
+        command = str(kiro.get("command") or resource)
+        return ("Bash", {"command": command}) if command else None
+    if tool is None or not resource:
+        return None
+    path = _full_path(str(consent.get("workspaceRoot") or ""), resource)
+    if tool == "Edit":
+        return "Edit", {"file_path": path, "old_string": "", "new_string": ""}
+    if tool == "Write":
+        return "Write", {"file_path": path, "content": ""}
+    return "Read", {"file_path": path}
+
+
+def _gate_view(call: dict[str, Any], meta: dict[str, Any] | None = None) -> tuple[str, dict[str, Any]]:
+    """What a tool call is, in the office's terms (the names the policy and the activity view understand).
+
+    `meta` is the `_meta` of a permission request: kiro-cli v3 sends only a title ("Write File") in the tool call
+    and puts the tool, the file and the command there.
+    """
+    from_consent = _consent_view(meta)
+    if from_consent is not None:
+        return from_consent
+    raw =call.get("rawInput") if isinstance(call.get("rawInput"), dict) else {}
     kind = str(call.get("kind") or "")
     named = KIRO_TOOL_NAMES.get(str(call.get("name") or "").lower())
     path = raw.get("path") or raw.get("file_path") or next((loc.get("path") for loc in call.get("locations") or [] if loc.get("path")), None)

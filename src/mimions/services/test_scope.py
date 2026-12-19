@@ -15,7 +15,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-SCOPES = ("changed", "all")
+# changed: the test files that name a changed file; touched: only the test files the branch added or changed
+SCOPES = ("changed", "touched", "all")
 # a file of these names changes what every test sees
 WHOLE_SUITE = (
     "conftest.py", "pyproject.toml", "uv.lock", "poetry.lock", "requirements*.txt", "setup.cfg", "setup.py", "pytest.ini", "tox.ini",
@@ -179,7 +180,7 @@ def _changed(ws: Path, main: str) -> list[str] | None:
     return sorted({*committed, *loose})
 
 
-def _plan(ws: Path, main: str, profile: dict[str, Any], full: list[list[str]], command_list: Any) -> Plan:
+def _plan(ws: Path, main: str, profile: dict[str, Any], full: list[list[str]], command_list: Any, scope: str = "changed") -> Plan:
     def whole(why: str) -> Plan:
         return Plan(full, "all", f"toàn bộ test ({why})")
 
@@ -188,6 +189,15 @@ def _plan(ws: Path, main: str, profile: dict[str, Any], full: list[list[str]], c
         return whole(f"không đọc được thay đổi so với nhánh {main}")
     if not changed:
         return whole("nhánh chưa có thay đổi nào")
+    if scope == "touched":
+        own = sorted(p for p in changed if runnable(p) and (ws / p).is_file())
+        if not own:  # nothing to give the runner: the other commands (lint...) still run
+            rest = [list(argv) for argv in full if not any(tool in arg for arg in argv for tool in TAKES_FILES)]
+            return Plan(rest, "touched", "nhánh không thêm hay sửa file test nào, không chạy test")
+        commands = commands_for(profile, full, own, command_list)
+        if commands is None:
+            return whole("lệnh test của project không nhận danh sách file; khai `test_changed` có {tests} trong profile")
+        return Plan(commands, "touched", f"chỉ {len(own)} file test mới hoặc đã sửa của nhánh", own)
     if name := needs_whole_suite(changed):
         return whole(f"thay đổi có {name}, file mà mọi test phụ thuộc")
     tests, central = select(ws, changed, _git_lines(ws, "ls-files") or [])
@@ -205,8 +215,9 @@ def _plan(ws: Path, main: str, profile: dict[str, Any], full: list[list[str]], c
 
 async def plan(settings: Any, ws: Path, main: str, profile: dict[str, Any], full: list[list[str]], command_list: Any, ticket: Any = None) -> Plan:
     """The test commands of this round. `full` is the project's whole test command."""
-    if scope_of(settings, profile, ticket) == "all":
+    scope = scope_of(settings, profile, ticket)
+    if scope == "all":
         return Plan(full, "all", "toàn bộ test (cài đặt)")
     if not (ws / ".git").exists():
         return Plan(full, "all", "toàn bộ test (không phải git worktree)")
-    return await asyncio.to_thread(_plan, ws, main, profile, full, command_list)
+    return await asyncio.to_thread(_plan, ws, main, profile, full, command_list, scope)

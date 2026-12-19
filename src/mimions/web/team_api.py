@@ -1035,10 +1035,10 @@ def register_setup(app: FastAPI, office: Office) -> None:
     @app.post("/api/tickets/{key}/checks")
     async def ticket_checks(key: str, body: TicketChecksBody) -> dict[str, Any]:
         """This ticket's own test checks: which tests run (changed / all) and the optional checks, over the settings."""
-        from mimions.services.test_scope import clean_options, ticket_options
+        from mimions.services.test_scope import SCOPES, clean_options, ticket_options
 
-        if body.test_scope is not None and body.test_scope not in ("changed", "all"):
-            raise HTTPException(422, "test_scope: changed, all")
+        if body.test_scope is not None and body.test_scope not in SCOPES:
+            raise HTTPException(422, f"test_scope: {', '.join(SCOPES)}")
         before = await office.tickets.get(key)
         chosen = body.model_dump()
         chosen["repo:test"] = chosen.pop("repo_test")

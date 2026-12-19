@@ -1263,7 +1263,8 @@ async function pageTicketChecks(key) {
       <option value="off" ${own[name] === false ? "selected" : ""}>Tắt cho ticket này</option></select></label>`;
   const body = sheet(`Kiểm tra của ${key}`, `<div class="form">
       <label>Test chạy ở mỗi vòng<select data-tc="test_scope">
-        <option value="" ${own.test_scope ? "" : "selected"}>Theo cài đặt chung (đang ${office.scope === "all" ? "toàn bộ" : "chỉ test liên quan"})</option>
+        <option value="" ${own.test_scope ? "" : "selected"}>Theo cài đặt chung (đang ${office.scope === "all" ? "toàn bộ" : office.scope === "touched" ? "chỉ test mới hoặc đã sửa" : "test liên quan"})</option>
+        <option value="touched" ${own.test_scope === "touched" ? "selected" : ""}>Chỉ file test mới hoặc đã sửa của nhánh</option>
         <option value="changed" ${own.test_scope === "changed" ? "selected" : ""}>Chỉ test liên quan tới thay đổi</option>
         <option value="all" ${own.test_scope === "all" ? "selected" : ""}>Toàn bộ test</option></select></label>
       ${flagSel("repo:test", "Chạy test ở bước Làm (repo:test)")}
@@ -1651,7 +1652,10 @@ async function pageSetup() {
     ${aiForm(s.ai)}
 
     <h3>Kiểm tra</h3>
-    <div class="form"><label class="check"><input type="checkbox" data-test-scope ${s.tests?.scope === "all" ? "" : "checked"}> Chỉ chạy test liên quan tới thay đổi</label>
+    <div class="form"><label>Test chạy ở mỗi vòng kiểm tra<select data-test-scope>
+        <option value="touched" ${s.tests?.scope === "touched" ? "selected" : ""}>Chỉ file test mới hoặc đã sửa của nhánh</option>
+        <option value="changed" ${s.tests?.scope === "changed" ? "selected" : ""}>Test liên quan tới thay đổi</option>
+        <option value="all" ${s.tests?.scope === "all" ? "selected" : ""}>Toàn bộ test</option></select></label>
       <label class="check"><input type="checkbox" data-test-check="tests_catch_change" ${s.tests?.tests_catch_change ? "checked" : ""}> Check mutant (tests_catch_change): đặt code đã sửa về bản gốc rồi chạy lại test, test phải đỏ</label>
       <label class="check"><input type="checkbox" data-test-check="flaky_rerun" ${s.tests?.flaky_rerun ? "checked" : ""}> Check flaky (flaky_rerun): chạy lại test ở bước PR để xem kết quả có ổn định không</label>
       <label class="check"><input type="checkbox" data-test-check="merge_test" ${s.tests?.merge_test ? "checked" : ""}> Chạy toàn bộ test trên kết quả merge trước khi đưa vào nhánh chính (tắt: merge xong ngay, không test lại)</label></div>
@@ -2157,9 +2161,9 @@ document.addEventListener("change", (e) => {
     toast(`${e.target.dataset.testCheck}: ${e.target.checked ? "bật" : "tắt"} (mặc định chung)`);
   });
   if (e.target.dataset?.testScope !== undefined) act(async () => {
-    const scope = e.target.checked ? "changed" : "all";
+    const scope = e.target.value;
     await api("/api/setup/tests", { method: "POST", body: { scope } });
-    toast(scope === "changed" ? "Office chỉ chạy test liên quan tới thay đổi" : "Office chạy toàn bộ test ở mọi vòng");
+    toast(`Test mỗi vòng: ${e.target.selectedOptions[0].textContent}`);
   });
   const id = e.target.dataset?.permMode;
   if (id) act(async () => { await api(`/api/projects/${id}/permissions`, { method: "POST", body: { mode: e.target.value } }); toast("Đã đổi quyền của AI cho dự án"); await pageSetup(); });

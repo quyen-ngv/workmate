@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from mimions.app import Office
+from mimions.domain import ci
 from mimions.domain.errors import NotFound, OfficeError
 from mimions.domain.queue import order_board
 from mimions.domain.stage import TEMPLATE_TITLES, default_templates, stage_marks
@@ -337,6 +338,8 @@ def register(app: FastAPI, office: Office) -> None:
             "review_acs": await office.stages.review_acs(ticket.id),
             "ui_evidence": await office.stages.ui_evidence(ticket.id),
             "merge": await office.merges.panel(ticket.key) if ticket.stage == "pr" else {"available": False},
+            # CI of the pull request's head commit, kept on the current stage pr run (AO-26)
+            "ci": ci.view(next((r.ci for r in reversed(runs) if r.stage == "pr"), {})) if ticket.stage == "pr" and ticket.pr_url else None,
             "budget": await office.budget.state(ticket),
             "docs": await docs_panel(ticket),
         }

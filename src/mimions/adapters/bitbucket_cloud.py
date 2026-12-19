@@ -14,7 +14,7 @@ import httpx
 from pydantic import BaseModel, Field, field_validator
 
 from mimions.adapters._http import TIMEOUT_S, Http, now_iso, owner_repo, tls
-from mimions.ports.code import ChangedFile, CloneAuth, PrComment, PullRequest, RepoRef, TreeEntry, WebhookEvent
+from mimions.ports.code import ChangedFile, CiCheck, CloneAuth, PrComment, PullRequest, RepoRef, TreeEntry, WebhookEvent
 from mimions.ports.connection import Capability, ConnectorError, Health
 
 LABEL = "Bitbucket"
@@ -56,6 +56,10 @@ def diff_spec(base: str, head: str) -> str:
 
 
 PR_STATES = {"OPEN": "open", "MERGED": "merged", "DECLINED": "declined", "SUPERSEDED": "declined"}
+# AO-26, checked on 2026-12-20 against the reference "Commit statuses" (List commit statuses for a commit) and the
+# event payloads page (Commit status created / updated).
+BUILD_STATES = {"SUCCESSFUL": "passed", "FAILED": "failed", "STOPPED": "failed", "INPROGRESS": "running"}
+CI_EVENTS = frozenset({"repo:commit_status_created", "repo:commit_status_updated"})
 FILE_STATUS = {"added": "added", "removed": "removed", "modified": "modified", "renamed": "renamed"}
 
 
@@ -71,6 +75,16 @@ class BitbucketCloudConfig(BaseModel):
         if not _NAME_RE.fullmatch(value):
             raise ValueError("workspace chỉ gồm chữ, số, dấu chấm, gạch dưới, gạch nối")
         return value
+
+
+def build_check(status: dict[str, Any]) -> CiCheck:
+    """A build status of Bitbucket (Cloud and Server share the shape: key, name, state, description, url)."""
+    return CiCheck(
+        name=str(status.get("name") or status.get("key") or ""),
+        state=BUILD_STATES.get(str(status.get("state") or "").upper(), "running"),
+        description=str(status.get("description") or ""),
+        url=str(status.get("url") or ""),
+    )
 
 
 def _safe_path(path: str) -> str:
@@ -218,6 +232,7 @@ class BitbucketCloud:
             destination=str(((data.get("destination") or {}).get("branch") or {}).get("name") or ""),
             author=str((data.get("author") or {}).get("display_name") or ""),
             merged=state == "merged",
+            head_commit=str(((data.get("source") or {}).get("commit") or {}).get("hash") or ""),
         )
 
     async def pr_create(self, repo: RepoRef, source: str, destination: str, title: str, body: str) -> PullRequest:
@@ -267,6 +282,13 @@ class BitbucketCloud:
             return None
         return RepoRef(slug=f"{self.config.workspace}/{name}", url=f"https://{WEB_HOST}/{self.config.workspace}/{name}"), int(number)
 
+    # ---- CI
+
+    async def ci_checks(self, repo: RepoRef, commit: str) -> list[CiCheck]:
+        """The build statuses of a commit (Bitbucket Pipelines, Jenkins, any CI that reports to Bitbucket)."""
+        found = await self._paged(self._path(repo, f"/commit/{quote(commit, safe='')}/statuses"), {"pagelen": 100})
+        return [build_check(status) for status in found]
+
     # ---- events
 
     def verify_webhook(self, headers: dict[str, str], body: bytes) -> WebhookEvent | None:
@@ -303,4 +325,7 @@ class BitbucketCloud:
                 pr_id=int(pull["id"]) if pull.get("id") is not None else None,
                 raw=payload,
             )
+        if event in CI_EVENTS:
+            status = payload.get("commit_status") or {}
+            return WebhookEvent(kind="ci", repo=repo, commit=str((status.get("commit") or {}).get("hash") or ""), raw=payload)
         return WebhookEvent(kind="other", repo=repo, raw=payload)

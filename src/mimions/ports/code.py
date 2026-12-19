@@ -42,6 +42,17 @@ class PullRequest(BaseModel):
     destination: str = ""
     author: str = ""
     merged: bool = False
+    head_commit: str = ""  # the last commit of the source branch: the one whose CI counts
+
+
+class CiCheck(BaseModel):
+    """One check run, commit status or build of a commit (AO-26)."""
+
+    name: str
+    state: str  # passed | failed | running
+    description: str = ""
+    url: str = ""
+    ref: str = ""  # what the adapter needs to read the errors of this check (`ci_errors`); "" when it has none
 
 
 class PrComment(BaseModel):
@@ -55,7 +66,7 @@ class PrComment(BaseModel):
 
 
 class WebhookEvent(BaseModel):
-    kind: str  # push | pr_opened | pr_updated | pr_merged | pr_declined | pr_comment | other
+    kind: str  # push | pr_opened | pr_updated | pr_merged | pr_declined | pr_comment | ci | other
     repo: str = ""  # slug
     ref: str = ""  # branch
     commit: str = ""
@@ -96,6 +107,12 @@ class CodeHost(Protocol):
     async def pr_reply(self, repo: RepoRef, pr_id: int, text: str, *, parent_id: int | None = None) -> None: ...
 
     def parse_pr_url(self, url: str) -> tuple[RepoRef, int] | None: ...
+
+    # ---- CI: the checks and builds the host knows for a commit (optional: a host without it has no CI)
+    async def ci_checks(self, repo: RepoRef, commit: str) -> list[CiCheck]: ...
+
+    # What went wrong in one failed check, as text (optional: "" or missing when the host tells nothing more)
+    async def ci_errors(self, repo: RepoRef, check: CiCheck) -> str: ...
 
     # ---- events
     def verify_webhook(self, headers: dict[str, str], body: bytes) -> WebhookEvent | None: ...  # None: bad signature

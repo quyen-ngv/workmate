@@ -648,7 +648,16 @@ function checkList(d, t) {
       ${UNWAIVABLE.includes(c.id) ? `<span class="chip">không miễn được</span>` : form?.waive === c.id ? waiveForm(c.id, form.text) : `<button class="btn small" data-waive="${esc(c.id)}" title="Coi check này là đã qua trong lượt này (cần lý do)">Miễn</button>`}</li>`)
     .concat([...waived.values()].map((w) => `<li class="check-waived">⚠️ <b>${esc(w.check)}</b> <span class="chip warn">đã miễn</span>
       <div class="reply">bởi ${esc(w.by_name)} · ${esc(String(w.at || "").slice(0, 16).replace("T", " "))} · ${esc(w.reason)}</div></li>`));
-  return `<div class="review checks"><div class="who">Kiểm tra (lần ${esc(run.attempt)})</div><ul>${rows.join("")}</ul></div>`;
+  const round = roundText(run.rounds);
+  return `<div class="review checks"><div class="who">Kiểm tra (lần ${esc(run.attempt)}${round ? ` · ${esc(round)}` : ""})</div><ul>${rows.join("")}</ul></div>`;
+}
+
+// Failed stage_complete rounds of a stage run against its limit (AO-23): "vòng 2/3"; the latest round holds the limit
+// in force, 0 = no limit.
+function roundText(rounds) {
+  if (!rounds?.length) return "";
+  const limit = rounds[rounds.length - 1].limit;
+  return limit ? `vòng ${rounds.length}/${limit}` : `vòng ${rounds.length}, không giới hạn`;
 }
 
 // Inline forms of "Miễn" and "Ép trạng thái": the reason is typed on the page; the send button stays disabled while
@@ -937,6 +946,15 @@ function card(item, key) {
       <div class="q">${esc(p.reason)}</div>${failed ? `<ul>${failed}</ul>` : ""}
       <div class="composer inline"><textarea placeholder="Ghi chú khi đồng ý / không đồng ý…" data-text></textarea></div>
       <div class="opts"><button class="btn good" data-approve="1">Đồng ý miễn</button><button class="btn bad" data-approve="0">Không, sửa đi</button></div></div>`;
+  }
+  if (item.kind === "round_limit") {
+    const rounds = (p.rounds || []).map((r) => `<li>Vòng ${esc(r.n)}/${esc(r.limit)}: ❌ ${esc((r.failed || []).join(", "))}
+      ${r.summary ? `<div class="reply">AI ghi: ${esc(r.summary)}</div>` : ""}</li>`).join("");
+    return `<div class="card" data-card="${esc(item.id)}"><div class="who">⛔ AI đã sửa check hết ${esc(p.limit)} vòng ở ${esc(p.stage_title)} mà vẫn fail — ai cũng trả lời được</div>
+      <ul>${rounds}</ul>
+      <div class="composer inline"><textarea placeholder="Ghi chú cho AI khi cho thêm vòng (không bắt buộc)…" data-text></textarea></div>
+      <div class="opts"><button class="btn good" data-approve="1" title="Số vòng về 0, AI chạy tiếp và đọc ghi chú">Cho thêm vòng</button>
+        <button class="btn bad" data-approve="0" title="Đóng thẻ, ticket ở lại chờ người, AI không chạy lại">Tôi tự xử lý</button></div></div>`;
   }
   if (item.kind === "approve_tool") {
     const where = p.project ? ` trong ${esc(p.project)}` : "";
@@ -1301,10 +1319,16 @@ async function pageTicketChecks(key) {
       ${flagSel("tests_catch_change", "Check mutant (tests_catch_change)")}
       ${flagSel("flaky_rerun", "Check flaky (flaky_rerun, bước PR)")}
       ${flagSel("merge_test", "Chạy test lúc merge")}
+      <label>Số vòng sửa check tối đa trước khi gọi người<input type="number" min="0" step="1" data-tc="round_limit" value="${esc(own.round_limit ?? "")}"
+        placeholder="Theo cài đặt chung (đang ${esc(roundLimitText(office.round_limit))})"></label>
     </div>
     <p class="hint">Chỉ áp cho ticket này, từ vòng kiểm tra kế tiếp. Check đang chạy dở không bị dừng.</p>
     <div><button class="btn primary" data-save-ticket-checks="${esc(key)}">Lưu</button></div>`);
   body.dataset.page = "ticket-checks";
+}
+
+function roundLimitText(limit) {
+  return limit ? `${limit} vòng` : "không giới hạn";
 }
 
 // "Mở lại" a closed ticket: back to a stage (up to where it ended) with a required reason; default build.
@@ -1712,7 +1736,8 @@ async function pageSetup() {
         <option value="all" ${s.tests?.scope === "all" ? "selected" : ""}>Toàn bộ test</option></select></label>
       <label class="check"><input type="checkbox" data-test-check="tests_catch_change" ${s.tests?.tests_catch_change ? "checked" : ""}> Check mutant (tests_catch_change): đặt code đã sửa về bản gốc rồi chạy lại test, test phải đỏ</label>
       <label class="check"><input type="checkbox" data-test-check="flaky_rerun" ${s.tests?.flaky_rerun ? "checked" : ""}> Check flaky (flaky_rerun): chạy lại test ở bước PR để xem kết quả có ổn định không</label>
-      <label class="check"><input type="checkbox" data-test-check="merge_test" ${s.tests?.merge_test ? "checked" : ""}> Chạy toàn bộ test trên kết quả merge trước khi đưa vào nhánh chính (tắt: merge xong ngay, không test lại)</label></div>
+      <label class="check"><input type="checkbox" data-test-check="merge_test" ${s.tests?.merge_test ? "checked" : ""}> Chạy toàn bộ test trên kết quả merge trước khi đưa vào nhánh chính (tắt: merge xong ngay, không test lại)</label>
+      <label>Số vòng sửa check tối đa trước khi gọi người (0 = không giới hạn)<input type="number" min="0" step="1" data-round-limit value="${esc(s.tests?.round_limit ?? 3)}"></label></div>
     <p class="hint">Ba lựa chọn này là mặc định chung. Từng ticket đổi riêng được bằng nút "Kiểm tra" trên ticket.</p>
     <p class="hint">Bật (mặc định): mỗi vòng kiểm tra, office chỉ chạy các file test bị sửa và các file test có nhắc tới file code bị sửa, nên nhanh hơn nhiều. Office vẫn chạy toàn bộ khi thay đổi đụng file mà mọi test phụ thuộc (conftest.py, pyproject.toml, package.json…), khi không tìm ra test liên quan, và một lần lúc merge.
       Tắt: chạy toàn bộ test ở mọi vòng. Project dùng lệnh test không nhận danh sách file thì khai thêm <code>test_changed</code> có <code>{tests}</code> trong profile.</p>
@@ -1942,7 +1967,8 @@ document.addEventListener("click", (e) => {
   if (ds.saveTicketChecks !== undefined) return act(async () => {
     const pick = (n) => $(`[data-tc="${n}"]`).value;
     const flag = (n) => (pick(n) === "" ? null : pick(n) === "on");
-    await api(`/api/tickets/${ds.saveTicketChecks}/checks`, { method: "POST", body: { test_scope: pick("test_scope") || null, repo_test: flag("repo:test"), tests_catch_change: flag("tests_catch_change"), flaky_rerun: flag("flaky_rerun"), merge_test: flag("merge_test") } });
+    const roundLimit = pick("round_limit").trim() === "" ? null : Number(pick("round_limit"));
+    await api(`/api/tickets/${ds.saveTicketChecks}/checks`, { method: "POST", body: { test_scope: pick("test_scope") || null, repo_test: flag("repo:test"), tests_catch_change: flag("tests_catch_change"), flaky_rerun: flag("flaky_rerun"), merge_test: flag("merge_test"), round_limit: roundLimit } });
     $("#overlay").hidden = true;
     toast("Đã lưu; áp dụng từ vòng kiểm tra kế tiếp của ticket");
     await refresh(ds.saveTicketChecks);
@@ -2233,6 +2259,10 @@ document.addEventListener("change", (e) => {
     const scope = e.target.value;
     await api("/api/setup/tests", { method: "POST", body: { scope } });
     toast(`Test mỗi vòng: ${e.target.selectedOptions[0].textContent}`);
+  });
+  if (e.target.dataset?.roundLimit !== undefined) act(async () => {
+    const r = await api("/api/setup/tests", { method: "POST", body: { round_limit: Number(e.target.value) } });
+    toast(`Số vòng sửa check tối đa: ${roundLimitText(r.round_limit)} (mặc định chung)`);
   });
   const id = e.target.dataset?.permMode;
   if (id) act(async () => { await api(`/api/projects/${id}/permissions`, { method: "POST", body: { mode: e.target.value } }); toast("Đã đổi quyền của AI cho dự án"); await pageSetup(); });

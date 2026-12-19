@@ -41,7 +41,9 @@ def runtime() -> FakeRuntime:
 
 @pytest.fixture
 async def office(tmp_path, runtime) -> AsyncIterator[Office]:
-    o = Office(Settings(data_dir=tmp_path / "home", approval_wait_s=0.05), runtime=runtime)
+    # these tests finish a stage many times over to test the checks themselves; the round limit has tests of its own
+    # (test_check_rounds.py), so it is off here (AO-23)
+    o = Office(Settings(data_dir=tmp_path / "home", approval_wait_s=0.05, check_round_limit=0), runtime=runtime)
     seed_db(o.settings.db_path)
     await o.open()
     await o.start_notifier()

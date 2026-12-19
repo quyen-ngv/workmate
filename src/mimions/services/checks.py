@@ -30,7 +30,7 @@ from mimions.domain.stage import StageDef, StageRun
 from mimions.domain.work import Project, Ticket
 from mimions.proctree import kill_tree
 
-from . import test_scope
+from . import check_errors, test_scope
 from .doccontext import CHANGE_KIND, IMPACT_TOOLS, KIND_VI
 
 if TYPE_CHECKING:
@@ -84,6 +84,7 @@ class CheckResult(BaseModel):
     summary: str
     output_ref: str | None = None
     data: dict[str, Any] = {}
+    detail: str | None = None  # the error lines filtered out of a failed command's log (services/check_errors.py)
 
     @property
     def failed(self) -> bool:
@@ -216,8 +217,9 @@ class CheckRunner:
             if code != 0:
                 ref = self._save(ctx, check_id, "\n\n".join(outputs))
                 return CheckResult(
-                    id=check_id, status="failed", summary=f"`{' '.join(argv)[:80]}` → exit {code}{note}", output_ref=ref, data={"exit": code, **state}
-                )
+                    id=check_id, status="failed", summary=f"`{' '.join(argv)[:80]}` → exit {code}{note}", output_ref=ref, data={"exit": code, **state},
+                    detail=self._detail(out),
+                )  # fmt: skip
         ref = self._save(ctx, check_id, "\n\n".join(outputs))
         return CheckResult(id=check_id, status="passed", summary=f"{len(argv_list)} lệnh chạy thành công{note}", output_ref=ref, data=state)
 
@@ -239,9 +241,13 @@ class CheckRunner:
             outputs.append(f"$ {' '.join(argv)}\n{out}\n(exit {code}, {secs:.0f}s)")
             if code != 0:
                 ref = self._save(ctx, check_id, "\n\n".join(outputs))
-                return CheckResult(id=check_id, status="failed", summary=f"{rule.id} {rule.title}: exit {code}", output_ref=ref)
+                return CheckResult(id=check_id, status="failed", summary=f"{rule.id} {rule.title}: exit {code}", output_ref=ref, detail=self._detail(out))
         ref = self._save(ctx, check_id, "\n\n".join(outputs))
         return CheckResult(id=check_id, status="passed", summary=f"{rule.id} {rule.title}", output_ref=ref)
+
+    def _detail(self, output: str) -> str:
+        """The error lines of the command that failed, redacted like the saved log."""
+        return check_errors.filter_log(self.office.redact(output))
 
     def _env(self, ctx: CheckContext) -> dict[str, str]:
         return project_env(self.office, ctx.project)

@@ -707,6 +707,7 @@ class TestsBody(BaseModel):
     tests_catch_change: bool | None = None
     flaky_rerun: bool | None = None
     merge_test: bool | None = None  # the test run on the merge result
+    round_limit: int | None = None  # failed stage_complete rounds before a person is called; 0 = no limit
 
 
 class TicketChecksBody(BaseModel):
@@ -717,12 +718,22 @@ class TicketChecksBody(BaseModel):
     tests_catch_change: bool | None = None
     flaky_rerun: bool | None = None
     merge_test: bool | None = None
+    round_limit: int | None = None
 
 
 def _tests_setup(settings: Any) -> dict[str, Any]:
     from mimions.services.test_scope import OPTIONAL
 
-    return {"scope": settings.test_scope, **{check: check not in settings.checks_off for check in OPTIONAL}}
+    return {
+        "scope": settings.test_scope,
+        **{check: check not in settings.checks_off for check in OPTIONAL},
+        "round_limit": settings.check_round_limit,
+    }
+
+
+def _check_round_limit(value: int | None) -> None:
+    if value is not None and value < 0:
+        raise HTTPException(422, "round_limit: số nguyên ≥ 0 (0 = không giới hạn)")
 
 
 class AiBody(BaseModel):
@@ -1035,10 +1046,13 @@ def register_setup(app: FastAPI, office: Office) -> None:
 
         if body.scope is not None and body.scope not in SCOPES:
             raise HTTPException(422, f"scope: {', '.join(SCOPES)}")
+        _check_round_limit(body.round_limit)
         settings = office.settings
         before = _tests_setup(settings)
         if body.scope is not None:
             settings.test_scope = body.scope
+        if body.round_limit is not None:
+            settings.check_round_limit = body.round_limit
         off = set(settings.checks_off)
         for check in OPTIONAL:
             on = getattr(body, check, None)
@@ -1048,6 +1062,7 @@ def register_setup(app: FastAPI, office: Office) -> None:
         path = settings.config_path
         data = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.exists() else {}
         data["test_scope"], data["checks_off"] = settings.test_scope, settings.checks_off
+        data["check_round_limit"] = settings.check_round_limit
         path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
         after = _tests_setup(settings)
         await office.audit.record("setup:tests", "changed", target="office", detail={"from": before, "to": after})
@@ -1060,6 +1075,7 @@ def register_setup(app: FastAPI, office: Office) -> None:
 
         if body.test_scope is not None and body.test_scope not in SCOPES:
             raise HTTPException(422, f"test_scope: {', '.join(SCOPES)}")
+        _check_round_limit(body.round_limit)
         before = await office.tickets.get(key)
         chosen = body.model_dump()
         chosen["repo:test"] = chosen.pop("repo_test")

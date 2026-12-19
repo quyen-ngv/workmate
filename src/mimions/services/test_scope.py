@@ -51,10 +51,12 @@ class Plan:
 # (the whole suite on the merge result) as the only one for that ticket
 # merge_test is not a stage check: the test run on the merge result, before main moves (services/merges.py)
 OPTIONAL = ("repo:test", "tests_catch_change", "flaky_rerun", "merge_test")
+DEFAULT_ROUND_LIMIT = 3
 
 
 def ticket_options(ticket: Any) -> dict[str, Any]:
-    """The choices a ticket made for itself: {"test_scope": "changed"|"all", "<optional check>": bool}; {} = none."""
+    """The choices a ticket made for itself: {"test_scope": "changed"|"all", "<optional check>": bool, "round_limit": int};
+    {} = none."""
     raw = getattr(ticket, "checks_json", None)
     if not raw:
         return {}
@@ -73,7 +75,18 @@ def clean_options(data: dict[str, Any]) -> dict[str, Any]:
     for check in OPTIONAL:
         if isinstance(data.get(check), bool):
             out[check] = data[check]
+    limit = data.get("round_limit")
+    if isinstance(limit, int) and not isinstance(limit, bool) and limit >= 0:
+        out["round_limit"] = limit
     return out
+
+
+def round_limit(settings: Any, ticket: Any) -> int:
+    """Failed stage_complete rounds allowed before a person is called (AO-23): the ticket's own, then the office's; 0 = none."""
+    own = ticket_options(ticket).get("round_limit")
+    if own is not None:
+        return int(own)
+    return max(int(getattr(settings, "check_round_limit", DEFAULT_ROUND_LIMIT)), 0)
 
 
 def scope_of(settings: Any, profile: dict[str, Any], ticket: Any = None) -> str:

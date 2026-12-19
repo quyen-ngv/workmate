@@ -449,6 +449,9 @@ def build(
         if reason.get("waive_rejected"):
             note = f" Note: {reason['note']}" if reason.get("note") else ""
             delta += ["", f"A person refused to skip check {reason['waive_rejected']}; it stays required.{note} Fix it."]
+        if reason.get("more_rounds"):
+            note = f" Their note: {reason['note']}" if reason.get("note") else ""
+            delta += ["", f"A person gave you more rounds to fix the failing checks (the count starts again at 0).{note}"]
         if reason.get("steer"):
             delta += ["", f"Direction from {reason.get('by') or 'a person'}: {reason['steer']}"]
     if changes:

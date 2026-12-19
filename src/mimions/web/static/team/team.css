@@ -103,6 +103,7 @@ code, pre { font-family: var(--mono); font-size: var(--fs-sm); }
 .dot.paused { background: var(--warn); }
 .dot.done { background: var(--faint); }
 .dot.cancelled { background: none; box-shadow: inset 0 0 0 1px var(--faint); }
+.dot.working.warn { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-bg); } /* its turn waits too long for a tool (AO-16) */
 .closed-head { width: 100%; background: none; border: 0; cursor: pointer; }
 .closed-head:hover { color: var(--muted); }
 .tk.closed .name { color: var(--muted); }

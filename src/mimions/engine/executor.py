@@ -247,6 +247,7 @@ class Executor:
             elif session_id and run_id not in office.stages.finished_runs:
                 await office.runs.save_session(session_key, actor.id, session_id, str(ws.path))
             if stage_run is not None:
+                await office.runs.take_live(run_id)  # the final tokens replace the ones counted during the turn (AO-16)
                 await office.stages.add_usage(stage_run.id, usage, cost, session_id)
             status, error = await self._settle(result, ticket, run_id, actor.id, gate, runtime_name(model))
             if status == RunStatus.FAILED and result.status == TurnStatus.ERROR:

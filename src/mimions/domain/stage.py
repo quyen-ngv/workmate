@@ -132,6 +132,7 @@ class StageRun(BaseModel):
     steps: list[Step] = Field(default_factory=list)
     review: dict[str, Any] = Field(default_factory=dict)  # review findings with ids and replies (services/review.py)
     waivers: list[dict[str, Any]] = Field(default_factory=list)  # checks people waived in this run (services/stages.py waive)
+    rounds: list[dict[str, Any]] = Field(default_factory=list)  # failed stage_complete rounds since the last reset (AO-23)
 
 
 STAGE_TITLES = {

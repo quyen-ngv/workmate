@@ -1,7 +1,7 @@
 """Prompt pack for tickets that run through stages (team copilot).
 
-The pack is runtime independent: Claude gets [base … stage] as its system prompt (stable within a stage
-session, so it is cached) and [delta] as the turn; Kiro (no system prompt) gets everything in the first message
+The pack is runtime independent: Claude gets [base, rules, stage] as its system prompt (stable within a stage
+session, so it is cached) and [known, dossier] (first turn of a session only) plus [delta] as the turn; Kiro (no system prompt) gets everything in the first message
 of the session and only [delta] afterwards — the runtime adapter decides, the pack only builds the parts.
 
     [base]     who the AI is and how it works with people (gates, dossier, steps, checks)
@@ -18,12 +18,13 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from mimions.core.schedule import describe_now
+from mimions.domain import directives as cd
 from mimions.domain.knowledge import Memory, Skill
 from mimions.domain.org import Actor
 from mimions.domain.run import WakeRequest
 from mimions.domain.stage import StageDef, StageRun, StageTemplate
 from mimions.domain.work import Comment, Interaction, InteractionKind, Ticket
-from mimions.engine.context import active_first, skill_line
+from mimions.engine.context import active_first, skill_line, thinking_line
 
 DOSSIER_LIMIT = 12_000
 RULES_LIMIT = 8_000
@@ -365,16 +366,21 @@ def build(
     office_runs_tests: bool = False,
     sources: list[dict[str, Any]] | None = None,
     context: str = "",
+    recovery_note: str = "",
     redo: str = "",
+    directives: list[cd.Directive] | None = None,
+    requirements_rev: int | None = None,
 ) -> StagePrompt:
     """`context`: the Context block the office built for a ticket in a pack flow (services/doccontext.py);
-    `redo`: what a run after a rejection is told besides the reviewer's note."""
+    `redo`: what a run after a rejection is told besides the reviewer's note; `directives`: the ticket's binding
+    directives (in the system prompt, so a resumed session has them too); `requirements_rev`: the approved revision
+    of the requirements, which wins over the ticket's original description (AO-18)."""
     parts: dict[str, str] = {}
     team = f" of team {team_name}" if team_name else ""
     parts["base"] = "\n\n".join(
         [
             f"You are {actor.name}, AI Engineer{team}.",
-            f"Use {language} for everything people read: questions, comments, documents, the dossier.",
+            f"Use {language} for everything people read: questions, comments, documents, the dossier. " + thinking_line(language),
             _base(stage),
         ]
     )
@@ -414,6 +420,7 @@ def build(
             )
             if approved
             else "",
+            cd.render(directives or [], answer=cd.CHECK in stage.checks),
             "# Ticket",
             f"{ticket.key} — {ticket.title}" + (f" (Jira {ticket.jira_key})" if ticket.jira_key else ""),
             project_line,
@@ -429,18 +436,26 @@ def build(
     if len(body) > DOSSIER_LIMIT:
         body = body[:DOSSIER_LIMIT] + "\n…(truncated: read the full dossier with doc_get)"
     parts["dossier"] = f"# Dossier (current)\n{body}" if body else "# Dossier\n(empty: start it with dossier_update)"
-    system = "\n\n".join(p for p in (parts["base"], parts["rules"], parts["known"], parts["stage"], parts["dossier"]) if p)
+    # The system prompt holds only what stays the same for the whole stage session, so its cache is kept from turn to
+    # turn (AO-35). The dossier and what the team knows change: a fresh session reads them in its first message; a
+    # resumed one already has them in its transcript and reads the dossier again with doc_get when it needs to.
+    system = "\n\n".join(p for p in (parts["base"], parts["rules"], parts["stage"]) if p)
 
     delta = [f"Now: {describe_now()}."]
+    if not resumed:
+        delta += [p for p in (parts["known"], parts["dossier"]) if p]
     reasons = wake.payload.get("reasons", [])
     redo_told = False
     if not resumed:
         delta += [
             f"You start stage {stage.id} of {ticket.key} in a fresh session.",
             "",
+            *([f"The approved requirements (rev {requirements_rev}) are the source of truth where the description below says otherwise."] if requirements_rev else []),
             "Ticket description:",
             ticket.description or "(none)",
         ]
+    if recovery_note:
+        delta += ["", recovery_note]
     for reason in reasons:
         if reason.get("redo"):
             delta += ["", f"The gate sent this stage back. Reviewer's note: {reason['redo']}"]

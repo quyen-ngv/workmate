@@ -48,12 +48,12 @@ def test_a_partial_path_matches_the_full_one() -> None:
     assert overlap.shared(a, overlap.plan_paths(PLAN_C)) == []
 
 
-def test_code_stages_start_at_the_first_stage_with_code_checks() -> None:
+def test_only_a_stage_with_code_checks_edits_code() -> None:
     tpl = StageTemplate(
         name="code",
         stages=[StageDef(id="understand"), StageDef(id="plan"), StageDef(id="build", checks=["repo:test"]), StageDef(id="pr")],
     )
-    assert [s.id for s in tpl.stages if overlap.edits_code(tpl, s.id)] == ["build", "pr"]
+    assert [s.id for s in tpl.stages if overlap.edits_code(tpl, s.id)] == ["build"]  # pr only writes the pr-description (AO-27)
 
 
 async def _ticket(office: Office, actor_id: str, title: str, stage: str, plan: str) -> int:

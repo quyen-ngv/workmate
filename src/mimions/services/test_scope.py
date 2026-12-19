@@ -25,6 +25,8 @@ WHOLE_SUITE = (
 )  # fmt: skip
 RUNNABLE = ("test_*", "*_test.*", "*.test.*", "*.spec.*", "*Test.*", "*Tests.*")  # a file the runner collects tests from
 TAKES_FILES = ("pytest", "py.test", "jest", "vitest")  # runners that take test files as trailing arguments
+JS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")
+RUNNER_FILES = {"pytest": (".py",), "py.test": (".py",), "jest": JS, "vitest": JS}  # the files each runner collects
 PLACEHOLDER = "{tests}"
 GENERIC = {"index", "main", "mod", "utils", "util", "types", "base", "common", "core", "app"}  # too common to search by
 MAX_TESTS = 120
@@ -162,7 +164,17 @@ def commands_for(profile: dict[str, Any], full: list[list[str]], tests: list[str
     takes = [any(tool in arg for arg in argv for tool in TAKES_FILES) for argv in full]
     if not any(takes):
         return None
-    return [[*argv, *tests] if t else list(argv) for argv, t in zip(full, takes, strict=True)]
+    out = []
+    for argv, t in zip(full, takes, strict=True):
+        if not t:
+            out.append(list(argv))
+            continue
+        # a runner gets only the files of its language: pytest exits 5 on a .mjs file before running any test (AO-16)
+        tool = next(tool for arg in argv for tool in TAKES_FILES if tool in arg)
+        own = [f for f in tests if f.lower().endswith(RUNNER_FILES[tool])]
+        if own:
+            out.append([*argv, *own])
+    return out or None
 
 
 def _git_lines(ws: Path, *args: str) -> list[str] | None:

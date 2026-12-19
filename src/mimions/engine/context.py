@@ -105,6 +105,11 @@ def active_first(skills: list[Skill]) -> list[Skill]:
     return sorted((s for s in skills if s.state != "archived"), key=lambda s: s.state != "active")  # stable: names keep order
 
 
+def thinking_line(language: str) -> str:
+    """People watch the AI's reasoning live on the page (AO-16): it should read in their language too."""
+    return f"Think in {language} too: people read your reasoning live."
+
+
 def system_prompt(
     position: Position,
     actor: Actor,
@@ -118,6 +123,7 @@ def system_prompt(
         f"You are {actor.name}, {position.title}" + (f" ({actor.specialty})" if actor.specialty else "") + ".",
         f"Use {language} for everything you write: replies, comments, documents and questions "
         "(unless the ticket asks for another language).",
+        thinking_line(language),
         OFFICE_RULES,
     ]
     if position.instructions.strip():

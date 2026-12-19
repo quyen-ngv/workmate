@@ -20,6 +20,7 @@ from mimions.domain.queue import order_board
 from mimions.domain.stage import TEMPLATE_TITLES, default_templates
 from mimions.domain.team import LOCAL_OWNER_ID, MCP_DEFAULT_ALLOWED, TeamSettings
 from mimions.domain.work import TicketStatus
+from mimions.engine.activity import doing
 from mimions.runtimes import kiro_acp
 from mimions.runtimes.kiro_acp import KiroAcpRuntime
 from mimions.services.docflow import pack_templates
@@ -264,7 +265,12 @@ def register(app: FastAPI, office: Office) -> None:
             ticket = await office.tickets.get(row["id"])
             st = await office.stages.status(ticket, viewer=viewer, queue=queue)
             last = await office.runs.last_activity(st["run_id"]) if st["run_id"] else None
-            items.append({**st, "id": ticket.id, "team_id": ticket.team_id, "updated_at": ticket.updated_at, "activity": last})
+            # what it does in a few words and the tool it waits for (AO-16): the sidebar never shows a raw pattern
+            waiting = office.runs.activity.waiting(st["run_id"]) if st["run_id"] else None
+            items.append({
+                **st, "id": ticket.id, "team_id": ticket.team_id, "updated_at": ticket.updated_at, "activity": last, "waiting": waiting,
+                "doing": doing(last, st["steps"]) if st["run_id"] else None,
+            })  # fmt: skip
         backlog_count, backlog = await office.proposals.backlog()
         return {
             "tickets": order_board(items, queue),

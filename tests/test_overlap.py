@@ -83,3 +83,22 @@ async def test_builds_on_the_same_file_wait_others_run_in_parallel(office: Offic
     assert office.scheduler.waiting[b] == (key_a, f"chờ {key_a} vì cùng sửa src/mimions/services/codeintel.py")
     status = await office.stages.status(b)
     assert status["status"] == "queued" and status["waiting_for"] == key_a and "cùng sửa" in status["status_label"]
+
+
+def test_changed_paths_follow_the_projects_own_main_branch(tmp_path) -> None:
+    import subprocess
+
+    def git(*args: str) -> None:
+        subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True)
+
+    git("init", "-q", "-b", "trunk")
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-q", "-m", "base")
+    git("checkout", "-q", "-b", "t/work")
+    (tmp_path / "b.py").write_text("y = 1\n", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-q", "-m", "work")
+
+    assert overlap.changed_paths(tmp_path, "trunk") == {"b.py"}
+    assert overlap.changed_paths(tmp_path) == set()  # no branch called main here: the committed file is not seen

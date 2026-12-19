@@ -61,7 +61,8 @@ dev = [
 asyncio_mode = "auto"
 testpaths = ["tests"]
 # Parallel by default (one process per CPU); `-n0` runs in one process. See tests/seed.py for the shared templates.
-addopts = "-n auto"
+addopts = "-n auto -m 'not live'"
+markers = ["live: needs a real, logged-in kiro-cli (run with `pytest -m live`)"]
 # Keep only the tmp dirs of failed tests, so a session does not have to sweep hundreds of old git repos first.
 tmp_path_retention_policy = "failed"
 

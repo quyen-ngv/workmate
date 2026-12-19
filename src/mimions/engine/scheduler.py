@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 CLOSED = {TicketStatus.DONE, TicketStatus.CANCELLED}
+FOOTPRINT_TTL_S = 30.0
 
 
 def _slot(wake: WakeRequest) -> str:
@@ -41,6 +42,7 @@ class Scheduler:
         self._busy: dict[tuple[str, str], str] = {}  # (actor_id, slot) → run_id; slot is "ticket:<id>" or "chat"
         self._direct_busy: dict[str, str] = {}  # run_id → project_id, for projects edited in place
         self.waiting: dict[int, tuple[str, str]] = {}  # ticket_id → (ticket key it waits for, why): same files
+        self._prints: dict[int, tuple[float, set[str]]] = {}  # ticket_id → (read at, files it touches)
         self._paused_until = 0.0
         self.hold: str | None = None  # why no new run starts now (a restart waits for the runs in progress)
         self._quota_file = office.settings.data_dir / "quota.json"
@@ -174,27 +176,40 @@ class Scheduler:
 
     async def _collides(self, ticket: Ticket) -> bool:
         """A code stage waits while another ticket's code stage that touches one of the same files is running."""
+        why = await self._collision(ticket)
+        # set or cleared in one step, after the answer is known: the status page reads it between two ticks
+        if why is None:
+            self.waiting.pop(ticket.id, None)
+        else:
+            self.waiting[ticket.id] = why
+        return why is not None
+
+    async def _collision(self, ticket: Ticket) -> tuple[str, str] | None:
         office = self.office
-        self.waiting.pop(ticket.id, None)
         if not ticket.stage or not await self._edits_code(ticket):
-            return False
+            return None
         others = [int(slot.split(":", 1)[1]) for (_, slot) in self._busy if slot.startswith("ticket:")]
-        mine: set[str] | None = None
         for other_id in others:
             if other_id == ticket.id:
                 continue
             other = await office.tickets.get(other_id)
             if not other.stage or not await self._edits_code(other):
                 continue
-            if mine is None:
-                mine = await overlap.footprint(office, ticket)
-            files = overlap.shared(mine, await overlap.footprint(office, other))
+            files = overlap.shared(await self._footprint(ticket), await self._footprint(other))
             if files:
                 shown = ", ".join(files[:3]) + (f" (+{len(files) - 3})" if len(files) > 3 else "")
-                self.waiting[ticket.id] = (other.key, f"chờ {other.key} vì cùng sửa {shown}")
-                log.info("%s waits for %s: both edit %s", ticket.key, other.key, shown)
-                return True
-        return False
+                if self.waiting.get(ticket.id, ("", ""))[0] != other.key:
+                    log.warning("%s waits for %s: both edit %s", ticket.key, other.key, shown)
+                return other.key, f"chờ {other.key} vì cùng sửa {shown}"
+        return None
+
+    async def _footprint(self, ticket: Ticket) -> set[str]:
+        """The files a ticket touches, read again at most every FOOTPRINT_TTL_S (it asks git: not on every tick)."""
+        at, paths = self._prints.get(ticket.id, (0.0, set()))
+        if time.monotonic() - at > FOOTPRINT_TTL_S:
+            paths = await overlap.footprint(self.office, ticket)
+            self._prints[ticket.id] = (time.monotonic(), paths)
+        return paths
 
     async def _edits_code(self, ticket: Ticket) -> bool:
         tpl = await self.office.teams.template(ticket)

@@ -35,12 +35,22 @@ NARRATION_LIMIT = 300
 
 # What a slow office check is doing, for the "running" line of the activity (AO-19)
 CHECK_DOING = {
-    "repo:test": "chạy toàn bộ test của project",
+    "repo:test": "chạy test của project (theo thay đổi, hoặc toàn bộ: xem Cài đặt)",
     "repo:build": "build project",
     "repo:setup": "cài đặt môi trường project",
     "repo:lint": "chạy lint",
     "repo:": "chạy lệnh của project",
     "tests_catch_change": "đặt code về bản main rồi chạy lại test, xem test có bắt được thay đổi không",
+}
+
+
+# how a turn ended, in words that do not read as "ran out" when it simply finished
+TURN_END = {
+    "completed": "Xong lượt",
+    "max_turns": "Dừng: chạm giới hạn số bước của một lượt",
+    "error": "Lượt lỗi",
+    "cancelled": "Lượt bị dừng",
+    "rate_limited": "Dừng: hết hạn mức API",
 }
 
 
@@ -136,7 +146,7 @@ class ActivityTracker:
             status = str(payload.get("status"))
             return Activity(
                 kind="usage",
-                title=f"Hết lượt ({status}) · {tokens / 1000:.1f}k tok"
+                title=f"{TURN_END.get(status, f'Kết thúc lượt ({status})')} · {tokens / 1000:.1f}k tok"
                 + (f" · ${payload['cost_usd']:.3f}" if payload.get("cost_usd") else "")
                 + (f" · {usage['model']}" if usage.get("model") else ""),
                 status="error" if status in ("error", "max_turns") else "ok",

@@ -30,6 +30,7 @@ from mimions.domain.stage import StageDef, StageRun
 from mimions.domain.work import Project, Ticket
 from mimions.proctree import kill_tree
 
+from . import test_scope
 from .doccontext import CHANGE_KIND, IMPACT_TOOLS, KIND_VI
 
 if TYPE_CHECKING:
@@ -185,20 +186,25 @@ class CheckRunner:
         timeout = float(profile.get("timeouts", {}).get(key, 900)) if isinstance(profile.get("timeouts"), dict) else 900.0
         # The commit that was tested, taken before the command runs: flaky_rerun reuses this result when it is unchanged.
         state: dict[str, Any] = {}
+        note = ""
         if key == "test":
             head, clean = await git_state(ctx.workspace)
             state = {"head": head, "clean": clean} if head else {}
             ctx.test_started = time.time()
+            plan = await test_plan(ctx, argv_list)
+            argv_list, note = plan.commands, f" · {plan.note}"
+            state = {**state, **plan.data}
+            outputs.append(f"# {plan.note}" + ("\n" + "\n".join(plan.tests) if plan.tests else ""))
         for argv in argv_list:
             code, out, secs = await run_argv(argv, ctx.workspace, timeout=timeout, env=self._env(ctx))
             outputs.append(f"$ {' '.join(argv)}\n{out}\n(exit {code}, {secs:.0f}s)")
             if code != 0:
                 ref = self._save(ctx, check_id, "\n\n".join(outputs))
                 return CheckResult(
-                    id=check_id, status="failed", summary=f"`{' '.join(argv)[:80]}` → exit {code}", output_ref=ref, data={"exit": code, **state}
+                    id=check_id, status="failed", summary=f"`{' '.join(argv)[:80]}` → exit {code}{note}", output_ref=ref, data={"exit": code, **state}
                 )
         ref = self._save(ctx, check_id, "\n\n".join(outputs))
-        return CheckResult(id=check_id, status="passed", summary=f"{len(argv_list)} lệnh chạy thành công", output_ref=ref, data=state)
+        return CheckResult(id=check_id, status="passed", summary=f"{len(argv_list)} lệnh chạy thành công{note}", output_ref=ref, data=state)
 
     async def _rule(self, check_id: str, ctx: CheckContext) -> CheckResult:
         rule = await self.office.rules.get(check_id.split(":", 1)[1])
@@ -400,6 +406,13 @@ def _platform_key() -> str:
     if sys.platform == "darwin":
         return "macos"
     return "linux"
+
+
+async def test_plan(ctx: CheckContext, full: list[list[str]]) -> test_scope.Plan:
+    """This round's test commands: the tests the change needs, or the whole suite (services/test_scope.py)."""
+    profile = ctx.project.profile if ctx.project else {}
+    main = ctx.project.main_branch if ctx.project else "main"
+    return await test_scope.plan(ctx.office.settings, ctx.workspace, main, profile, full, command_list)
 
 
 async def run_argv(argv: list[str], cwd: Path, *, timeout: float, env: dict[str, str] | None = None) -> tuple[int, str, float]:
@@ -1227,6 +1240,7 @@ async def check_tests_catch_change(ctx: CheckContext) -> CheckResult:
         return skip("diff không có file code ngoài test")
     timeout = float(profile.get("timeouts", {}).get("test", 900)) if isinstance(profile.get("timeouts"), dict) else 900.0
     runner = ctx.office.stages.checks
+    argv_list = (await test_plan(ctx, argv_list)).commands  # chosen at HEAD, before the files go back to the base
     outputs: list[str] = []
     code = 0
     problem = ""  # why the mutant could not be made or run: the verdict would be about the wrong tree
@@ -1301,6 +1315,9 @@ async def check_flaky_rerun(ctx: CheckContext) -> CheckResult:
             codes.append(0 if previous["status"] == "passed" else int(previous["data"].get("exit", 1)))
             note = f" (lần 1 là kết quả repo:test của bước Làm, commit {head[:7]})"
             data = {"runs": 1, "reused_head": head}
+    plan = await test_plan(ctx, argv_list)
+    argv_list = plan.commands
+    data = {**data, **plan.data}
     while len(codes) < 2:
         code = 0
         for argv in argv_list:

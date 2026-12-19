@@ -1,0 +1,170 @@
+"""Which tests a change needs (`test_scope: changed`, the default): the test files the branch touched and the test
+files that mention a file it touched. The whole suite still runs when the change is one every test depends on, when
+no test names the change, or when the project's runner cannot take a list of files (declare `test_changed` then).
+
+Other tools (Jenkins, SonarQube …) run the whole suite for a client; this keeps the office's own loop short."""
+
+from __future__ import annotations
+
+import asyncio
+import fnmatch
+import re
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+SCOPES = ("changed", "all")
+# a file of these names changes what every test sees
+WHOLE_SUITE = (
+    "conftest.py", "pyproject.toml", "uv.lock", "poetry.lock", "requirements*.txt", "setup.cfg", "setup.py", "pytest.ini", "tox.ini",
+    "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "jest.config.*", "vitest.config.*", "tsconfig*.json",
+    "pom.xml", "build.gradle*", "settings.gradle*", "go.mod", "go.sum", "Cargo.toml", "Cargo.lock",
+)  # fmt: skip
+RUNNABLE = ("test_*", "*_test.*", "*.test.*", "*.spec.*", "*Test.*", "*Tests.*")  # a file the runner collects tests from
+TAKES_FILES = ("pytest", "py.test", "jest", "vitest")  # runners that take test files as trailing arguments
+PLACEHOLDER = "{tests}"
+GENERIC = {"index", "main", "mod", "utils", "util", "types", "base", "common", "core", "app"}  # too common to search by
+MAX_TESTS = 120
+MOST, MIN_TESTS_FOR_MOST = 0.5, 8  # a changed file named by more than half of the tests (of 8 or more) is central
+MAX_ARG_CHARS = 16000  # a Windows command line holds about 32k
+MAX_FILE_BYTES = 1_000_000
+
+
+@dataclass
+class Plan:
+    """The commands to run and, in words, what they cover."""
+
+    commands: list[list[str]]
+    scope: str  # "changed" | "all"
+    note: str
+    tests: list[str] = field(default_factory=list)
+
+    @property
+    def data(self) -> dict[str, Any]:
+        return {"scope": self.scope, "scope_note": self.note, "tests": len(self.tests)}
+
+
+def scope_of(settings: Any, profile: dict[str, Any]) -> str:
+    """The project's own `test_scope` wins over the office setting."""
+    value = str(profile.get("test_scope") or getattr(settings, "test_scope", "changed") or "changed").lower()
+    return value if value in SCOPES else "changed"
+
+
+def runnable(path: str) -> bool:
+    name = path.replace("\\", "/").rsplit("/", 1)[-1]
+    return any(fnmatch.fnmatchcase(name, pat) for pat in RUNNABLE)
+
+
+def needs_whole_suite(changed: list[str]) -> str | None:
+    for path in changed:
+        name = path.replace("\\", "/").rsplit("/", 1)[-1]
+        if any(fnmatch.fnmatchcase(name, pat) for pat in WHOLE_SUITE):
+            return name
+    return None
+
+
+def names_of(path: str) -> list[str]:
+    """What a test would write to mean this file: its file name (team.js) and its module name (overlap)."""
+    parts = path.replace("\\", "/").split("/")
+    base = parts[-1]
+    stem = base.split(".", 1)[0]
+    if stem in ("__init__", "index", "mod") and len(parts) > 1:
+        stem = parts[-2]  # the package is what a test names
+    out = [base]
+    if len(stem) >= 4 and stem.lower() not in GENERIC:
+        out.append(stem)
+    return out
+
+
+def select(ws: Path, changed: list[str], tracked: list[str]) -> tuple[list[str], str | None]:
+    """(test files the change needs, as paths from the repo root; a changed file most tests name, if there is one)."""
+    tests = sorted({p for p in [*tracked, *changed] if runnable(p) and (ws / p).is_file()})
+    chosen = {p for p in changed if p in tests}
+    words = {w: p for p in changed if p not in tests for w in names_of(p)}  # word → the changed file it stands for
+    if not words:
+        return sorted(chosen), None
+    pattern = re.compile(r"(?<!\w)(" + "|".join(re.escape(w) for w in sorted(words, key=len, reverse=True)) + r")(?!\w)")
+    named: dict[str, set[str]] = {w: set() for w in words}  # word → the tests that write it
+    for test in tests:
+        file = ws / test
+        try:
+            if file.stat().st_size > MAX_FILE_BYTES:
+                continue
+            text = file.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for word in set(pattern.findall(text)):
+            named[word].add(test)
+    for word, hits in named.items():
+        if len(tests) >= MIN_TESTS_FOR_MOST and len(hits) > len(tests) * MOST:
+            return [], words[word]  # most tests name it: the change reaches the whole suite
+        chosen |= hits
+    return sorted(chosen), None
+
+
+def commands_for(profile: dict[str, Any], full: list[list[str]], tests: list[str], command_list: Any) -> list[list[str]] | None:
+    """The project's commands narrowed to `tests`, None when they cannot be narrowed."""
+    declared = command_list(profile, "test_changed")
+    if declared:
+        out = []
+        for argv in declared:
+            row: list[str] = []
+            for arg in argv:
+                row.extend(tests) if arg == PLACEHOLDER else row.append(arg)
+            out.append(row)
+        return out
+    if len(full) == 1 and any(tool in arg for arg in full[0] for tool in TAKES_FILES):
+        return [[*full[0], *tests]]
+    return None
+
+
+def _git_lines(ws: Path, *args: str) -> list[str] | None:
+    try:
+        res = subprocess.run(["git", "-C", str(ws), "-c", "core.quotepath=off", *args], capture_output=True, text=True, encoding="utf-8", timeout=60, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return [line for line in res.stdout.splitlines() if line.strip()] if res.returncode == 0 else None
+
+
+def _changed(ws: Path, main: str) -> list[str] | None:
+    """Files the branch changed since it left `main`, plus what is not committed yet."""
+    committed = _git_lines(ws, "diff", "--name-only", "--no-renames", f"{main}...HEAD")
+    status = _git_lines(ws, "status", "--porcelain", "--untracked-files=all")
+    if committed is None or status is None:
+        return None
+    loose = [line[3:].split(" -> ")[-1].strip().strip('"') for line in status]
+    return sorted({*committed, *loose})
+
+
+def _plan(ws: Path, main: str, profile: dict[str, Any], full: list[list[str]], command_list: Any) -> Plan:
+    def whole(why: str) -> Plan:
+        return Plan(full, "all", f"toàn bộ test ({why})")
+
+    changed = _changed(ws, main)
+    if changed is None:
+        return whole(f"không đọc được thay đổi so với nhánh {main}")
+    if not changed:
+        return whole("nhánh chưa có thay đổi nào")
+    if name := needs_whole_suite(changed):
+        return whole(f"thay đổi có {name}, file mà mọi test phụ thuộc")
+    tests, central = select(ws, changed, _git_lines(ws, "ls-files") or [])
+    if central:
+        return whole(f"hơn nửa số file test nhắc tới {central}")
+    if not tests:
+        return whole("không tìm thấy file test nào nhắc tới các file đã đổi")
+    if len(tests) > MAX_TESTS or sum(len(t) + 1 for t in tests) > MAX_ARG_CHARS:
+        return whole(f"thay đổi liên quan tới {len(tests)} file test")
+    commands = commands_for(profile, full, tests, command_list)
+    if commands is None:
+        return whole("lệnh test của project không nhận danh sách file; khai `test_changed` có {tests} trong profile để chạy theo thay đổi")
+    return Plan(commands, "changed", f"{len(tests)} file test liên quan tới {len(changed)} file đã đổi", tests)
+
+
+async def plan(settings: Any, ws: Path, main: str, profile: dict[str, Any], full: list[list[str]], command_list: Any) -> Plan:
+    """The test commands of this round. `full` is the project's whole test command."""
+    if scope_of(settings, profile) == "all":
+        return Plan(full, "all", "toàn bộ test (cài đặt)")
+    if not (ws / ".git").exists():
+        return Plan(full, "all", "toàn bộ test (không phải git worktree)")
+    return await asyncio.to_thread(_plan, ws, main, profile, full, command_list)

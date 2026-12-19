@@ -31,6 +31,7 @@ class Settings(BaseModel):
     key_prefix: str = "AO"
     language: str = "Vietnamese"  # language actors use with the user
     max_concurrent_runs: int = 2  # ~0.4 GB RAM per run
+    test_scope: str = "changed"  # office test checks: "changed" = tests the change needs, "all" = the whole suite every time
     approval_wait_s: float = 90  # live wait before a tool call is parked for later
     default_model: str = "sonnet"
     claude_cli_path: str | None = None  # None = CLI bundled with the SDK

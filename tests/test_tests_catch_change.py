@@ -140,6 +140,32 @@ async def test_ac3_tree_is_back_after_green_timeout_and_crash(office: Office, tm
     assert snapshot(repo) == before
 
 
+async def test_ac3_tree_is_back_when_the_check_is_cancelled_mid_run(office: Office, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """AO-9 (19/12): the watchdog stopped the run while the mutant suite ran; the tree was left at the merge base."""
+    import asyncio
+
+    ticket, repo = await setup(office, tmp_path, code=DOUBLE, test=GOOD)
+    before = snapshot(repo)
+    real = checks_mod.run_argv
+    started = asyncio.Event()
+
+    async def hang(argv, cwd, **kw):
+        if argv[0] == sys.executable:
+            started.set()
+            await asyncio.sleep(3600)
+        return await real(argv, cwd, **kw)
+
+    monkeypatch.setattr(checks_mod, "run_argv", hang)
+    task = asyncio.create_task(run_check(office, ticket, repo))
+    await asyncio.wait_for(started.wait(), 30)
+    assert (repo / "src/app.py").exists() is False or snapshot(repo) != before  # the mutant is in place
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert snapshot(repo) == before
+    assert git(repo, "status", "--porcelain") == ""
+
+
 async def test_ac3_a_mutant_that_cannot_be_made_is_failed_not_judged(office: Office, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ticket, repo = await setup(office, tmp_path, code=DOUBLE, test="assert True\n")
     real = checks_mod.run_argv

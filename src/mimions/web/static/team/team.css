@@ -184,6 +184,11 @@ code, pre { font-family: var(--mono); font-size: var(--fs-sm); }
 .ev.narration .tx { font-family: var(--sans); color: var(--text); }
 .ev.thinking .tx { font-family: var(--sans); color: var(--faint); font-style: italic; }
 .ev.running .ic { color: var(--ok); }
+.ev.now { margin-top: var(--gap-2); padding: 4px 8px; border-radius: 6px; background: color-mix(in srgb, var(--ok) 10%, transparent); }
+.ev.now .ic.spin { display: inline-block; color: var(--ok); animation: now-spin 1.2s linear infinite; }
+.ev.now.warn { background: color-mix(in srgb, var(--warn, #d9a400) 15%, transparent); }
+.ev.now.warn .ic.spin { color: var(--warn, #d9a400); }
+@keyframes now-spin { to { transform: rotate(360deg); } }
 .ev.error .tx { color: var(--danger); }
 .ev.edit .tx { color: var(--accent); }
 .ev.check .tx { color: var(--info); }

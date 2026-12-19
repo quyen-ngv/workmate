@@ -105,6 +105,11 @@ class CheckContext:
     results: list[CheckResult] = field(default_factory=list)
 
 
+def _runs_code(check_id: str) -> bool:
+    """Checks that run the project's commands (build, tests, the mutant run): the slow ones."""
+    return check_id.startswith("repo:") or check_id == "tests_catch_change"
+
+
 class CheckRunner:
     def __init__(self, office: Office) -> None:
         self.office = office
@@ -122,7 +127,14 @@ class CheckRunner:
         results: list[CheckResult] = []
         ctx.results = results
         not_synced = False
-        for check_id in self._derived(ticket, stage, list(only if only is not None else stage.checks)):
+        check_ids = self._derived(ticket, stage, list(only if only is not None else stage.checks))
+        for n, check_id in enumerate(check_ids, 1):
+            call_id = None
+            if run_id and _runs_code(check_id) and not not_synced:
+                # a check that runs the project's commands takes minutes: say so before, so the activity shows what
+                # the office is doing instead of a finished line and silence (AO-19); the result replaces this line
+                call_id = f"check:{check_id}:{time.time():.0f}"
+                await office.runs.event(run_id, "check_start", {"id": check_id, "n": n, "of": len(check_ids), "call_id": call_id})
             if not_synced and (check_id.startswith("repo:") or check_id in ("coverage_changed_lines", "tests_catch_change")):
                 # The branch lacks main's new commits: building or testing it now would test old code (SI-21);
                 # coverage reads the report of the repo:test that did not run, so it would score an old one (SI-37)
@@ -135,7 +147,7 @@ class CheckRunner:
             not_synced = not_synced or (check_id == "main_synced" and result.failed)
             results.append(result)
             if run_id:
-                await office.runs.event(run_id, "check", result.model_dump())
+                await office.runs.event(run_id, "check", {**result.model_dump(), **({"call_id": call_id} if call_id else {})})
         return results
 
     def _derived(self, ticket: Ticket, stage: StageDef, check_ids: list[str]) -> list[str]:
@@ -1162,6 +1174,22 @@ def no_red_reason(handoff: str) -> str | None:
     return None
 
 
+def _restore_head(ws: Path, back: list[str], gone: list[str]) -> list[int]:
+    """Put the mutant's files back at HEAD. Plain blocking git, not awaited: a cancelled check (the run stopped by
+    the watchdog, the office closing) must still leave the ticket's tree at its commit (AO-9, 19/12)."""
+    import subprocess
+
+    codes = [0]
+    for argv in ([["git", "checkout", "HEAD", "--", *back]] if back else []) + (
+        [["git", "rm", "-q", "-f", "--ignore-unmatch", "--", *gone]] if gone else []
+    ):
+        try:
+            codes.append(subprocess.run(argv, cwd=ws, capture_output=True, timeout=120, check=False).returncode)
+        except (OSError, subprocess.TimeoutExpired):
+            codes.append(1)
+    return codes
+
+
 async def check_tests_catch_change(ctx: CheckContext) -> CheckResult:
     """One mutant, no library: put the files the branch changed (not the tests) back to the merge base, run the
     project's test command once, and put the tree back at HEAD whatever happens. A red run proves the tests look at
@@ -1226,11 +1254,7 @@ async def check_tests_catch_change(ctx: CheckContext) -> CheckResult:
     finally:
         back = [f for f, k in code_files.items() if k != "D"]
         gone = [f for f, k in code_files.items() if k == "D"]  # the branch deleted them: absent at HEAD
-        restored = [0]
-        if back:
-            restored.append((await run_argv(["git", "checkout", "HEAD", "--", *back], ws, timeout=120))[0])
-        if gone:
-            restored.append((await run_argv(["git", "rm", "-q", "-f", "--ignore-unmatch", "--", *gone], ws, timeout=120))[0])
+        restored = _restore_head(ws, back, gone)
     ref = runner._save(ctx, cid, "\n\n".join(outputs))
     head_after, clean_after = await git_state(ws)
     if head_after != head or not clean_after or any(restored):

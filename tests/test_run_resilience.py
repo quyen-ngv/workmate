@@ -407,6 +407,28 @@ async def test_ac5_running_command_not_stall() -> None:
     assert states(seen).count("stalled") == 1 and dog.stalled
 
 
+async def test_office_checks_in_stage_complete_are_not_a_stall() -> None:
+    """AO-9 (19/12): stage_complete ran the full suite then the mutant suite (~16 min) and the run was stopped."""
+    from mimions.engine.watchdog import OFFICE_CHECKS_LIMIT_S
+
+    clock = FakeClock()
+    dog, seen = watchdog(900, clock)
+    with dog.office_tool("mcp__office__stage_complete"):
+        await tick(dog, clock, 1800)
+        assert "stalled" not in states(seen)
+        await tick(dog, clock, OFFICE_CHECKS_LIMIT_S + 900 - 1800 + 30)  # a hung check is still caught
+        assert states(seen).count("stalled") == 1
+    clock2 = FakeClock()
+    dog2, seen2 = watchdog(900, clock2)
+    with dog2.office_tool("mcp__office__stage_complete"):
+        await tick(dog2, clock2, 1800)
+    await tick(dog2, clock2, 890)  # the AI gets the whole threshold to answer the result
+    assert "stalled" not in states(seen2)
+    with dog2.office_tool("mcp__office__code_outline"):  # other office tools: the usual threshold
+        await tick(dog2, clock2, 920)
+    assert states(seen2).count("stalled") == 1
+
+
 async def test_ac5_executor_uses_the_stage_threshold(office: Office, runtime: FakeRuntime) -> None:
     seen: list[float] = []
 

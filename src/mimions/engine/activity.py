@@ -33,6 +33,17 @@ SEARCH_COMMANDS = re.compile(r"^\s*(rg|grep|ag|findstr|git grep)\b")
 NARRATION_LIMIT = 300
 
 
+# What a slow office check is doing, for the "running" line of the activity (AO-19)
+CHECK_DOING = {
+    "repo:test": "chạy toàn bộ test của project",
+    "repo:build": "build project",
+    "repo:setup": "cài đặt môi trường project",
+    "repo:lint": "chạy lint",
+    "repo:": "chạy lệnh của project",
+    "tests_catch_change": "đặt code về bản main rồi chạy lại test, xem test có bắt được thay đổi không",
+}
+
+
 class Activity(BaseModel):
     kind: str  # narration | thinking | read | search | source | edit | command | office | question | step | check |
     #            deviation | stage | usage | health | error | compacted
@@ -71,6 +82,16 @@ class ActivityTracker:
             return self._start(run_id, str(payload.get("tool") or ""), payload.get("input") or {}, payload.get("id"))
         if kind == "tool_result":
             return self._end(run_id, payload)
+        if kind == "check_start":
+            cid = str(payload.get("id") or "")
+            what = CHECK_DOING.get(cid) or CHECK_DOING.get(cid.split(":", 1)[0] + ":", "")
+            return Activity(
+                kind="check",
+                title=f"Office đang chạy check {cid} ({payload.get('n')}/{payload.get('of')}){' — ' + what if what else ''}",
+                status="running",
+                call_id=payload.get("call_id"),
+                fields={"id": cid},
+            )
         if kind == "check":
             status = str(payload.get("status"))
             icon = {"passed": "pass", "failed": "FAIL", "skipped": "bỏ qua"}.get(status, status)
@@ -78,6 +99,7 @@ class ActivityTracker:
                 kind="check",
                 title=f"Check {payload.get('id')}: {icon} — {_one_line(str(payload.get('summary', '')), 160)}",
                 status="error" if status == "failed" else "ok",
+                call_id=payload.get("call_id"),
                 fields={"id": payload.get("id"), "result": status},
                 refs={"output_ref": payload["output_ref"]} if payload.get("output_ref") else {},
             )

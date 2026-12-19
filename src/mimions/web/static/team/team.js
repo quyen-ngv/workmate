@@ -523,6 +523,39 @@ function renderTimeline(items) {
   }
 }
 
+// While a run is going, the last line of the activity always says what is happening now and for how long: the
+// tool or office check that is running, or the AI thinking since its last step. The seconds tick on the page
+// (tickNow), so a long test run or a quiet model never looks like a frozen ticket (AO-19).
+const QUIET_WARN_S = 180;
+function nowLine(key) {
+  const run = (state.details[key]?.detail.runs || [])[0];
+  if (!run || run.status !== "running") return "";
+  const acts = timeline(key).filter((a) => a.kind !== "comment");
+  const busy = [...acts].reverse().find((a) => a.status === "running");
+  const last = acts[acts.length - 1];
+  const since = busy?.at || last?.at || run.started_at || "";
+  const what = busy ? busy.title : last ? "AI đang nghĩ / chuẩn bị bước tiếp theo" : "Đang khởi động AI";
+  return `<div class="ev now ${busy ? "busy" : "quiet"}" data-now-since="${esc(since)}" data-now-busy="${busy ? 1 : 0}">
+    <span class="ic spin">◌</span><span class="tx">${esc(what)} · <b data-now-elapsed>${esc(elapsedText(since))}</b><span data-now-warn></span></span></div>`;
+}
+
+function elapsedText(since) {
+  const s = Math.max(0, Math.round((Date.now() - (Date.parse(since) || Date.now())) / 1000));
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
+}
+
+function tickNow() {
+  for (const el of document.querySelectorAll("[data-now-since]")) {
+    const since = el.dataset.nowSince;
+    const out = el.querySelector("[data-now-elapsed]");
+    if (out) out.textContent = elapsedText(since);
+    const quiet = el.dataset.nowBusy !== "1" && (Date.now() - (Date.parse(since) || Date.now())) / 1000 > QUIET_WARN_S;
+    el.classList.toggle("warn", quiet);
+    const warn = el.querySelector("[data-now-warn]");
+    if (warn) warn.textContent = quiet ? " · lâu không có hoạt động mới, có thể đang kẹt" : "";
+  }
+}
+
 // The latest run failed: what kind of failure and whether a person must act (SI-38). runs[0] is the newest.
 const FAILURE_LABEL = { network: "mạng/API", runtime_start: "lỗi khởi động", command_timeout: "lệnh quá giờ", auth: "chưa đăng nhập", ai: "lỗi của AI" };
 function runError(runs) {
@@ -908,7 +941,7 @@ function renderPane(key) {
       <button class="x" data-alert-x="${i}" title="Đã biết">×</button></div>`).join("")}
     ${closed ? "" : runError(d.detail.runs)}
     <div class="tl-head"><button class="toggle ${history ? "" : "on"}" data-tl="all">Hoạt động + lịch sử</button><button class="toggle ${history ? "on" : ""}" data-tl="history" title="Ai duyệt, ai gửi, ai trả lại, điểm lệch được chấp nhận, thông báo của hệ thống, lời mọi người viết">Lịch sử (${(d.detail.comments || []).length})</button></div>
-    <div class="timeline">${renderTimeline(timeline(key)) || `<div class="empty">${history ? "Chưa có lịch sử." : "Chưa có hoạt động."}</div>`}</div>
+    <div class="timeline">${renderTimeline(timeline(key)) || `<div class="empty">${history ? "Chưa có lịch sử." : "Chưa có hoạt động."}</div>`}${history || closed ? "" : nowLine(key)}</div>
     ${pending.length ? `<div class="cards">${pending.map((item) => card(item, key)).join("")}</div>` : ""}
     ${closed ? "" : `<div class="composer"><textarea placeholder="${gateOpen ? "Hỏi hoặc chỉ dẫn cho AI… (đang có thẻ duyệt: AI đọc sau khi thẻ được trả lời)" : "Chỉ dẫn cho AI… Enter để gửi, Shift+Enter xuống dòng"}" data-steer>${esc(state.steer[key] || "")}</textarea><button class="btn primary" data-send>Gửi</button></div>`}`;
   const tl = $(".timeline", el);
@@ -2067,6 +2100,7 @@ document.addEventListener("change", (e) => {
   renderPanes();
   connect();
   setInterval(() => act(loadBoard), 30000);
+  setInterval(tickNow, 1000);
 })();
 
 window.addEventListener("hashchange", () => {

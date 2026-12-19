@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -381,8 +382,10 @@ def _result_text(content: Any) -> str:
 def _sdk_tool(bound: BoundTool, ctx: _TurnCtx | None = None) -> Any:
     async def handler(args: dict[str, Any]) -> dict[str, Any]:
         current = ctx.tools.get(bound.name, bound) if ctx is not None else bound  # the tool bound to the running turn
+        dog = getattr(ctx.gate, "watchdog", None) if ctx is not None else None
         try:
-            text = await current.call(args)
+            with dog.office_tool(bound.name) if dog is not None else contextlib.nullcontext():
+                text = await current.call(args)
         except ToolError as exc:
             return {"content": [{"type": "text", "text": str(exc)}], "is_error": True}
         return {"content": [{"type": "text", "text": text}]}

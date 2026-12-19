@@ -5,7 +5,9 @@ developer instead.
 - slow:     one command has been running longer than `slow_command_s`
 - stalled:  no event at all for `stall_after_s` (per stage) while no command is running within its limit; the
             executor then stops the runtime and retries the turn as a network/API failure (SI-38 BR-4). Time the
-            machine slept is not counted (engine/clock.py)
+            machine slept is not counted (engine/clock.py). An office tool that runs the office's own checks
+            (stage_complete: the whole test suite, then the mutant run) is office work, not AI silence: it counts
+            as activity up to `OFFICE_CHECKS_LIMIT_S`, so the run is not stopped mid-check (AO-9, 19/12)
 - editing:  10 different edits of one file with no command (test/build run) in between: a warning, and the next
             edit of that file is held back once with a reminder to run a syntax check or the related tests
 - looping:  the same failing command 3 times, the same part of a file read 4 times, the same edit made twice
@@ -20,7 +22,7 @@ import asyncio
 import contextlib
 import re
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -34,6 +36,8 @@ FAILS_FOR_LOOP = 3
 READS_FOR_LOOP = 4
 EDITS_FOR_WARNING = 10
 UNDOS_FOR_LOOP = 2
+OFFICE_CHECK_TOOLS = frozenset({"stage_complete"})  # office tools that run the office's checks before they answer
+OFFICE_CHECKS_LIMIT_S = 3600.0  # the longest those checks count as activity
 
 
 def normalize_command(cmd: str) -> str:
@@ -58,6 +62,7 @@ class Watchdog:
     edit_sigs: dict[str, set[str]] = field(default_factory=dict)  # path → edits made since the last command
     undos: Counter[str] = field(default_factory=Counter)  # path → edits undone since the last command
     running: dict[str, tuple[str, float]] = field(default_factory=dict)  # call id → (command, started)
+    office_work: dict[int, float] = field(default_factory=dict)  # office check tools in progress → started
     reported: set[str] = field(default_factory=set)
     loop: str | None = None  # set when a loop is detected; the gate turns it into a stop-and-ask
     nudge: str | None = None  # a file edited many times with no command: its next edit is held back once
@@ -72,6 +77,7 @@ class Watchdog:
         self.last_event = self.clock.now()
         self.stalled = False
         self.running.clear()
+        self.office_work.clear()
         self.reported = {r for r in self.reported if r == "told"}
 
     def start(self) -> None:
@@ -82,6 +88,20 @@ class Watchdog:
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._task
+
+    @contextlib.contextmanager
+    def office_tool(self, name: str) -> Iterator[None]:
+        """Around an office tool the AI called: one that runs the office's checks keeps the stall clock quiet."""
+        if name.rsplit("__", 1)[-1] not in OFFICE_CHECK_TOOLS:
+            yield
+            return
+        token = id(object())
+        self.office_work[token] = self.clock.now()
+        try:
+            yield
+        finally:
+            self.office_work.pop(token, None)
+            self.last_event = self.clock.now()  # the AI gets the whole threshold to answer the result
 
     async def observe(self, activity: dict[str, Any] | None) -> None:
         self.last_event = self.clock.now()
@@ -152,7 +172,11 @@ class Watchdog:
             await self._health("sleep", f"Máy ngủ {int(slept)}s: không tính vào thời gian kẹt hay thời gian của lệnh")
         # a running command counts as activity up to its limit: once past it the guard stops it, and the runtime then
         # gets the whole stall threshold to answer (the CLI's own timeout is the limit + 60 s), not a stall at once
-        quiet_since = max([self.last_event, *(started + self.command_limit_s for _command, started in self.running.values())])
+        quiet_since = max([
+            self.last_event,
+            *(started + self.command_limit_s for _command, started in self.running.values()),
+            *(started + OFFICE_CHECKS_LIMIT_S for started in self.office_work.values()),
+        ])
         if now - quiet_since > self.stall_after_s and "stalled" not in self.reported:
             self.reported.add("stalled")
             self.stalled = True

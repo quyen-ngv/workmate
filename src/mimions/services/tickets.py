@@ -165,6 +165,14 @@ class TicketService:
         self.bus.publish("ticket.updated", ticket=updated.model_dump())
         return updated
 
+    async def set_check_options(self, ref: int | str, options: dict[str, Any]) -> Ticket:
+        """This ticket's own choices for the test checks; an empty dict follows the office settings again."""
+        ticket = await self.get(ref)
+        await self.db.execute("UPDATE tickets SET checks_json = ?, updated_at = ? WHERE id = ?", (json.dumps(options) if options else None, utcnow(), ticket.id))
+        updated = await self.get(ticket.id)
+        self.bus.publish("ticket.updated", ticket=updated.model_dump())
+        return updated
+
     async def change_notice(
         self,
         source: int | str,

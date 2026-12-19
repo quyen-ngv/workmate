@@ -24,7 +24,7 @@ from mimions.domain.work import Project, ProjectAccess, Ticket
 from mimions.engine.workspace import branch_name
 from mimions.proctree import kill_tree
 from mimions.services.atlassian import has_code_host
-from mimions.services.checks import IDENTITY, command_list, merge_failure, project_env, run_argv
+from mimions.services.checks import IDENTITY, command_list, merge_failure, project_env
 
 if TYPE_CHECKING:
     from mimions.app import Office
@@ -301,7 +301,8 @@ class MergeService:
         env = project_env(self.office, project)
         argv_list = command_list(profile, "test")
         for argv in argv_list:
-            code, out, _secs = await run_argv(argv, cwd, timeout=timeout, env=env)
+            # in the same queue as the tickets' test checks: one suite at a time on this machine
+            code, out, _secs = await self.office.stages.checks.run_tests(argv, cwd, timeout=timeout, env=env)
             if code != 0:
                 raise MergeError(self.office.redact(f"Test lỗi trên kết quả merge (`{' '.join(argv)}` → exit {code}):\n{out[-LOG_TAIL:]}"))
         if argv_list:

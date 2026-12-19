@@ -32,6 +32,8 @@ class Settings(BaseModel):
     language: str = "Vietnamese"  # language actors use with the user
     max_concurrent_runs: int = 2  # ~0.4 GB RAM per run
     test_scope: str = "changed"  # office test checks: "changed" = tests the change needs, "all" = the whole suite every time
+    # optional test checks the office does not run unless a ticket turns them on (services/test_scope.py OPTIONAL)
+    checks_off: list[str] = ["flaky_rerun"]
     approval_wait_s: float = 90  # live wait before a tool call is parked for later
     default_model: str = "sonnet"
     claude_cli_path: str | None = None  # None = CLI bundled with the SDK

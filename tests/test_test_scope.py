@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -202,3 +203,36 @@ async def test_test_commands_of_two_tickets_never_run_together(tmp_path) -> None
 
     assert [code for code, _, _ in results] == [0, 0]
     assert log.read_text(encoding="utf-8").split() == ["start", "end", "start", "end"], "the second waits for the first"
+
+
+class _Settings:
+    test_scope = "changed"
+    checks_off = ["flaky_rerun"]
+
+
+class _Ticket:
+    def __init__(self, **options: object) -> None:
+        self.checks_json = json.dumps(options) if options else None
+
+
+def test_a_ticket_follows_the_office_settings_until_it_chooses_for_itself() -> None:
+    from mimions.services.test_scope import check_off, scope_of
+
+    settings = _Settings()
+
+    assert scope_of(settings, {}, _Ticket()) == "changed"
+    assert scope_of(settings, {}, _Ticket(test_scope="all")) == "all"
+    assert scope_of(settings, {"test_scope": "all"}, _Ticket(test_scope="changed")) == "changed", "the ticket wins over the project"
+    assert check_off(settings, _Ticket(), "flaky_rerun"), "off in the settings"
+    assert check_off(settings, _Ticket(flaky_rerun=True), "flaky_rerun") is None
+    assert check_off(settings, _Ticket(), "tests_catch_change") is None
+    assert check_off(settings, _Ticket(tests_catch_change=False), "tests_catch_change")
+    assert check_off(settings, _Ticket(tests_catch_change=False), "repo:test") is None, "only the optional checks"
+
+
+def test_a_tickets_options_keep_only_what_it_may_choose() -> None:
+    from mimions.services.test_scope import clean_options
+
+    given = {"test_scope": "some", "flaky_rerun": True, "tests_catch_change": None, "repo:test": False}
+
+    assert clean_options(given) == {"flaky_rerun": True}

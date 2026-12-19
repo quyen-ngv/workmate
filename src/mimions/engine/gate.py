@@ -56,6 +56,9 @@ class OfficeGate:
     stats: RunStats = field(default_factory=RunStats)
     # The team's outside MCP servers of this run: server → globs of its tools that run without asking (set by the executor)
     mcp_allowed: dict[str, list[str]] = field(default_factory=dict)
+    # Guidelines with spec.files (AO-34): given after the first Read/Edit/Write of a matching file, once in this run
+    scoped_rules: list[Any] = field(default_factory=list)
+    rules_given: set[str] = field(default_factory=set)
 
     async def before_tool(self, tool: str, args: dict[str, Any], tool_use_id: str | None) -> GateResult:
         office = self.office
@@ -187,12 +190,33 @@ class OfficeGate:
             log.debug("could not count %s", tool, exc_info=True)
 
     async def after_tool(self, tool: str, args: dict[str, Any], result: Any) -> str | None:
-        """A note for the AI about what the call just did (the project's on_edit command failed on the file), or None."""
+        """A note for the AI about what the call just did (the project's on_edit command failed on the file, team rules
+        for the file it read or edited), or None."""
         from mimions.services.on_edit import EDIT_TOOLS, run_on_edit
 
-        if self.ticket_id is None or tool not in EDIT_TOOLS:
+        if self.ticket_id is None:
             return None
-        return await run_on_edit(self.office, self.run_id, await self._project(), self.workspace, tool, args)
+        failed = await run_on_edit(self.office, self.run_id, await self._project(), self.workspace, tool, args) if tool in EDIT_TOOLS else None
+        rules = await self._give_rules(tool, args)
+        return "\n\n".join(n for n in (failed, rules) if n) or None
+
+    async def _give_rules(self, tool: str, args: dict[str, Any]) -> str | None:
+        """The path rules the file matches that this run has not been given yet, all in one note."""
+        from mimions.services.on_edit import matches, relative_in, touched_file
+
+        path = touched_file(tool, args)
+        relative = relative_in(self.workspace, path) if path and self.scoped_rules else None
+        if relative is None:
+            return None
+        rules = [r for r in self.scoped_rules if r.id not in self.rules_given and matches(r.files, relative)]
+        if not rules:
+            return None
+        for rule in rules:
+            self.rules_given.add(rule.id)
+            payload = {"id": rule.id, "ref": rule.ref, "title": rule.title, "tool": tool, "file": relative, "effect": "delivered"}
+            await self.office.runs.event(self.run_id, "rule", payload)
+        texts = "\n\n".join(f"[{r.id}] {r.title} (files {', '.join(r.files)})\n{r.body.strip()}" for r in rules)
+        return f"Team rules for {relative} and the other files they name; follow them:\n{texts}"
 
     async def _audit(self, tool: str, target: str, risk: Risk, outcome: str, detail: str = "") -> None:
         await self.office.audit.record(

@@ -142,6 +142,9 @@ class ActivityTracker:
             current = next((s.get("text") for s in steps if not s.get("done")), None)
             title = f"Các bước {done}/{len(steps)}" + (f" · tiếp: {current}" if current else " · xong hết")
             return Activity(kind="step", title=title, fields={"done": done, "total": len(steps)})
+        if kind == "rule" and payload.get("effect") == "delivered":
+            title = f"Đưa rule {payload.get('id')} khi {payload.get('tool')} {payload.get('file')}: {_one_line(str(payload.get('title', '')), 100)}"
+            return Activity(kind="rule", title=title, fields=payload)
         if kind == "rule":
             return Activity(
                 kind="rule",

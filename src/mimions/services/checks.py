@@ -288,6 +288,12 @@ class CheckRunner:
 
     async def _rule(self, check_id: str, ctx: CheckContext) -> CheckResult:
         rule = await self.office.rules.get(check_id.split(":", 1)[1])
+        if rule.files and ctx.workspace is not None and (ctx.workspace / ".git").exists():
+            from .on_edit import matches  # on_edit imports this module
+
+            changed = await changed_files(ctx.workspace, ctx.project.main_branch if ctx.project else "main")
+            if not any(matches(rule.files, f) for f in changed):
+                return CheckResult(id=check_id, status="skipped", summary=f"{rule.id} {rule.title}: không file đổi nào khớp {', '.join(rule.files)}")
         builtin = rule.spec.get("builtin")
         if builtin:
             fn = BUILTIN.get(str(builtin))

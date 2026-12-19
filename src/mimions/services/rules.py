@@ -173,6 +173,9 @@ class RuleService:
         elif kind in ("project", "repo"):
             await self.office.projects.get(ref)
         spec = rule.spec
+        files = spec.get("files")
+        if files is not None and not (isinstance(files, list) and all(isinstance(f, str) for f in files)):
+            raise RuleError('spec.files phải là danh sách glob, vd. ["src/web/**"]')
         if rule.kind == RuleKind.GUIDELINE and not rule.body:
             raise RuleError("Guideline cần nội dung")
         if rule.kind == RuleKind.CHECK and not (spec.get("builtin") or spec.get("cmd")):
@@ -268,18 +271,18 @@ class RuleService:
         seen_titles: set[str] = set()
         seen_checks: set[str] = set()
         budget = GUIDELINE_BUDGET
+        plain: list[Rule] = []
         for rule in rules:
             if rule.kind == RuleKind.GUIDELINE:
                 key = _norm(rule.title)
                 if key in seen_titles:
                     continue  # a narrower rule with the same title already won
                 seen_titles.add(key)
-                cost = len(rule.title) + len(rule.body)
-                if cost <= budget:
-                    compiled.guidelines.append(rule)
-                    budget -= cost
+                if rule.files:
+                    compiled.scoped.append(rule)
+                    budget -= _cost(rule.index_line())
                 else:
-                    compiled.overflow.append(rule)
+                    plain.append(rule)
             elif rule.kind == RuleKind.CHECK:
                 key = str(rule.spec.get("builtin") or _norm(rule.title))
                 if key not in seen_checks:
@@ -289,6 +292,7 @@ class RuleService:
                 compiled.policies.append(rule)
             else:
                 compiled.gates.append(rule)
+        _fit(compiled, plain, budget)
         return compiled
 
     async def _in_repo(self, rule: Rule, project: Any) -> bool:
@@ -339,6 +343,31 @@ class RuleService:
                 rule = await self.propose(title=title, body=body, kind="guideline", scope=scope, by=by, activate=True, source=f"file:{rel}")
             imported.append(rule)
         return imported
+
+
+def inline_scoped(compiled: CompiledRules) -> CompiledRules:
+    """The rules for a runtime that gets no note after a tool (Kiro): the path rules join the guidelines in what is
+    left of the same budget, the rest is listed for rule_search."""
+    budget = GUIDELINE_BUDGET - sum(_cost(r.prompt_line()) for r in compiled.guidelines)
+    inlined = compiled.model_copy(update={"guidelines": list(compiled.guidelines), "overflow": list(compiled.overflow), "scoped": []})
+    _fit(inlined, compiled.scoped, budget)
+    return inlined
+
+
+def _fit(compiled: CompiledRules, rules: list[Rule], budget: int) -> None:
+    """Guidelines in the prompt while their lines fit the budget; the others go to rule_search."""
+    for rule in rules:
+        cost = _cost(rule.prompt_line())
+        if cost <= budget:
+            compiled.guidelines.append(rule)
+            budget -= cost
+        else:
+            compiled.overflow.append(rule)
+
+
+def _cost(line: str) -> int:
+    """Characters a guideline line takes in the prompt: "- " before it and a line break after it."""
+    return len(line) + 3
 
 
 def policy_denial(policies: list[Rule], tool: str, args: dict[str, Any]) -> Rule | None:
@@ -397,4 +426,4 @@ def _rule(row: dict[str, Any]) -> Rule:
     )
 
 
-__all__ = ["RuleService", "policy_denial", "gate_rules_hit", "scope_kind"]
+__all__ = ["RuleService", "inline_scoped", "policy_denial", "gate_rules_hit", "scope_kind"]

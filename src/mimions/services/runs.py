@@ -253,6 +253,30 @@ class RunService:
         )
         return [{"seq": r["seq"], "at": r["created_at"], **json.loads(r["activity_json"])} for r in rows]
 
+    async def view(self, run_id: str, seq: int) -> dict[str, Any] | None:
+        """What stands behind one activity line: the whole tool call (its input and what came back), the whole text
+        the AI wrote, or the result of an office check."""
+        row = await self.db.fetchone("SELECT kind, payload_json FROM run_events WHERE run_id = ? AND seq = ?", (run_id, seq))
+        if row is None:
+            return None
+        kind, payload = row["kind"], json.loads(row["payload_json"])
+        if kind not in ("tool_use", "tool_result"):
+            return {"kind": kind, "payload": payload}
+        other = await self.db.fetchone(
+            "SELECT payload_json FROM run_events WHERE run_id = ? AND kind = ? AND json_extract(payload_json, '$.id') = ? ORDER BY seq LIMIT 1",
+            (run_id, "tool_result" if kind == "tool_use" else "tool_use", payload.get("id")),
+        )
+        pair = json.loads(other["payload_json"]) if other else None
+        call, result = (payload, pair) if kind == "tool_use" else (pair, payload)
+        return {
+            "kind": "call",
+            "tool": (call or {}).get("tool"),
+            "input": (call or {}).get("input"),
+            "result": (result or {}).get("text"),
+            "error": bool((result or {}).get("error")),
+            "done": result is not None,
+        }
+
     async def last_activity(self, run_id: str) -> dict[str, Any] | None:
         row = await self.db.fetchone(
             "SELECT seq, activity_json, created_at FROM run_events WHERE run_id = ? AND activity_json IS NOT NULL "

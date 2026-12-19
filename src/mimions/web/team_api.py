@@ -490,6 +490,14 @@ def register(app: FastAPI, office: Office) -> None:
     async def activities(run_id: str, since_seq: int = 0) -> list[dict[str, Any]]:
         return await office.runs.activities(run_id, since_seq=since_seq)
 
+    @app.get("/api/runs/{run_id}/events/{seq}/view")
+    async def activity_view(run_id: str, seq: int) -> dict[str, Any]:
+        """What stands behind one activity line: the full command or edit and its result."""
+        view = await office.runs.view(run_id, seq)
+        if view is None:
+            raise NotFound("Không có sự kiện này")
+        return view
+
     @app.get("/api/runs/{run_id}/refs/{name}")
     async def run_ref(run_id: str, name: str) -> PlainTextResponse:
         """A large output referenced from an activity (check log, command output). Names are flat, no paths."""

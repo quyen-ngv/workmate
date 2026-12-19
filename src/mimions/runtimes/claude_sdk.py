@@ -69,6 +69,8 @@ class _TurnState:
     assistant_error: str | None = None
     model: str = ""
     session_id: str | None = None
+    seen_usage: dict[str, dict[str, int]] = field(default_factory=dict)  # message_id → tokens already sent (AO-16)
+    context_tokens: int = 0
 
 
 @dataclass
@@ -179,6 +181,7 @@ class ClaudeSdkRuntime:
             await self._close_live(key)
             return TurnResult(status=TurnStatus.ERROR, error=_error_text(exc), rate_limit=state.rate_limit, session_id=state.session_id)
         result = _to_turn_result(state.result, state.texts, state.rate_limit, state.assistant_error, state.model, state.session_id)
+        result.context_tokens = state.context_tokens
         if result.status not in (TurnStatus.COMPLETED, TurnStatus.CANCELLED):
             # a parked, cut-off or failed turn: the next one starts a clean process, resumed from the session
             # (a turn a person stopped was interrupted cleanly: its process takes the next message)
@@ -191,6 +194,9 @@ class ClaudeSdkRuntime:
         async for msg in client.receive_response():
             if isinstance(msg, AssistantMessage):
                 state.assistant_error = msg.error or state.assistant_error
+                used = getattr(msg, "usage", None)
+                if isinstance(used, dict) and msg.parent_tool_use_id is None:  # the context of the main conversation (AO-35)
+                    state.context_tokens = sum(int(used.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
                 for block in msg.content:
                     if isinstance(block, TextBlock) and block.text.strip():
                         texts.append(block.text)
@@ -199,6 +205,8 @@ class ClaudeSdkRuntime:
                         await sink("thinking", {"text": block.thinking[:THINKING_LIMIT], "subagent": msg.parent_tool_use_id is not None})
                     elif isinstance(block, ToolUseBlock):
                         await sink("tool_use", {"tool": block.name, "input": block.input, "id": block.id})
+                if (grown := _usage_growth(msg, state.seen_usage)) is not None:
+                    await sink("usage", grown)
             elif isinstance(msg, UserMessage) and isinstance(msg.content, list):
                 for block in msg.content:
                     if isinstance(block, ToolResultBlock):
@@ -403,6 +411,22 @@ def _main_model(model_usage: dict[str, Any] | None) -> str:
         return int(entry.get("outputTokens") or 0) if isinstance(entry, dict) else 0
 
     return max(model_usage, key=output) if model_usage else ""
+
+
+USAGE_KEYS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+
+
+def _usage_growth(msg: AssistantMessage, seen: dict[str, dict[str, int]]) -> dict[str, int] | None:
+    """The tokens a message adds to the turn while it runs (AO-16 BR-5). The CLI sends one message per content block,
+    each with the usage of the whole API message so far: count a message_id once, then only what it grew by.
+    A subagent's messages are left out, as the turn's final usage leaves them out."""
+    if msg.parent_tool_use_id is not None or not msg.message_id or not msg.usage:
+        return None
+    now = Usage.from_sdk(msg.usage).model_dump(include=set(USAGE_KEYS))
+    before = seen.get(msg.message_id) or {}
+    grown = {k: max(0, now[k] - before.get(k, 0)) for k in USAGE_KEYS}
+    seen[msg.message_id] = {k: max(now[k], before.get(k, 0)) for k in USAGE_KEYS}
+    return grown if any(grown.values()) else None
 
 
 def _to_turn_result(

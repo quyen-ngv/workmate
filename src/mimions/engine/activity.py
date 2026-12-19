@@ -17,6 +17,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from mimions.domain.ids import utcnow
 from mimions.tools.registry import tool_def
 
 from .failures import retry_title
@@ -40,9 +41,15 @@ CHECK_DOING = {
     "repo:setup": "cài đặt môi trường project",
     "repo:lint": "chạy lint",
     "repo:": "chạy lệnh của project",
-    "tests_catch_change": "đặt code về bản main rồi chạy lại test, xem test có bắt được thay đổi không",
+    "tests_catch_change": "đặt code về bản main trong một bản sao tạm rồi chạy lại test, xem test có bắt được thay đổi không",
     "flaky_rerun": "chạy lại test lần nữa để xem kết quả có ổn định không",
 }
+
+
+def duration_text(seconds: float) -> str:
+    """A duration as people say it: "~40 giây" under a minute, "~2 phút" from one minute on."""
+    whole = round(seconds)
+    return f"~{whole} giây" if whole < 60 else f"~{round(whole / 60)} phút"
 
 
 # how a turn ended, in words that do not read as "ran out" when it simply finished
@@ -71,6 +78,11 @@ class _Call:
     args: dict[str, Any]
     started: float
     activity: Activity
+    at: str = ""  # when it started, for the page that counts the seconds
+
+
+# Tools whose result waits for the office's checks: a long wait there is a test suite, never a stuck tool (AO-16 BR-2)
+CHECKING_TOOLS = {"stage_complete"}
 
 
 @dataclass
@@ -79,6 +91,14 @@ class ActivityTracker:
 
     def forget(self, run_id: str) -> None:
         self.calls.pop(run_id, None)
+
+    def waiting(self, run_id: str) -> dict[str, str] | None:
+        """The tool of a run that has waited longest for its result (AO-16 BR-1), or None."""
+        calls = {call_id: call for call_id, call in (self.calls.get(run_id) or {}).items() if call.tool not in CHECKING_TOOLS}
+        if not calls:
+            return None
+        call_id, call = min(calls.items(), key=lambda kv: kv[1].started)
+        return {"tool": call.tool, "since": call.at, "call_id": call_id}
 
     def classify(self, run_id: str, kind: str, payload: dict[str, Any]) -> Activity | None:
         if payload.get("subagent"):
@@ -96,9 +116,11 @@ class ActivityTracker:
         if kind == "check_start":
             cid = str(payload.get("id") or "")
             what = CHECK_DOING.get(cid) or CHECK_DOING.get(cid.split(":", 1)[0] + ":", "")
+            last_s = payload.get("last_s")
+            last = f", lần trước {duration_text(float(last_s))}" if isinstance(last_s, int | float) else ""
             return Activity(
                 kind="check",
-                title=f"Office đang chạy check {cid} ({payload.get('n')}/{payload.get('of')}){' — ' + what if what else ''}",
+                title=f"Office đang chạy check {cid} ({payload.get('n')}/{payload.get('of')}{last}){' — ' + what if what else ''}",
                 status="running",
                 call_id=payload.get("call_id"),
                 fields={"id": cid},
@@ -164,6 +186,8 @@ class ActivityTracker:
             )
         if kind == "health":
             return Activity(kind="health", title=str(payload.get("title") or payload.get("state")), status="error", fields=payload)
+        if kind == "context":  # how full the stage session is (AO-35)
+            return Activity(kind="narration", title=str(payload.get("title") or ""), status="error" if payload.get("fresh") else "ok", fields=payload)
         if kind == "tools":  # how many tools the stage was offered (AO-29)
             return Activity(kind="narration", title=str(payload.get("title") or ""), fields=payload)
         if kind == "compacted":
@@ -181,7 +205,7 @@ class ActivityTracker:
         activity.status = "running" if call_id else "ok"
         activity.call_id = str(call_id) if call_id else None
         if call_id:
-            self.calls.setdefault(run_id, {})[str(call_id)] = _Call(name, args, time.monotonic(), activity)
+            self.calls.setdefault(run_id, {})[str(call_id)] = _Call(name, args, time.monotonic(), activity, utcnow())
         return activity
 
     def _end(self, run_id: str, payload: dict[str, Any]) -> Activity | None:
@@ -231,6 +255,45 @@ def activity_of(tool: str) -> str | None:
 
 
 def describe_call(tool: str, args: dict[str, Any]) -> Activity | None:
+    """The line of a tool call; it always names its tool (`fields.tool`: "đang chờ Grep", AO-16)."""
+    activity = _describe(tool, args)
+    if activity is not None:
+        activity.fields.setdefault("tool", tool)
+    return activity
+
+
+# What the board says a ticket is doing, by the kind of its latest activity (AO-16 BR-3)
+DOING = {
+    "read": "đang đọc",
+    "search": "đang tìm trong code",
+    "source": "đang tra nguồn",
+    "edit": "đang sửa file",
+    "command": "đang chạy lệnh",
+    "check": "office đang chạy check",
+    "question": "đang hỏi người",
+}
+WRITING_TOOLS = {"doc_put", "dossier_update"}
+TEST_COMMANDS = re.compile(
+    r"(^|[\s;&|(])((uv run |py(thon)? -m |poetry run )?pytest|(npm|pnpm|yarn|bun)( run)? test|npx (jest|vitest)|node --test|go test|cargo test|mvn( -\S+)* test|gradlew? test|dotnet test)\b"
+)
+
+
+def doing(activity: dict[str, Any] | None, steps: list[dict[str, Any]]) -> str:
+    """A short line of what a run is doing, never the raw pattern or command (AO-16 BR-3), with the step of its
+    checklist being worked on while one is left (BR-4)."""
+    kind = (activity or {}).get("kind")
+    fields = (activity or {}).get("fields") or {}
+    if kind == "command" and TEST_COMMANDS.search(str(fields.get("command") or "")):
+        phrase = "đang chạy test"
+    elif kind == "office" and fields.get("tool") in WRITING_TOOLS:
+        phrase = "đang viết tài liệu"
+    else:
+        phrase = DOING.get(str(kind), "đang suy nghĩ")
+    done = sum(1 for s in steps if s.get("done"))
+    return phrase + (f" · bước {done + 1}/{len(steps)}" if done < len(steps) else "")
+
+
+def _describe(tool: str, args: dict[str, Any]) -> Activity | None:
     kind = activity_of(tool)
     if kind == "quiet":  # shown through its own event (the steps of a stage)
         return None
@@ -280,6 +343,16 @@ def describe_call(tool: str, args: dict[str, Any]) -> Activity | None:
         return Activity(kind="office", title=f"Viết tài liệu `{args.get('key')}`", fields={"key": args.get("key")})
     if tool == "stage_complete":
         return Activity(kind="stage", title="Nộp giai đoạn để kiểm tra", fields={})
+    if tool == "StructuredOutput" and isinstance(args.get("findings"), list):
+        # the reviewer's answer: shown by what it found, not by the name of the tool (it looked empty)
+        new = [f for f in args["findings"] if isinstance(f, dict)]
+        sev = ", ".join(f"{n} {s}" for s in ("high", "medium", "low") if (n := sum(1 for f in new if f.get("severity") == s)))
+        prev = [f for f in args.get("previous") or [] if isinstance(f, dict)]
+        fixed = sum(1 for f in prev if f.get("status") == "resolved")
+        parts = [f"{len(new)} lỗi mới" + (f" ({sev})" if sev else "")]
+        if prev:
+            parts.append(f"{fixed}/{len(prev)} lỗi cũ đã sửa")
+        return Activity(kind="office", title="Kết quả review: " + " · ".join(parts), fields={"tool": tool, "findings": len(new)})
     if tool == "stage_reopen":
         return Activity(kind="stage", title=f"Quay lại giai đoạn {args.get('stage')}", fields={"to": args.get("stage")})
     from mimions.core.activity import describe_tool

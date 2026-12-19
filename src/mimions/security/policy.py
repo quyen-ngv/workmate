@@ -70,6 +70,11 @@ class ToolCallContext:
 
 MODES = ("read_only", "workspace", "folder", "full")
 MODE_LIMIT = {"read_only": shell.Kind.READ, "workspace": shell.Kind.WORKSPACE, "folder": shell.Kind.LOCAL}
+GIT_PUSH = re.compile(r"(?:^|[;&|(\s])git(?:\s+-[cC]\s+\S+)*\s+push\b")
+GIT_PUSH_REASON = (
+    "Do not push. The office pushes the branch itself: call pr_create when a code host is connected; when none is, "
+    "the branch is reviewed and merged on this machine, so write the pr-description and call stage_complete."
+)
 FOLDER_MODE_RULE = "mode:folder"  # offered on a card: switch the project to the folder mode
 
 
@@ -266,6 +271,9 @@ class PolicyEngine:
         for prot in self.protected:
             if str(prot).lower() in cmd.lower():
                 return Verdict(Decision.DENY, Risk.DESTRUCTIVE, "command touches a protected location")
+        if GIT_PUSH.search(cmd):
+            # AO-23 pushed its branch to GitHub by itself at stage pr: the office pushes (pr_create, merge), never the AI
+            return Verdict(Decision.DENY, Risk.EXTERNAL, GIT_PUSH_REASON)
         policy = ctx.position.policy
         if any(fnmatch.fnmatchcase(cmd, pat) for pat in policy.bash_deny):
             return Verdict(Decision.DENY, Risk.EXEC, "command is denied for this position")

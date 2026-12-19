@@ -9,7 +9,7 @@ import pytest
 from mimions.app import Office
 from mimions.config import Settings
 from mimions.domain.ids import new_id
-from mimions.domain.run import RateLimit, Run, RunKind, RunStatus, TurnResult, TurnStatus
+from mimions.domain.run import RateLimit, Run, RunKind, RunStatus, TurnResult, TurnStatus, WakeSource
 from mimions.domain.work import TicketStatus as S
 from mimions.engine.reaper import reap_orphans
 from mimions.runtimes.base import GateDecision
@@ -189,15 +189,16 @@ async def test_question_parks_and_answer_reaches_prompt(office, runtime):
     assert (await office.tickets.get(t.id)).status == S.DONE
 
 
-async def test_concurrency_cap_and_one_run_per_actor(office, runtime):
+async def test_concurrency_cap_and_one_actor_works_several_tickets(office, runtime):
     runtime.hold = asyncio.Event()
     a, b, c = [await hire(office, "writer", n) for n in ("A", "B", "C")]
     for actor in (a, a, b, c):
         await office.tickets.create(f"for {actor.name}", assignee_actor_id=actor.id)
 
     started = await office.scheduler.tick()
-    assert len(started) == 2  # cap 2, and A only once
-    assert set(office.scheduler.running) == {a.id, b.id}
+    assert len(started) == 2  # cap 2: both go to A's two tickets, one run each
+    assert set(office.scheduler.running) == {a.id}
+    assert len(office.scheduler.busy()) == 2
     for _ in range(500):  # let both runs reach the runtime before releasing them
         if runtime.active == 2:
             break
@@ -268,3 +269,17 @@ async def test_running_out_of_steps_continues_in_a_new_run(office, runtime):
     assert run.status == RunStatus.SUCCEEDED and "làm tiếp" in (run.error or "")
     [wake] = await office.wakes.pending()
     assert wake.ticket_id == t.id and wake.payload["reasons"][0]["continuation"] == 1
+
+
+async def test_one_ticket_never_gets_two_runs(office, runtime):
+    runtime.hold = asyncio.Event()
+    a = await hire(office, "writer", "A")
+    t = await office.tickets.create("only one", assignee_actor_id=a.id)
+    first = await office.scheduler.tick()
+    assert len(first) == 1
+    # a second wake for the same ticket while its run is still going waits: it does not start a twin run
+    await office.wakes.enqueue(a.id, WakeSource.COMMENT, ticket_id=t.id, payload={"reasons": [{"source": "comment"}]})
+    assert await office.scheduler.tick() == []
+    assert len(office.scheduler.busy()) == 1
+    runtime.hold.set()
+    await office.scheduler.wait_idle(timeout=10)

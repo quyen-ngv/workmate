@@ -18,6 +18,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from mimions.domain import directives as cd
 from mimions.domain.errors import Conflict, InvalidTransition, NotFound, OfficeError
 from mimions.domain.ids import utcnow
 from mimions.domain.run import Usage, WakeSource
@@ -37,6 +38,7 @@ from mimions.domain.work import Interaction, InteractionKind, Ticket, TicketStat
 from .checks import CheckResult, CheckRunner, review_acs, ui_evidence
 from .docflow import same_road
 from .review import gate_items
+from .selfimprove import BY as SELF_IMPROVE_BY
 
 if TYPE_CHECKING:
     from mimions.app import Office
@@ -61,6 +63,7 @@ SPAWN_CHOICES = ("drop", "restore", "flows")  # what an approver chooses for the
 
 
 ANYONE = "mọi người"  # who a card waits for: anyone may answer it
+STEER = re.compile(r"🧭 Chỉ dẫn từ (.+?): (.*)", re.DOTALL)  # the comment `steer` writes
 
 
 class StageError(OfficeError):
@@ -340,7 +343,7 @@ class StageService:
         project = await office.projects.get(ticket.project_id) if ticket.project_id else None
         compiled = await office.rules.compile(ticket=ticket, project=project, stage=stage.id)
         check_ids = list(stage.checks) + [f"rule:{r.id}" for r in compiled.checks]
-        results = await self.checks.run(ticket, stage, srun, workspace=workspace, run_id=run_id, only=check_ids)
+        results = await self.checks.run(ticket, stage, srun, workspace=workspace, run_id=run_id, only=check_ids, summary=summary)
         results = _apply_waivers(results, srun.waivers)
         await office.db.execute(
             "UPDATE stage_runs SET checks_json = ? WHERE id = ?", (json.dumps([r.model_dump() for r in results], ensure_ascii=False), srun.id)
@@ -382,6 +385,39 @@ class StageService:
             return {"ok": True, "gate": stage.gate, "interaction_id": item.id, "checks": [r.model_dump() for r in results]}
         nxt = await self.advance(ticket.id, by=office.settings.ai_name, run_id=run_id)
         return {"ok": True, "advanced_to": nxt.stage, "done": nxt.status == S.DONE, "checks": [r.model_dump() for r in results]}
+
+    async def directives(self, ticket: Ticket) -> list[cd.Directive]:
+        """The ticket's binding directives (AO-18), read from what is already kept and never changes: the note of
+        every answered gate card (not the remarks on single items) and every steer, in the order they were given.
+        Not a directive: the note of a gate the office passed by itself (self-improve) and of the knowledge gate,
+        where the note picks the items to keep."""
+        db = self.office.db
+        found: list[tuple[str, int, int, tuple[str, str, str]]] = []
+        rows = await db.fetchall(
+            "SELECT rowid AS seq, payload_json, response_json, resolved_at FROM interactions "
+            "WHERE ticket_id = ? AND kind = ? AND status = 'answered' AND COALESCE(resolved_by, '') != ?",
+            (ticket.id, InteractionKind.APPROVE_STAGE.value, SELF_IMPROVE_BY),
+        )
+        for r in rows:
+            response = json.loads(r["response_json"] or "{}")
+            gate = json.loads(r["payload_json"] or "{}").get("gate") or ""
+            if gate == "knowledge":
+                continue
+            verb = "duyệt" if response.get("approved") else "trả lại"
+            item = (str(response.get("by_name") or "?"), f"{verb} cổng {gate}", str(response.get("note") or ""))
+            found.append((r["resolved_at"] or "", 0, int(r["seq"]), item))
+        runs = await self.runs(ticket.id)
+        given = {}  # comment id → the stage of the steer (an older steer has none: the last stage run started before it)
+        for a in await db.fetchall("SELECT detail_json FROM audit_log WHERE ticket_id = ? AND action = 'stage:steer'", (ticket.id,)):
+            detail = json.loads(a["detail_json"] or "{}")
+            given[detail.get("comment_id")] = detail.get("stage")
+        for c in await db.fetchall("SELECT id, body, created_at FROM comments WHERE ticket_id = ? AND author_kind = 'steer'", (ticket.id,)):
+            m = STEER.match(c["body"])
+            if m is None:
+                continue
+            stage = given.get(c["id"]) or next((sr.stage for sr in reversed(runs) if sr.started_at <= c["created_at"]), ticket.stage or "?")
+            found.append((c["created_at"], 1, int(c["id"]), (m.group(1), f"steer ở bước {stage}", m.group(2))))
+        return cd.number([item for *_, item in sorted(found, key=lambda f: f[:3])])
 
     def _external_note(self, gate: str) -> str:
         return {
@@ -1045,7 +1081,9 @@ class StageService:
         if not text:
             raise StageError("Chỉ dẫn trống")
         name = await self.office.teams.name_of(by)
-        await office.tickets.add_comment(ticket.id, f"🧭 Chỉ dẫn từ {name}: {text}", author_kind="steer", author_id=by)
+        comment = await office.tickets.add_comment(ticket.id, f"🧭 Chỉ dẫn từ {name}: {text}", author_kind="steer", author_id=by)
+        # the stage it was given in, for the binding directive it becomes (AO-18)
+        await office.audit.record("stage:steer", "given", ticket_id=ticket.id, target=ticket.key, detail={"comment_id": comment.id, "stage": ticket.stage, "by": by})
         if ticket.assignee_actor_id and ticket.status not in (S.DONE, S.CANCELLED):
             await office.wakes.enqueue(ticket.assignee_actor_id, WakeSource.COMMENT, ticket_id=ticket.id, payload={"steer": text, "by": name})
             office.scheduler.kick()

@@ -6,6 +6,7 @@ import re
 
 import pytest
 
+from mimions.domain.directives import Directive
 from mimions.domain.org import Actor
 from mimions.domain.run import WakeRequest, WakeSource
 from mimions.domain.stage import StageRun, default_templates
@@ -173,6 +174,62 @@ def test_ac4_build_guides_say_check_after_a_few_edits_of_one_file() -> None:
     assert CHECK_EDITS not in _stage("code", "plan") and CHECK_EDITS not in _stage("quick", "scope")
     for template_name in ("code", "quick"):
         assert CHECK_EDITS not in _stage(template_name, "pr")
+
+
+CD1 = Directive(1, "Owner", "duyệt cổng requirement", "không dùng prompt()")
+
+
+def _ao18(stage_id: str = "build", *, resumed: bool = False, directives: list[Directive] | None = None, requirements_rev: int | None = None) -> prompt_pack.StagePrompt:
+    template = default_templates()["code"]
+    stage = template.stage(stage_id)
+    assert stage is not None
+    return prompt_pack.build(
+        actor=Actor(id="copilot", position_id="ai-engineer", name="Mimions"),
+        ticket=Ticket(id=1, key="AO-18", title="t", description="owner/lead/dev"),
+        template=template,
+        stage=stage,
+        stage_run=StageRun(id=1, ticket_id=1, stage=stage_id, attempt=1, started_at=""),
+        language="Vietnamese",
+        team_name=None,
+        project_line="",
+        dossier="",
+        guidelines=[],
+        memories=[],
+        skills=[],
+        wake=WakeRequest(id=1, actor_id="copilot", source=WakeSource.ASSIGNMENT),
+        resumed=resumed,
+        answered=[],
+        new_comments=[],
+        changes=[],
+        directives=directives,
+        requirements_rev=requirements_rev,
+    )
+
+
+def test_ao18_ac5_resumed_turn_keeps_directives() -> None:
+    fresh, resumed = _ao18(directives=[CD1]), _ao18(resumed=True, directives=[CD1])
+    line = '- CD-1 · Owner · duyệt cổng requirement: "không dùng prompt()"'
+    assert line in resumed.system  # TC-9
+    def block(p: prompt_pack.StagePrompt) -> str:
+        return p.system[p.system.index("# Binding directives") : p.system.index("# Ticket")]
+
+    assert block(fresh) == block(resumed) and "CD-n: <how you handled it>" in block(fresh)  # TC-10
+
+
+def test_ao18_ac6_no_directive_no_block() -> None:
+    assert "# Binding directives" not in _ao18(directives=[]).system
+
+
+def test_ao18_ac8_approved_requirements_line_right_above_description() -> None:
+    lines = _ao18(requirements_rev=2).turn.splitlines()
+    at = lines.index("Ticket description:")
+    assert lines[at - 1] == "The approved requirements (rev 2) are the source of truth where the description below says otherwise."  # TC-16
+    assert lines[at + 1] == "owner/lead/dev"
+    assert "source of truth" not in _ao18(resumed=True, requirements_rev=2).turn  # the description is only in a fresh session
+
+
+def test_ao18_ac9_no_approved_requirements_no_line() -> None:
+    assert "source of truth" not in _ao18(requirements_rev=None).turn  # TC-18, TC-19
 
 
 def test_self2_ac9_understand_guide_warns_against_unmeasurable_words() -> None:

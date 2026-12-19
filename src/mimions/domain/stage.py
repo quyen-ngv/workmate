@@ -134,13 +134,14 @@ def _code() -> StageTemplate:
         name="code",
         stages=[
             StageDef(id="understand", outputs=["requirements", "dossier"], checks=["outputs", "ac_testable", "sources_read"], gate="requirement"),
-            StageDef(id="plan", outputs=["plan"], checks=["outputs", "plan_has_ac_map", "test_design", "plan_has_options"], gate="plan"),
+            StageDef(id="plan", outputs=["plan"], checks=["outputs", "gate_notes_addressed", "plan_has_ac_map", "test_design", "plan_has_options"], gate="plan"),
             StageDef(
                 id="build",
                 outputs=["handoff"],
                 checks=[
                     "main_synced",  # first: the checks below run on the branch merged with main's new commits
                     "outputs",
+                    "gate_notes_addressed",  # AO-18: each binding directive CD-n is answered in the summary
                     "steps_done",
                     "tests_changed",
                     "ac_coverage",
@@ -171,8 +172,8 @@ def _quick() -> StageTemplate:
     return StageTemplate(
         name="quick",
         stages=[
-            StageDef(id="scope", outputs=["plan"], checks=["outputs", "plan_ac", "sources_read"], gate="plan"),
-            StageDef(id="build", checks=["main_synced", "ui_evidence", "no_secrets", "log_lint", "repo:setup", "repo:build", "repo:test", "repo:lint", "review_clean"]),
+            StageDef(id="scope", outputs=["plan"], checks=["outputs", "gate_notes_addressed", "plan_ac", "sources_read"], gate="plan"),
+            StageDef(id="build", checks=["main_synced", "gate_notes_addressed", "ui_evidence", "no_secrets", "log_lint", "repo:setup", "repo:build", "repo:test", "repo:lint", "review_clean"]),
             StageDef(id="pr", checks=["pr_linked"], gate="merge"),
         ],
     )
@@ -236,4 +237,3 @@ def default_gates() -> dict[str, GatePolicy]:
         "proposal": GatePolicy(),  # tickets the AI proposes become real
         "env_access": GatePolicy(),  # time-limited access to a shared environment
     }
-

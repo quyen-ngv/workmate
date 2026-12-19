@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from mimions.core.schedule import describe_now
+from mimions.domain import directives as cd
 from mimions.domain.knowledge import Memory, Skill
 from mimions.domain.org import Actor
 from mimions.domain.run import WakeRequest
@@ -367,9 +368,13 @@ def build(
     context: str = "",
     recovery_note: str = "",
     redo: str = "",
+    directives: list[cd.Directive] | None = None,
+    requirements_rev: int | None = None,
 ) -> StagePrompt:
     """`context`: the Context block the office built for a ticket in a pack flow (services/doccontext.py);
-    `redo`: what a run after a rejection is told besides the reviewer's note."""
+    `redo`: what a run after a rejection is told besides the reviewer's note; `directives`: the ticket's binding
+    directives (in the system prompt, so a resumed session has them too); `requirements_rev`: the approved revision
+    of the requirements, which wins over the ticket's original description (AO-18)."""
     parts: dict[str, str] = {}
     team = f" of team {team_name}" if team_name else ""
     parts["base"] = "\n\n".join(
@@ -415,6 +420,7 @@ def build(
             )
             if approved
             else "",
+            cd.render(directives or [], answer=cd.CHECK in stage.checks),
             "# Ticket",
             f"{ticket.key} — {ticket.title}" + (f" (Jira {ticket.jira_key})" if ticket.jira_key else ""),
             project_line,
@@ -444,6 +450,7 @@ def build(
         delta += [
             f"You start stage {stage.id} of {ticket.key} in a fresh session.",
             "",
+            *([f"The approved requirements (rev {requirements_rev}) are the source of truth where the description below says otherwise."] if requirements_rev else []),
             "Ticket description:",
             ticket.description or "(none)",
         ]

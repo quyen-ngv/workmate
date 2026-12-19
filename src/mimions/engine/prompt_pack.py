@@ -85,6 +85,10 @@ strong writing culture would: short, the conclusion first, one page.
 - Leave out what the code, the diff or the ticket already shows, and anything nobody will act on. A section with
   nothing to say is left out, not filled.
 - Exact words: a number, a file:line, a name. Not "several", "appropriate", "as needed".
+- No invented abbreviations or nicknames for things: a word that needs explaining slows the reader. Use the name
+  the code or the ticket already uses.
+- The first paragraph of a document is 2 or 3 sentences and can be read alone. Side detail goes in a last
+  "Ghi chú" line or is left out.
 - Budgets (non-empty lines): `requirements` 60, `plan` 80, `test-cases` 60, `handoff` 40, `pr-description` 30, a
   dossier section 12. When a save reports a document over its budget, cut it and save again before going on.
   A ticket that truly needs more is too big: say so and propose a split with ask_human.
@@ -115,6 +119,9 @@ Goal: an exact, testable requirement the BA can approve.
   1. Story: one line, "Là <ai>, tôi muốn <gì> để <lợi ích>". 2. Phạm vi: what is in, and what is explicitly out
   (things that could reasonably be expected but are not done). 3. Quy tắc nghiệp vụ, only if there are any.
   4. Tiêu chí chấp nhận: AC-1, AC-2… each in Given / When / Then form (observable, testable), one outcome each.
+  Each rule and each AC ends with where it comes from, a person or a source, never a team or "the system":
+  "(nguồn: Owner, ticket)", "(nguồn: câu trả lời Q2)", "(nguồn: mình suy ra — cần xác nhận)". Question each one
+  before you write it: an AC nobody asked for and nothing needs is deleted, not kept "for completeness".
   5. Giả định and open points, only if there are any. How the code works today is not written here: it belongs in
   the plan.
 - Tag an AC "[review]" right after its id (e.g. "AC-5 [review]: …") only when it is about how the work is done
@@ -141,8 +148,8 @@ Goal: a plan a Dev can choose from and approve.
   `File/module | Thay đổi | AC`. 3. Phương án đã cân nhắc: "Phương án A" (the one chosen) and "Phương án B", one or
   two lines each on the trade-off and why A wins. When there is honestly only one reasonable way, write
   "Phương án B: không có cách hợp lý khác — <lý do>" in one line instead of inventing one. 4. Rủi ro và ảnh hưởng
-  chung: schema, public API, other teams' services, security, data, logs and monitoring; one line each that
-  applies, or "không". 5. Access needs: environments, databases, services the build needs (or "none").
+  chung: schema, public API, other teams' services, security, data, logs and monitoring, and how the change is
+  rolled out and undone (migration, restart, setting); one line each that applies, or "không". 5. Access needs: environments, databases, services the build needs (or "none").
   The plan is about decisions and trade-offs, not an implementation manual: no code or pseudo-code (except a new
   algorithm), no full schema or interface definitions, no test list, and ACs are named by id, not repeated.
 - Write the document `test-cases` (doc_put), separate from the plan:

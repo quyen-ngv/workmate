@@ -339,6 +339,7 @@ class Executor:
         reasons = [r for r in wake.payload.get("reasons", []) if r.get("redo")]
         redo = await office.doccontext.redo_block(ticket, stage, stage_run, reasons) if reasons else ""
         sources = await office.sources.list(ticket) + await office.sources.basis(ticket, stage, stage_run.id) if "sources_read" in stage.checks else None
+        documents = await office.tickets.list_documents(ticket.id)
         return prompt_pack.build(
             actor=actor,
             ticket=ticket,
@@ -353,9 +354,7 @@ class Executor:
             memories=known["memories"],
             similar=known["similar"],
             kb=known["kb"] if not doc_context else [],  # the Context block lists them, with how far to trust each
-            approved=[
-                f"{d.key} rev {d.approved_revision}" for d in await office.tickets.list_documents(ticket.id) if d.approved_revision
-            ],
+            approved=[f"{d.key} rev {d.approved_revision}" for d in documents if d.approved_revision],
             skills=office.skills.for_actor(actor, position),
             wake=wake,
             resumed=resumed,
@@ -366,6 +365,8 @@ class Executor:
             sources=sources,
             context=doc_context,
             redo=redo,
+            directives=await office.stages.directives(ticket),
+            requirements_rev=next((d.approved_revision for d in documents if d.key == "requirements"), None),
         )
 
     async def _chat_memories_to_tell(

@@ -24,6 +24,8 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 
+from mimions.domain.directives import CHECK as CD_CHECK
+from mimions.domain.directives import unanswered
 from mimions.domain.dossier import SYNC_SECTION, parse_dossier, render_dossier, set_sync_line, sync_line
 from mimions.domain.errors import OfficeError
 from mimions.domain.stage import StageDef, StageRun
@@ -104,6 +106,8 @@ class CheckContext:
     test_started: float | None = None
     # the results of the checks that ran before this one in the same pass (crosscheck_clean spends no round after a failure)
     results: list[CheckResult] = field(default_factory=list)
+    # what the AI wrote in stage_complete: gate_notes_addressed reads its "CD-n: …" lines
+    summary: str = ""
 
 
 def _runs_code(check_id: str) -> bool:
@@ -124,7 +128,15 @@ class CheckRunner:
             return await run_argv(argv, cwd, timeout=timeout, env=env)
 
     async def run(
-        self, ticket: Ticket, stage: StageDef, stage_run: StageRun, *, workspace: Path | None, run_id: str | None, only: list[str] | None = None
+        self,
+        ticket: Ticket,
+        stage: StageDef,
+        stage_run: StageRun,
+        *,
+        workspace: Path | None,
+        run_id: str | None,
+        only: list[str] | None = None,
+        summary: str = "",
     ) -> list[CheckResult]:
         office = self.office
         project = None
@@ -132,7 +144,7 @@ class CheckRunner:
             with contextlib.suppress(OfficeError):
                 project = await office.projects.get(ticket.project_id)
         docs = {d.key: d.body for d in await office.tickets.list_documents(ticket.id)}
-        ctx = CheckContext(office, ticket, stage, stage_run, workspace, project, run_id, docs)
+        ctx = CheckContext(office, ticket, stage, stage_run, workspace, project, run_id, docs, summary=summary)
         results: list[CheckResult] = []
         ctx.results = results
         not_synced = False
@@ -935,8 +947,27 @@ async def check_automation_saved(ctx: CheckContext) -> CheckResult:
     return CheckResult(id="automation_saved", status="passed", summary=f"automation {row['name']}")
 
 
+async def check_gate_notes_addressed(ctx: CheckContext) -> CheckResult:
+    """Every binding directive of the ticket (AO-18) has its line "CD-n: <how it was handled>" in the summary."""
+    found = await ctx.office.stages.directives(ctx.ticket)
+    if not found:
+        return CheckResult(id=CD_CHECK, status="passed", summary="không có chỉ dẫn ràng buộc")
+    left = unanswered(found, ctx.summary)
+    if not left:
+        return CheckResult(id=CD_CHECK, status="passed", summary=f"đã trả lời {len(found)} chỉ dẫn ràng buộc")
+    by_code = {d.code: d for d in found}
+    lines = "\n".join(f'- {c} ({by_code[c].by}, {by_code[c].source}): "{by_code[c].text[:200]}"' for c in left)
+    return CheckResult(
+        id=CD_CHECK,
+        status="failed",
+        summary=f'{len(left)} chỉ dẫn ràng buộc chưa trả lời; thêm vào summary một dòng "CD-n: <đã xử lý thế nào>" cho mỗi chỉ dẫn:\n{lines}',
+        data={"unanswered": left},
+    )
+
+
 BUILTIN = {
     "outputs": check_outputs,
+    CD_CHECK: check_gate_notes_addressed,
     "ac_testable": check_ac_testable,
     "plan_has_ac_map": check_plan_has_ac_map,
     "plan_ac": check_plan_ac,

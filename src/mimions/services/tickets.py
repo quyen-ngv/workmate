@@ -441,6 +441,18 @@ class TicketService:
             self.bus.publish("ticket.updated", ticket=ticket.model_dump(), previous=S.BLOCKED.value, by="office")
         return len(released)
 
+    async def leave_queue(self, ticket_id: int) -> Ticket:
+        """The ticket stops waiting for the project's queue (its real dependencies stay): the office's own
+        self-improvement must not wait for a person's ticket that is waiting for a person."""
+        async with self.db.tx() as tx:
+            await tx.execute("DELETE FROM ticket_blockers WHERE ticket_id = ? AND kind = 'queue'", (ticket_id,))
+            row = await tx.fetchone("SELECT id, status, assignee_actor_id FROM tickets WHERE id = ?", (ticket_id,))
+            moved = bool(row) and await self._release(tx, row)
+            ticket = await self._get(tx, ticket_id)
+        if moved:
+            self.bus.publish("ticket.updated", ticket=ticket.model_dump(), previous=S.BLOCKED.value, by="office")
+        return ticket
+
     async def _unblock_dependents(self, tx: Tx, closed_id: int) -> None:
         # A waiting ticket closed in the middle of a project queue: the tickets behind it wait for its own front now.
         fronts = await tx.fetchall(

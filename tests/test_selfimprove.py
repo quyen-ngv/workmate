@@ -248,3 +248,26 @@ async def test_the_first_review_reads_the_whole_history(office: Office) -> None:
     await office.db.execute("UPDATE runs SET finished_at = '2020-01-01T00:00:00+00:00'")
     ticket = await office.self_improve.review("lịch")
     assert ticket is not None and "lỗi từ tháng trước" in ticket.description
+
+
+async def test_it_does_not_wait_behind_a_persons_ticket(office: Office) -> None:
+    project = await office.self_improve.project()
+    theirs = await office.tickets.create("việc của người", project_id=project.id)
+    await office.stages.start(theirs.id, template="code", by="user")
+    await add_run(office, error="boom")
+    ticket = await office.self_improve.review("thử")
+    assert ticket.status != TicketStatus.BLOCKED
+    assert await office.tickets.queue_blockers(ticket.id) == []
+
+
+async def test_the_driver_takes_a_queued_self_ticket_out_of_the_queue(office: Office) -> None:
+    project = await office.self_improve.project()
+    theirs = await office.tickets.create("việc của người", project_id=project.id)
+    await office.stages.start(theirs.id, template="code", by="user")
+    ticket = await office.tickets.create("Tự cải tiến: cũ", project_id=project.id, created_by="self-improve")
+    await office.stages.start(ticket.id, template="code", by="self-improve")
+    assert (await office.tickets.get(ticket.id)).status == TicketStatus.BLOCKED, "the project runs one ticket at a time"
+    await office.db.execute("INSERT INTO self_improve(ticket_id, reason, state, created_at, updated_at) VALUES (?, 'cũ', 'open', ?, ?)",
+                            (ticket.id, utcnow(), utcnow()))
+    await office.self_improve.tick()
+    assert (await office.tickets.get(ticket.id)).status != TicketStatus.BLOCKED

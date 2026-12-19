@@ -237,7 +237,8 @@ class SelfImproveService:
             (ticket.id, reason, now, now),
         )
         log.info("self-improvement %s opened: %s", ticket.key, reason)
-        return await office.stages.start(ticket.id, template="code", by=BY)
+        await office.stages.start(ticket.id, template="code", by=BY)
+        return await office.tickets.leave_queue(ticket.id)
 
     async def skip(self, ticket_id: int, reason: str) -> Ticket:
         """The AI found nothing worth changing: the ticket ends, nothing is merged."""
@@ -261,6 +262,8 @@ class SelfImproveService:
             if ticket.status in CLOSED:
                 await self._set(ticket.id, "closed")
                 continue
+            if ticket.status == TicketStatus.BLOCKED and await office.tickets.queue_blockers(ticket.id):
+                ticket = await office.tickets.leave_queue(ticket.id)
             if self.config.auto_approve:
                 for item in await office.interactions.pending(ticket_id=ticket.id):
                     if item.kind == InteractionKind.APPROVE_STAGE:

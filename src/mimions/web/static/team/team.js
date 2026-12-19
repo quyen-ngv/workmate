@@ -25,6 +25,7 @@ const state = {
   drafts: {}, // proposal card id → the person's choices per proposed ticket (kept across re-renders)
   cardDrafts: {}, // any other card id → what the person entered on it (note, reasons, tasks, remarks, open parts)
   steer: {}, // ticket key → text being typed in the composer
+  bypass: {}, // ticket key → the open inline form: {waive: check id, text} or {force: true, status, text}
   tl: {}, // ticket key → "all" | "history" (what the timeline shows)
   docAlerts: {}, // ticket key → approved documents that just stopped matching (bus event doc.state)
   // The name this browser acts as (set by clicking the name in the sidebar). Unset: the machine's owner ("user").
@@ -549,11 +550,52 @@ function checkList(d, t) {
   const waived = new Map((run.waivers || []).map((w) => [w.check, w]));
   const failed = run.finished_at ? [] : (run.checks || []).filter((c) => c.status === "failed" && !waived.has(c.id));
   if (!failed.length && !waived.size) return "";
+  const form = state.bypass[t.key];
   const rows = failed.map((c) => `<li class="check-failed">❌ <b>${esc(c.id)}</b> ${esc(c.summary)}
-      ${UNWAIVABLE.includes(c.id) ? `<span class="chip">không miễn được</span>` : `<button class="btn small" data-waive="${esc(c.id)}" title="Coi check này là đã qua trong lượt này (cần lý do)">Miễn</button>`}</li>`)
+      ${UNWAIVABLE.includes(c.id) ? `<span class="chip">không miễn được</span>` : form?.waive === c.id ? waiveForm(c.id, form.text) : `<button class="btn small" data-waive="${esc(c.id)}" title="Coi check này là đã qua trong lượt này (cần lý do)">Miễn</button>`}</li>`)
     .concat([...waived.values()].map((w) => `<li class="check-waived">⚠️ <b>${esc(w.check)}</b> <span class="chip warn">đã miễn</span>
       <div class="reply">bởi ${esc(w.by_name)} · ${esc(String(w.at || "").slice(0, 16).replace("T", " "))} · ${esc(w.reason)}</div></li>`));
   return `<div class="review checks"><div class="who">Kiểm tra (lần ${esc(run.attempt)})</div><ul>${rows.join("")}</ul></div>`;
+}
+
+// Inline forms of "Miễn" and "Ép trạng thái": the reason is typed on the page; the send button stays disabled while
+// it is blank (bypassInput enables it without a re-render, so the caret stays where it is).
+function waiveForm(check, text) {
+  return `<div class="bypass-form" data-bypass-form>
+    <textarea data-bypass-text rows="2" placeholder="Lý do miễn ${esc(check)} (bắt buộc; chỉ có hiệu lực trong lượt này của giai đoạn)…">${esc(text)}</textarea>
+    <div class="opts"><button class="btn small good" data-waive-send="${esc(check)}" data-bypass-send ${text.trim() ? "" : "disabled"}>Miễn</button>
+      <button class="btn small" data-bypass-cancel>Huỷ</button></div></div>`;
+}
+
+const TICKET_STATUSES = [["backlog", "Backlog"], ["todo", "Cần làm"], ["in_progress", "Đang làm"], ["in_review", "Chờ duyệt"], ["blocked", "Bị chặn"], ["done", "Xong"], ["cancelled", "Huỷ"]];
+
+function forceForm(t) {
+  const form = state.bypass[t.key];
+  if (!form?.force) return "";
+  const choices = TICKET_STATUSES.map(([v, l]) => `<option value="${v}" ${v === form.status ? "selected" : ""}>${esc(l)} (${v})</option>`).join("");
+  return `<div class="review bypass-form" data-bypass-form><div class="who">Ép trạng thái (đang là ${esc(t.status)}; bỏ qua quy tắc chuyển, AI đang chạy sẽ bị dừng)</div>
+    <label>Trạng thái mới <select data-bypass-status>${choices}</select></label>
+    ${form.status === "done" && t.stage ? `<div class="proposal-warn">⚠ Ép xong: các giai đoạn còn lại bị bỏ qua (skipped) và ticket đóng hẳn.</div>` : ""}
+    <textarea data-bypass-text rows="2" placeholder="Lý do ép trạng thái (bắt buộc)…">${esc(form.text)}</textarea>
+    <div class="opts"><button class="btn small primary" data-force-send data-bypass-send ${form.text.trim() ? "" : "disabled"}>Ép</button>
+      <button class="btn small" data-bypass-cancel>Huỷ</button></div></div>`;
+}
+
+// Typing in an inline bypass form: keep the text, enable the send button when there is a reason; a new status
+// re-renders the pane (the warning for done).
+function bypassInput(e) {
+  const el = e.target;
+  const key = el.closest?.("[data-pane]")?.dataset.pane;
+  const form = key && state.bypass[key];
+  if (!form) return;
+  if (el.hasAttribute("data-bypass-text")) {
+    form.text = el.value;
+    const send = el.closest("[data-bypass-form]")?.querySelector("[data-bypass-send]");
+    if (send) send.disabled = !el.value.trim();
+  } else if (el.hasAttribute("data-bypass-status") && form.status !== el.value) {
+    form.status = el.value;
+    renderPane(key);
+  }
 }
 
 // Acceptance criteria tagged [review]: how to check them (requirements) and how the AI did (handoff).
@@ -925,6 +967,7 @@ function renderPane(key) {
         </span>`}
       </div>
     </div>
+    ${forceForm(t)}
     ${steps.length ? `<div class="steps">${steps.map((s, i) => `<div class="s ${s.done ? "done" : i === cur ? "cur" : ""}">${s.done ? "☑" : i === cur ? "▶" : "☐"} ${esc(s.text)}</div>`).join("")}</div>` : ""}
     ${closed ? "" : checkList(d, t)}
     ${t.stage === "pr" || closed ? reviewList(d.stage?.review) + reviewAcList(d.stage?.review_acs) + uiEvidenceList(d.stage?.ui_evidence, t.key) : ""}
@@ -1816,20 +1859,32 @@ document.addEventListener("click", (e) => {
     return act(async () => { await api(`/api/tickets/${key}/control`, { method: "POST", body: { cmd: "grow", text: text.trim() } }); toast("Đã bổ sung: AI phân tích phần mới"); await refresh(key); });
   }
   if (ds.flow && key) return act(async () => { await api(`/api/tickets/${key}/control`, { method: "POST", body: { cmd: "flow", stage: ds.flow } }); toast("Đã đổi quy trình"); await refresh(key); });
-  if (ds.waive && key) return act(async () => {
-    const text = (prompt(`Lý do miễn check ${ds.waive} (bắt buộc; chỉ có hiệu lực trong lượt này của giai đoạn):`) || "").trim();
-    if (!text) return toast("Cần nêu lý do", true);
-    await api(`/api/tickets/${key}/control`, { method: "POST", body: { cmd: "waive", check: ds.waive, text } });
-    toast(`Đã miễn ${ds.waive}`);
+  if (ds.waive && key) {
+    state.bypass[key] = { waive: ds.waive, text: "" };
+    renderPane(key);
+    return $(`[data-pane="${CSS.escape(key)}"] [data-bypass-text]`)?.focus();
+  }
+  if (ds.force !== undefined && key) {
+    state.bypass[key] = state.bypass[key]?.force ? undefined : { force: true, status: state.details[key]?.detail?.ticket?.status || "todo", text: "" };
+    renderPane(key);
+    return $(`[data-pane="${CSS.escape(key)}"] [data-bypass-text]`)?.focus();
+  }
+  if (ds.bypassCancel !== undefined && key) { delete state.bypass[key]; renderPane(key); return; }
+  if (ds.waiveSend && key) return act(async () => {
+    const text = (state.bypass[key]?.text || "").trim();
+    if (!text) return;
+    await api(`/api/tickets/${key}/control`, { method: "POST", body: { cmd: "waive", check: ds.waiveSend, text } });
+    delete state.bypass[key];
+    toast(`Đã miễn ${ds.waiveSend}`);
     await refresh(key);
   });
-  if (ds.force !== undefined && key) return act(async () => {
-    const status = (prompt("Ép sang trạng thái nào? backlog | todo | in_progress | in_review | blocked | done | cancelled") || "").trim();
-    if (!status) return;
-    const text = (prompt("Lý do ép trạng thái (bắt buộc):") || "").trim();
-    if (!text) return toast("Cần nêu lý do", true);
-    await api(`/api/tickets/${key}/control`, { method: "POST", body: { cmd: "force", status, text } });
-    toast(`Đã ép trạng thái ${status}`);
+  if (ds.forceSend !== undefined && key) return act(async () => {
+    const form = state.bypass[key] || {};
+    const text = (form.text || "").trim();
+    if (!text || !form.status) return;
+    await api(`/api/tickets/${key}/control`, { method: "POST", body: { cmd: "force", status: form.status, text } });
+    delete state.bypass[key];
+    toast(`Đã ép trạng thái ${form.status}`);
     await refresh(key);
   });
   if (ds.cmd && key) return act(async () => { await api(`/api/tickets/${key}/control`, { method: "POST", body: { cmd: ds.cmd } }); await refresh(key); });
@@ -1960,7 +2015,7 @@ function draftInput(e) {
   syncCard(c, key);
 }
 
-document.addEventListener("input", (e) => { proposalInput(e); draftInput(e); });
+document.addEventListener("input", (e) => { proposalInput(e); draftInput(e); bypassInput(e); });
 
 // <details> of a card opened or closed by the person: remembered too (toggle does not bubble: capture).
 document.addEventListener("toggle", (e) => {

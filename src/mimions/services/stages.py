@@ -36,7 +36,7 @@ from mimions.domain.stage import (
 )
 from mimions.domain.work import Interaction, InteractionKind, Ticket, TicketStatus
 
-from . import test_scope
+from . import external_checks, test_scope
 from .checks import CheckResult, CheckRunner, review_acs, ui_evidence
 from .docflow import same_road
 from .review import gate_items
@@ -351,7 +351,7 @@ class StageService:
         srun = await self.ensure_run(ticket)
         project = await office.projects.get(ticket.project_id) if ticket.project_id else None
         compiled = await office.rules.compile(ticket=ticket, project=project, stage=stage.id)
-        check_ids = list(stage.checks) + [f"rule:{r.id}" for r in compiled.checks]
+        check_ids = await self._check_ids(ticket, stage)
         results = await self.checks.run(ticket, stage, srun, workspace=workspace, run_id=run_id, only=check_ids, summary=summary)
         results = _apply_waivers(results, srun.waivers)
         await office.db.execute(
@@ -362,8 +362,15 @@ class StageService:
         if run_id:
             await office.runs.event(run_id, "stage_complete", {"stage": stage.id, "failed": [r.id for r in failed]})
         if failed:
-            out: dict[str, Any] = {"ok": False, "failed": [r.model_dump() for r in failed], "checks": [r.model_dump() for r in results]}
-            asked, refused = await self._request_waivers(ticket, stage, srun, waive or [], failed, run_id=run_id)
+            # the client's tool did not answer: nothing for the AI to fix, the office asks a person on a card (AO-37)
+            tool_failed = {r.id: r for r in failed if r.data.get(external_checks.TOOL_ERROR)}
+            out: dict[str, Any] = {
+                "ok": False, "failed": [r.model_dump() for r in failed if r.id not in tool_failed], "checks": [r.model_dump() for r in results],
+            }  # fmt: skip
+            asks = [w for w in waive or [] if w.get("check") not in tool_failed] + [_tool_card(r) for r in tool_failed.values()]
+            asked, refused = await self._request_waivers(ticket, stage, srun, asks, failed, run_id=run_id)
+            if tool_failed:
+                out["tool_failed"] = list(tool_failed)
             if asked:
                 out["waive_requested"] = asked
                 await self._set_status(ticket.id, S.IN_REVIEW, run_id=run_id, comment=f"Chờ người duyệt xin miễn check: {', '.join(asked)}.")
@@ -770,6 +777,8 @@ class StageService:
             note = "không có code host được ghi: nhánh được review và merge trên máy này"
         await office.tickets.add_comment(ticket.id, f"🤖 Office tự làm bước PR (AI không chạy): {note}", author_kind="system", author_id=None)
         result = await self.complete(ticket.id, run_id=None, summary=f"{title}\n\n{note}", workspace=workspace)
+        if not result.get("ok") and not result.get("failed"):
+            return None  # only the client's tool did not answer: a person decides on its card, nothing for the AI (AO-37)
         if not result.get("ok"):
             failed = "; ".join(f"{f['id']}: {f.get('summary') or ''}"[:300] for f in result.get("failed") or [])
             return f"check của bước PR không qua: {failed}"
@@ -931,10 +940,12 @@ class StageService:
         return await self.get_run(srun.id)
 
     async def _check_ids(self, ticket: Ticket, stage: StageDef) -> list[str]:
-        """The checks `complete` runs for this stage: the stage's own and the team's rule checks."""
+        """The checks `complete` runs for this stage: the stage's own, the team's rule checks and the project's external
+        checks of this stage (AO-37)."""
         project = await self.office.projects.get(ticket.project_id) if ticket.project_id else None
         compiled = await self.office.rules.compile(ticket=ticket, project=project, stage=stage.id)
-        return list(stage.checks) + [f"rule:{r.id}" for r in compiled.checks]
+        external = external_checks.stage_ids(project.profile if project else {}, stage.id)
+        return list(stage.checks) + [f"rule:{r.id}" for r in compiled.checks] + external
 
     # ---- rounds: failed stage_complete calls of one stage run, up to a limit (AO-23) -------------------------------------
 
@@ -1401,6 +1412,15 @@ def _stage_run(row: dict[str, Any]) -> StageRun:
         rounds=json.loads(row["rounds_json"] or "[]"),
         ci=json.loads(row["ci_json"] or "{}"),
     )
+
+
+def _tool_card(result: CheckResult) -> dict[str, str]:
+    """The waiver the office asks for itself when an external check's tool did not answer (AO-37)."""
+    reason = (
+        f"Office tạo thẻ, AI không được giao sửa: {result.summary}. "
+        "Duyệt để miễn check này; từ chối để chạy lại check khi công cụ đã trả lời được."
+    )
+    return {"check": result.id, "reason": reason}
 
 
 def _apply_waivers(results: list[CheckResult], waivers: list[dict[str, Any]]) -> list[CheckResult]:

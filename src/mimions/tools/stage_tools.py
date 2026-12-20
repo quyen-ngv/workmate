@@ -127,6 +127,8 @@ async def stage_complete(args: dict[str, Any], ctx: ToolCtx) -> str:
         text = f"The stage cannot finish yet. {_round_line(result.get('round'))}Failed checks:\n" + render_failed(failed)
         if result.get("waive_refused"):
             text += "\nWaive request refused: " + "; ".join(result["waive_refused"])
+        if result.get("tool_failed"):
+            text += f"\nThe client's tool behind {', '.join(result['tool_failed'])} did not answer: not yours to fix, a person decides on a card."
         if result.get("waive_requested"):
             return (
                 text + f"\nYour request to skip {', '.join(result['waive_requested'])} waits for a person (a card). The check stays "

@@ -388,6 +388,11 @@ class GenericMcp:
             raise ConnectorError("invalid", f"{LABEL}: tool «{tool}» không trả về chữ nào")
         return raw or as_text(data), data, len(blocks) - len(texts)
 
+    async def ask(self, tool: str, args: dict[str, Any]) -> tuple[str, Any]:
+        """A check's tool call (services/external_checks.py): what the tool wrote, and as JSON (None when it is not JSON)."""
+        raw, data, _ = await self._call(tool, args)
+        return raw, data
+
     async def test(self) -> Health:
         if self.blocked is not None:
             return Health(state="unconfigured", checked_at=now_iso(), detail=str(self.blocked))

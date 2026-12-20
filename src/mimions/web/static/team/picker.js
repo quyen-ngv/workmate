@@ -95,7 +95,7 @@ function modelRow(group, m, current) {
   const facts = `<span class="rev">${m.contextWindow ? `${tokensShort(m.contextWindow)} context` : "context —"} · ${priceText(m)}</span>`;
   const why = ready ? "" : `<span class="chip bad">${esc(group.state)}</span>`;
   const connect = !ready && group.connection ? `<button class="btn small" data-model-connect="${esc(group.connection)}">${icon("link")} Kết nối</button>` : "";
-  return `<li class="model-row ${ready ? "" : "off"} ${m.value === current ? "on" : ""}" ${ready ? "" : 'aria-disabled="true"'}>
+  return `<li class="model-row ${ready ? "" : "off"} ${m.value === current ? "on" : ""}">
     <button class="model-pick" data-model-pick="${esc(m.value)}" ${ready ? "" : "disabled"}><b>${esc(m.name)}</b> <code>${esc(m.value)}</code> ${facts} ${tags}</button>${why}${connect}</li>`;
 }
 

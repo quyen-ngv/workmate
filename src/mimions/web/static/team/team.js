@@ -69,7 +69,15 @@ const state = {
   views: {}, // "run:call" → the opened view under an activity line
   runTicket: {}, // run id → ticket key
   restart: null, // GET /api/restart: a restart a person asked for, waiting for the runs in progress (AO-41)
+  sideQuery: "", // what the VIỆC list is filtered by (ticket key or title, AO-72)
+  paneErrors: {}, // ticket key → why its pane could not load (shown with "Thử lại")
+  retrySheet: null, // loads the sheet page that failed again
 };
+
+// Something that loads (AO-72 AC-11): a loading line first, the error with "Thử lại" when the API fails.
+const loadingState = (text = "Đang tải…") => `<div class="empty" role="status" aria-live="polite">${icon("arrow-path")} ${esc(text)}</div>`;
+const errorState = (error, retryAttr) => `<div class="empty state-error" role="alert">${icon("exclamation-triangle", "bad")} ${esc(plainError(error?.message || error))}
+  <button class="btn small" ${retryAttr}>Thử lại</button></div>`;
 
 // ---- helpers -------------------------------------------------------------------------------------------------
 
@@ -398,8 +406,11 @@ function renderSidebar() {
   const { closed_count } = state.board;
   const needsYou = inboxTickets(state.board.tickets).length;  // the number "Cần tôi" lists (AO-52)
   // the mouse is on the list: rows keep their places (a click lands on the ticket aimed at), their dots still change
-  const tickets = sideOrder(state.overSide ? state.sideShown : null, state.board.tickets);
-  state.sideShown = tickets.map((t) => t.ticket);
+  const ordered = sideOrder(state.overSide ? state.sideShown : null, state.board.tickets);
+  state.sideShown = ordered.map((t) => t.ticket);
+  const query = state.sideQuery.trim().toLowerCase();
+  const tickets = query ? ordered.filter((t) => `${t.ticket} ${t.title}`.toLowerCase().includes(query)) : ordered;
+  const searching = document.activeElement?.matches?.("[data-side-q]");  // the list redraws while people type
   const scroll = $(".side-scroll", $("#sidebar"))?.scrollTop || 0;
   const closedSections = closedSection("done", state.board.done_count) + closedSection("cancelled", state.board.cancelled_count);
   // tickets waiting in the backlog (e.g. created from a proposal card): "Bắt đầu" runs their suggested workflow
@@ -419,14 +430,16 @@ function renderSidebar() {
     ${quotaLine()}
     <div class="side-scroll">
       <button class="space chat-home ${state.focus ? "" : "on"}" data-chat-home><span class="ico">${icon("chat-bubble-left-right")}</span><span class="name">Trò chuyện với ${esc(state.chat.ai?.name || "Mimions")}</span>${state.chat.pending.length ? `<span class="badge">${state.chat.pending.length}</span>` : ""}</button>
-      <div class="side-title">Việc <button data-new title="Việc mới">${icon("plus")}</button></div>
+      <div class="side-title">Việc <button data-new title="Việc mới (n)" aria-label="Việc mới">${icon("plus")}</button></div>
+      <div class="side-search"><input type="search" data-side-q value="${esc(state.sideQuery)}" placeholder="Tìm việc theo mã hoặc tiêu đề (/)" aria-label="Tìm việc theo mã hoặc tiêu đề"></div>
       ${tickets.map((t) => `
           <button class="tk ${state.focus === t.ticket ? "on" : ""}" data-open="${esc(t.ticket)}" title="${esc(t.title)}">
             <span class="dot ${esc(t.status)}${dotWarn(t)}" title="${esc(dotTitle(t))}"${dotWaitAttrs(t)}></span>
             <span class="col"><span class="name">${esc(t.title)}</span>
               <span class="sub">${esc(t.ticket)} · ${esc(t.stage_title)}${labelSaysMore(t) ? " · " + esc(t.status_label) : t.doing ? " · " + esc(t.doing) : ""}</span></span>
             ${t.needs_viewer ? `<span class="badge">Cần bạn</span>` : `<span class="meta">${ago(t.activity?.at || t.updated_at)}</span>`}
-          </button>`).join("") || (closed_count ? `<div class="empty">Không có việc đang làm.</div>` : `<div class="empty">Chưa có việc. Bấm + để giao việc cho AI.</div>`)}
+          </button>`).join("") || (query ? `<div class="empty">Không có việc khớp "${esc(state.sideQuery.trim())}".</div>`
+            : closed_count ? `<div class="empty">Không có việc đang làm.</div>` : `<div class="empty">Chưa có việc. Bấm + để giao việc cho AI.</div>`)}
       ${backlogSection}
       ${closedSections}
     </div>
@@ -436,6 +449,61 @@ function renderSidebar() {
       <button data-page="metrics">Số đo</button><button data-page="rules">Rules</button><button data-page="kb">Kiến thức</button><button data-page="connections">Kết nối</button><button data-page="standard">Chuẩn tài liệu</button><button data-page="setup">Cài đặt</button>
     </div>`;
   $(".side-scroll", $("#sidebar")).scrollTop = scroll;
+  if (searching) {
+    const box = $("[data-side-q]");
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+  }
+}
+
+// The first load of the board: its loading line, or the error with "Thử lại" (AO-72 AC-11).
+async function firstBoard() {
+  $("#sidebar").innerHTML = loadingState("Đang tải việc…");
+  try {
+    await loadBoard();
+    return true;
+  } catch (e) {
+    $("#sidebar").innerHTML = errorState(e, 'data-retry="board"');
+    return false;
+  }
+}
+
+// A ticket's pane: its details, or why they could not load (AO-72 AC-11).
+async function loadPane(key) {
+  try {
+    await loadTicket(key);
+    delete state.paneErrors[key];
+  } catch (e) {
+    state.paneErrors[key] = e.message || String(e);
+  }
+  renderPanes();
+}
+
+// A sheet page that reads the office first (Kết nối, Số đo): loading, then the page or its error with "Thử lại".
+async function loadSheet(title, page) {
+  state.retrySheet = () => loadSheet(title, page);
+  sheet(title, loadingState());
+  try {
+    await page();
+  } catch (e) {
+    sheet(title, errorState(e, 'data-retry="sheet"'));
+  }
+}
+
+// Keyboard shortcuts (AO-72 Q5): never while the cursor is in a field, so the keys still type there.
+const SHORTCUTS = [["/", "Vào ô tìm việc"], ["n", "Giao việc mới"], ["?", "Mở bảng phím tắt này"], ["Enter", "Gửi (ô chat, ô chỉ dẫn)"], ["Shift+Enter", "Xuống dòng"], ["Esc", "Đóng trang đang mở"]];
+
+function pageShortcuts() {
+  sheet("Phím tắt", `<table class="list"><tr><th>Phím</th><th>Việc</th></tr>
+    ${SHORTCUTS.map(([key, what]) => `<tr><td><kbd>${esc(key)}</kbd></td><td>${esc(what)}</td></tr>`).join("")}</table>
+    <p class="hint">"/", "n" và "?" chỉ chạy khi con trỏ không ở ô nhập.</p>`);
+}
+
+function shortcut(key) {
+  if (key === "/") { $("[data-side-q]")?.focus(); return true; }
+  if (key === "n") { act(pageNewTask); return true; }
+  if (key === "?") { pageShortcuts(); return true; }
+  return false;
 }
 
 // ---- the start chat: the office AI turns what people want into tickets -----------------------------------------
@@ -523,7 +591,7 @@ function renderTabs() {
         <span class="name">${isIde(key) ? icon("code-bracket") + " " : ""}${esc(label)}</span><span class="x" data-close="${esc(key)}">${icon("x-mark")}</span></button>`;
     }).join("")}</div>
     <div class="tabs-right">
-      <button class="toggle ${state.split ? "on" : ""}" data-split title="Xem 2 việc cạnh nhau">${icon("view-columns")}</button>
+      <button class="toggle ${state.split ? "on" : ""}" data-split title="Xem 2 việc cạnh nhau" aria-label="Xem 2 việc cạnh nhau">${icon("view-columns")}</button>
       ${isIde(state.focus) ? "" : sides.map(([id, label]) => `<button class="toggle ${state.side === id ? "on" : ""}" data-side="${id}">${label}</button>`).join("")}
     </div>`;
 }
@@ -838,7 +906,7 @@ function rowRemark(draft, doc, item, locked) {
   const k = `${doc}|${item}`;
   const on = draft.cm[k] || draft.comments[k];
   return {
-    btn: `<button class="cm ${on ? "on" : ""}" data-cm="${esc(k)}" title="Góp ý riêng cho ${esc(item)}">${icon("chat-bubble-left-right")}</button>`,
+    btn: `<button class="cm ${on ? "on" : ""}" data-cm="${esc(k)}" title="Góp ý riêng cho ${esc(item)}" aria-label="Góp ý riêng cho ${esc(item)}">${icon("chat-bubble-left-right")}</button>`,
     box: on ? `<input type="text" class="cm-box" data-d="comment" data-di="${esc(k)}" value="${esc(draft.comments[k] || "")}" placeholder="Góp ý cho ${esc(item)}…" aria-label="Góp ý cho ${esc(item)}">` : "",
   };
 }
@@ -1011,7 +1079,7 @@ function linkPanel(d, t) {
   if (!links.length && !d.stage?.docs) return "";
   const rows = links.map((l) => `<span class="link-chip ${esc(l.status)}" title="${esc(l.detail ? "ghi ở " + l.detail : l.origin === "manual" ? "thêm tay" : "")}">
       ${esc(l.label)}: <button class="link" data-open-ticket="${esc(l.ticket)}">${esc(l.ticket)}${l.item ? "/" + esc(l.item) : ""}</button> ${esc(l.title)}
-      <span class="rev">${esc(l.stage || l.status)}</span>${l.origin === "manual" && l.outgoing ? `<button class="x" data-link-rm="${esc(l.relation)}|${esc(l.ticket)}" title="Bỏ liên kết">${icon("x-mark")}</button>` : ""}</span>`).join("");
+      <span class="rev">${esc(l.stage || l.status)}</span>${l.origin === "manual" && l.outgoing ? `<button class="x" data-link-rm="${esc(l.relation)}|${esc(l.ticket)}" title="Bỏ liên kết" aria-label="Bỏ liên kết">${icon("x-mark")}</button>` : ""}</span>`).join("");
   return `<div class="doc-panel links"><b>Liên kết</b> ${rows || `<span class="rev">chưa có</span>`}
     ${["done", "cancelled"].includes(t.status) ? "" : `<button class="btn small" data-link-add title="Ticket này phụ thuộc / liên quan / thay thế ticket nào">${icon("plus")} Liên kết</button>`}</div>`;
 }
@@ -1049,15 +1117,15 @@ function card(item, key) {
         <button class="btn bad" data-approve="0" title="Đóng thẻ, ticket ở lại chờ người, AI không chạy lại">Tôi tự xử lý</button></div></div>`;
   }
   if (item.kind === "ci_red") {
-    const failed = (p.failed || []).map((c) => `<li>❌ ${esc(c.name)}${c.description ? `: ${esc(c.description)}` : ""}${ciLink(c.url) ? ` <a href="${esc(ciLink(c.url))}" target="_blank" rel="noreferrer noopener">link</a>` : ""}</li>`).join("");
-    return `<div class="card" data-card="${esc(item.id)}"><div class="who">⛔ CI của PR vẫn đỏ trên commit <code>${esc(String(p.commit || "").slice(0, 10))}</code> sau ${esc(p.limit)} vòng AI sửa — ai cũng trả lời được</div>
+    const failed = (p.failed || []).map((c) => `<li>${icon("x-circle", "bad")} ${esc(c.name)}${c.description ? `: ${esc(c.description)}` : ""}${ciLink(c.url) ? ` <a href="${esc(ciLink(c.url))}" target="_blank" rel="noreferrer noopener">link</a>` : ""}</li>`).join("");
+    return `<div class="card" data-card="${esc(item.id)}"><div class="who">${icon("no-symbol", "bad")} CI của PR vẫn đỏ trên commit <code>${esc(String(p.commit || "").slice(0, 10))}</code> sau ${esc(p.limit)} vòng AI sửa — ai cũng trả lời được</div>
       <ul>${failed}</ul>
       <div class="composer inline"><textarea placeholder="Ghi chú cho AI khi cho thêm vòng (không bắt buộc)…" data-text></textarea></div>
       <div class="opts"><button class="btn good" data-approve="1" title="AI được đánh thức 1 lần với lỗi CI của commit này">Cho AI thêm 1 vòng</button>
         <button class="btn bad" data-approve="0" title="CI đỏ không đánh thức AI nữa trong lượt này của giai đoạn PR">Người tự xử lý</button></div></div>`;
   }
   if (item.kind === "external_timeout") {
-    return `<div class="card" data-card="${esc(item.id)}"><div class="who">⛔ Công cụ ngoài chưa cho kết quả check <b>${esc(p.check)}</b> (${esc(p.stage_title)}) — ai cũng trả lời được, AI không được đánh thức</div>
+    return `<div class="card" data-card="${esc(item.id)}"><div class="who">${icon("no-symbol", "bad")} Công cụ ngoài chưa cho kết quả check <b>${esc(p.check)}</b> (${esc(p.stage_title)}) — ai cũng trả lời được, AI không được đánh thức</div>
       <div class="q">${esc(p.reason)}</div>
       <div class="composer inline"><textarea placeholder="Ghi chú (không bắt buộc)…" data-text data-d="note">${esc(cardDraft(item.id, key).note)}</textarea></div>
       <div class="opts"><button class="btn good" data-choice="wait" title="Hỏi tiếp cùng job, hạn mới tính từ bây giờ">Chờ thêm một hạn</button>
@@ -1192,7 +1260,7 @@ function renderPane(key) {
   if (el && isIde(key)) return renderIde(key, el);
   const d = state.details[key];
   if (!el) return;
-  if (!d) { el.innerHTML = `<div class="empty">Đang tải ${esc(key)}…</div>`; return; }
+  if (!d) { el.innerHTML = state.paneErrors[key] ? errorState(state.paneErrors[key], `data-retry-ticket="${esc(key)}"`) : loadingState(`Đang tải ${key}…`); return; }
   const t = d.detail.ticket;
   const st = d.stage?.status || {};
   const stages = d.stage?.template?.stages || [];
@@ -1224,7 +1292,7 @@ function renderPane(key) {
         ${closed ? `<span class="pane-controls"><button class="btn small primary" data-reopen title="Đưa ticket về một giai đoạn để AI làm tiếp">${icon("arrow-uturn-left")} Mở lại</button>
           <button class="btn small" data-force title="Đặt trạng thái bất kỳ, bỏ qua quy tắc chuyển (cần lý do)">Ép trạng thái</button></span>` : `<span class="pane-controls">
           ${st.status === "paused" ? `<button class="btn small" data-cmd="resume">${icon("play")} Tiếp</button>` : `<button class="btn small" data-cmd="pause">${icon("pause")} Dừng</button>`}
-          <button class="btn small" data-cmd="retry" title="Làm lại giai đoạn">${icon("arrow-path")}</button>
+          <button class="btn small" data-cmd="retry" title="Làm lại giai đoạn" aria-label="Làm lại giai đoạn">${icon("arrow-path")}</button>
           ${st.queue_position >= 2 ? `<button class="btn small" data-cmd="front" title="Chạy việc này trước các việc khác trong hàng khi dự án rảnh (không ngắt việc đang chạy)">${icon("chevron-double-up")} Đưa lên đầu hàng</button>` : ""}
           ${mergeButton(d.stage?.merge)}
           ${t.stage === "pr" ? `<button class="btn small" data-cmd="merged">PR đã merge</button>` : ""}
@@ -1245,7 +1313,7 @@ function renderPane(key) {
     ${docPanel(d, t)}
     ${linkPanel(d, t)}
     ${(state.docAlerts[key] || []).map((a, i) => `<div class="doc-alert" role="alert">${icon("exclamation-triangle", "warn")} <span>Tài liệu <b>${esc(a.key)}</b> đã duyệt hiện <b>${esc(DOC_STATE_VI[a.state] || a.state)}</b>: ${esc(DOC_ACTION_VI[a.action] || DOC_ACTION_VI.notify_author)}
-      </span><button class="x" data-alert-x="${i}" title="Đã biết">${icon("x-mark")}</button></div>`).join("")}
+      </span><button class="x" data-alert-x="${i}" title="Đã biết" aria-label="Đã biết">${icon("x-mark")}</button></div>`).join("")}
     ${closed ? "" : runError(d.detail.runs)}
     <div class="tl-head"><button class="toggle ${history ? "" : "on"}" data-tl="all">Hoạt động + lịch sử</button><button class="toggle ${history ? "on" : ""}" data-tl="history" title="Ai duyệt, ai gửi, ai trả lại, điểm lệch được chấp nhận, thông báo của hệ thống, lời mọi người viết">Lịch sử (${(d.detail.comments || []).length})</button></div>
     <div class="timeline">${renderTimeline(timeline(key)) || `<div class="empty">${history ? "Chưa có lịch sử." : "Chưa có hoạt động."}</div>`}${history || closed ? "" : nowLine(key)}</div>
@@ -1312,7 +1380,7 @@ async function renderSide() {
       const shown = docs.find((d) => d.key === state.docTab[key]) || docs[0];
       const tabs = docs.map((d) => `<button class="toggle ${d === shown ? "on" : ""}" data-doc-tab="${esc(d.key)}" data-doc-key="${esc(key)}">${esc(DOC_TITLE[d.key] || d.key)}</button>`).join("");
       body.innerHTML = shown ? `<div class="doc-tabs">${tabs}</div><div class="doc"><h2>${esc(DOC_TITLE[shown.key] || shown.key)} <span class="chip">bản ${shown.revision}${shown.approved_revision ? ` · duyệt bản ${shown.approved_revision}` : ""}</span>
-        <button class="btn small" data-doc-open="${esc(shown.key)}" data-doc-key="${esc(key)}" title="Đọc rộng hơn">${icon("arrows-pointing-out")}</button></h2>${md(shown.body, { key })}</div>` : `<div class="empty">Chưa có tài liệu.</div>`;
+        <button class="btn small" data-doc-open="${esc(shown.key)}" data-doc-key="${esc(key)}" title="Đọc rộng hơn" aria-label="Đọc rộng hơn">${icon("arrows-pointing-out")}</button></h2>${md(shown.body, { key })}</div>` : `<div class="empty">Chưa có tài liệu.</div>`;
     } else if (state.side === "sources") {
       const list = await api(`/api/tickets/${key}/sources`);
       body.innerHTML = list.map((s) => sourceRow(key, s)).join("") || `<div class="empty">Ticket không nhắc nguồn nào.</div>`;
@@ -1804,7 +1872,7 @@ function adapterTile(a) {
   return `<div class="tile ${n ? "on" : ""} ${connUi.open === a.name ? "open" : ""}">
     <button class="tile-main" data-conn-open="${esc(a.name)}" title="${esc(a.title || a.name)}">${adapterLogo(a.name)}<span class="tile-name">${esc(adapterName(a))}</span>
       ${n ? `<span class="tag ${broken ? "bad" : "good"}">${broken ? "lỗi" : "đã cấu hình"}${n > 1 ? ` · ${n}` : ""}</span>` : ""}</button>
-    <button class="tile-add" data-conn-add="${esc(a.name)}" title="Thêm kết nối ${esc(adapterName(a))}">${icon("plus")}</button>
+    <button class="tile-add" data-conn-add="${esc(a.name)}" title="Thêm kết nối ${esc(adapterName(a))}" aria-label="Thêm kết nối ${esc(adapterName(a))}">${icon("plus")}</button>
   </div>`;
 }
 
@@ -2200,7 +2268,7 @@ function projectForm(p, projectOpts) {
       <label class="check"><input type="checkbox" data-one-at-a-time="${k}" ${p.runs_one_at_a_time ? "checked" : ""}> Chạy từng ticket một</label>
       <div class="b">Ticket bắt đầu sau chờ ticket trước của dự án xong rồi mới chạy. Tắt thì các ticket đang chờ chạy ngay.</div>
     </div>
-    ${(p.allow_rules || []).length ? `<div class="b">Luôn cho phép: ${(p.allow_rules || []).map((r) => `<span class="chip">${esc(r)} <button class="x" data-rule-del="${k}" data-rule="${esc(r)}" title="Bỏ">${icon("x-mark")}</button></span>`).join(" ")}</div>` : ""}` : ""}
+    ${(p.allow_rules || []).length ? `<div class="b">Luôn cho phép: ${(p.allow_rules || []).map((r) => `<span class="chip">${esc(r)} <button class="x" data-rule-del="${k}" data-rule="${esc(r)}" title="Bỏ" aria-label="Bỏ">${icon("x-mark")}</button></span>`).join(" ")}</div>` : ""}` : ""}
     </div>`;
 }
 
@@ -2213,7 +2281,7 @@ function openTicket(key) {
   renderTabs();
   renderSidebar();
   renderPanes();
-  act(async () => { await loadTicket(key); renderPanes(); });
+  loadPane(key);
 }
 
 document.addEventListener("click", (e) => {
@@ -2298,7 +2366,10 @@ document.addEventListener("click", (e) => {
     toast(`Thao tác trên trình duyệt này được ghi tên ${meName()}`);
     return act(async () => { await loadBoard(); for (const k of paneKeys()) await loadTicket(k); renderPanes(); });
   }
-  if (ds.page) return act({ inbox: pageInbox, metrics: () => pageMetrics(), rules: pageRules, kb: pageKb, team: pageSetup, setup: pageSetup, connections: pageConnections, standard: () => pageStandard() }[ds.page]);
+  if (ds.page) return act({ inbox: pageInbox, metrics: () => loadSheet("Số đo kết quả", () => pageMetrics()), rules: pageRules, kb: pageKb, team: pageSetup, setup: pageSetup, connections: () => loadSheet("Kết nối", pageConnections), standard: () => pageStandard() }[ds.page]);
+  if (ds.retry === "board") return act(async () => { if (await firstBoard()) renderPanes(); });
+  if (ds.retry === "sheet") return act(() => state.retrySheet?.());
+  if (ds.retryTicket) return act(() => loadPane(ds.retryTicket));
   if (t.dataset.ruleDel) return act(async () => {
     const s = await api("/api/setup");
     const proj = s.projects.find((x) => x.id === t.dataset.ruleDel);
@@ -2651,6 +2722,7 @@ function draftInput(e) {
 document.addEventListener("input", (e) => {
   proposalInput(e); draftInput(e); bypassInput(e);
   if (e.target.matches?.("[data-model-q]")) filterModelBrowser(e.target.value);
+  if (e.target.matches?.("[data-side-q]")) { state.sideQuery = e.target.value; renderSidebar(); }
 });
 
 // <details> of a card opened or closed by the person: remembered too (toggle does not bubble: capture).
@@ -2757,6 +2829,8 @@ document.addEventListener("keydown", (e) => {
     const send = e.target.matches("[data-chat-input]") ? $("[data-chat-send]") : e.target.matches("[data-steer]") ? $("[data-send]", e.target.closest("[data-pane]")) : $("[data-answer-text]", e.target.closest("[data-card]"));
     if (send) { e.preventDefault(); send.click(); }
   }
+  const typing = e.target.closest?.("input, textarea, select, [contenteditable]");
+  if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && shortcut(e.key)) { e.preventDefault(); return; }
   if (e.key === "Escape" && $("#model-browser")) { closeModelBrowser(); return; }
   if (e.key === "Escape" && !$("#overlay").hidden) closeSheet();
 });
@@ -2921,7 +2995,7 @@ document.addEventListener("change", (e) => {
 });
 
 (async () => {
-  await act(loadBoard);
+  await firstBoard();
   // a link from Telegram or a colleague: /team#AO-12 opens that ticket
   const linked = decodeURIComponent(location.hash.slice(1));
   if (/^[A-Za-z][A-Za-z0-9]*-\d+$/.test(linked)) {
@@ -2933,7 +3007,7 @@ document.addEventListener("change", (e) => {
   if (state.focus && !state.open.includes(state.focus)) state.focus = state.open[0] || null;
   renderTabs();
   renderPanes();
-  for (const key of paneKeys()) await act(() => loadTicket(key));
+  for (const key of paneKeys()) await loadPane(key);
   // other tabs off the board (closed or gone): load them too, for their name and dot, or drop them on 404
   for (const key of state.open.filter((k) => !paneKeys().includes(k) && !state.board.tickets.some((t) => t.ticket === k))) await act(() => loadTicket(key));
   renderTabs();

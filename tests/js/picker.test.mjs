@@ -70,7 +70,7 @@ test("AC-3 a search nothing matches says so", () => {
 test("AC-4 a provider without a key is dimmed, says 'thiếu key', cannot be picked and offers 'Kết nối'", () => {
   const html = catalogList(modelCatalog({}, adapters(provider("openrouter", { secret_ref: null }))).slice(2), "");
 
-  assert.match(html, /class="model-row off ".*aria-disabled="true".*data-model-pick="openrouter:deepseek\/deepseek-chat" disabled>.*thiếu key<\/span><button class="btn small" data-model-connect="openrouter">/s);
+  assert.match(html, /class="model-row off ".*data-model-pick="openrouter:deepseek\/deepseek-chat" disabled>.*thiếu key<\/span><button class="btn small" data-model-connect="openrouter">/s);
 });
 
 test("AC-4 the <select> keeps a model of a provider without a key out of reach", () => {

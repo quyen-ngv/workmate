@@ -11,7 +11,6 @@ from playwright.async_api import Page, Route, expect
 from .test_answered_cards import BASE, browser  # noqa: F401  (fixture)
 from .test_ui_overhaul import CLIS, FakeOffice, open_page, shot
 
-
 OLLAMA = {"id": "ollama-may", "name": "Ollama", "base_url": "http://127.0.0.1:11434/v1", "models": {"qwen2.5-coder:32b": {"tools": True}, "llama3.1:8b": {"tools": True}}}
 REASONER = {"input_price": 0.55, "output_price": 2.19, "context_window": 128000, "tools": False}
 

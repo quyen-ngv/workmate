@@ -95,6 +95,18 @@ async def test_ac2_force_from_backlog_to_todo_runs_the_ai(office: Office, runtim
     assert {b["ticket_id"] for b in office.scheduler.busy() if b["kind"] == "ticket"} == {ticket.id}
 
 
+async def test_ac2_transition_from_backlog_to_todo_runs_the_ai(office: Office, runtime: FakeRuntime) -> None:
+    runtime.hold = asyncio.Event()
+    ticket = await _ticket(office, TicketStatus.TODO)
+    await office.tickets.transition(ticket.id, TicketStatus.BACKLOG, by="user")
+
+    await office.tickets.transition(ticket.id, TicketStatus.TODO, by="user")
+    started = await office.scheduler.tick()
+
+    assert len(started) == 1
+    assert {b["ticket_id"] for b in office.scheduler.busy() if b["kind"] == "ticket"} == {ticket.id}
+
+
 async def test_ac2_force_from_blocked_to_todo_adds_no_wake(office: Office) -> None:
     ticket = await _ticket(office, TicketStatus.BLOCKED)
 

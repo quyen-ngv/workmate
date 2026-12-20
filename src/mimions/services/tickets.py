@@ -303,6 +303,7 @@ class TicketService:
             elif ticket.status == S.BLOCKED:
                 await self.waits.end(ticket.id, tx)
             cancelled = await self._on_close(tx, ticket.id, to)
+            await self._on_leave_backlog(tx, ticket, to, by)
             updated = await self._get(tx, ticket.id)
         self.bus.publish("ticket.updated", ticket=updated.model_dump(), previous=ticket.status.value, by=by, comment=comment)
         await self._publish_cancelled(cancelled)
@@ -317,6 +318,7 @@ class TicketService:
             await tx.execute("UPDATE tickets SET status = ?, checkout_run_id = NULL, updated_at = ? WHERE id = ?", (to.value, utcnow(), ticket.id))
             await self._system_comment(tx, ticket.id, f"⚠️ {by_name} ép trạng thái {ticket.status.value} → {to.value}: {reason}")
             cancelled = await self._on_close(tx, ticket.id, to)
+            await self._on_leave_backlog(tx, ticket, to, by_name)
             updated = await self._get(tx, ticket.id)
         self.bus.publish("ticket.updated", ticket=updated.model_dump(), previous=ticket.status.value, by=by_name, comment=reason)
         await self._publish_cancelled(cancelled)
@@ -336,6 +338,11 @@ class TicketService:
         await self._unblock_dependents(tx, ticket_id)
         await self.wakes.drop_for_ticket(ticket_id, f"ticket {to.value}", tx)
         return await cancel_closed_ticket_cards(tx, "?", (ticket_id,))
+
+    async def _on_leave_backlog(self, tx: Tx, ticket: Ticket, to: TicketStatus, by: str) -> None:
+        """Its wakes were dropped when it went to the backlog: taking it out to work again wakes the AI (AO-99)."""
+        if ticket.status == S.BACKLOG and to in (S.TODO, S.IN_PROGRESS) and ticket.assignee_actor_id:
+            await self.wakes.enqueue(ticket.assignee_actor_id, WakeSource.MANUAL, ticket_id=ticket.id, payload={"resumed_by": by}, tx=tx)
 
     async def _publish_cancelled(self, cancelled: list[str]) -> None:
         for interaction_id in cancelled:

@@ -2108,7 +2108,7 @@ async function repoSearch(q) {
 }
 
 async function pageKb() {
-  const [items, repo] = await Promise.all([api("/api/kb"), api("/api/docs-repo").catch(() => ({ enabled: false }))]);
+  const [items, repo, memories] = await Promise.all([api("/api/kb"), api("/api/docs-repo").catch(() => ({ enabled: false })), api("/api/memories")]);
   const files = Object.entries(repo.files || {}).map(([k, n]) => `${n} ${k}`).join(", ");
   const repoBox = repo.enabled ? `<div class="form repo"><b>Kho tài liệu</b> <span class="rev">${esc(repo.path)} · ${esc(repo.branch)}${repo.remote ? ` → ${esc(repo.remote)}` : ""} · ${esc(files || "trống")}
       ${repo.head ? ` · ${esc(repo.head)}` : ""}${repo.uncommitted ? " · có thay đổi chưa commit" : ""}</span>${repo.error ? `<span class="chip bad">${esc(repo.error)}</span>` : ""}
@@ -2117,7 +2117,16 @@ async function pageKb() {
     : `<div class="rev">Kho tài liệu git chưa bật: đặt <code>docs_repo: docs</code> trong config.yaml để mọi tài liệu thành file Markdown trong một repo git (grep, sửa, review được).</div>`;
   sheet("Kiến thức", repoBox + `<table class="list"><tr><th>#</th><th>Loại</th><th>Tiêu đề · nội dung</th><th>Trạng thái</th><th></th></tr>
     ${items.map((i) => `<tr><td>${i.id}</td><td>${esc(i.kind)}</td><td><b>${esc(i.title)}</b><div>${esc(i.content)}</div>${i.sources.length ? `<div class="chip">${esc(i.sources.join("; "))}</div>` : ""}</td><td>${esc(i.status)}</td>
-      <td>${i.status !== "verified" ? `<button class="btn small good" data-kb="${i.id}" data-kb-status="verified">Đúng</button>` : ""}${i.status !== "rejected" ? `<button class="btn small bad" data-kb="${i.id}" data-kb-status="rejected">Sai</button>` : ""}</td></tr>`).join("")}</table>` || `<div class="empty">Chưa có kiến thức.</div>`);
+      <td>${i.status !== "verified" ? `<button class="btn small good" data-kb="${i.id}" data-kb-status="verified">Đúng</button>` : ""}${i.status !== "rejected" ? `<button class="btn small bad" data-kb="${i.id}" data-kb-status="rejected">Sai</button>` : ""}</td></tr>`).join("")}</table>` + memoriesHtml(memories));
+}
+
+// The memories that go into prompts (AO-105): a wrong or stale one is dropped here instead of in the database.
+function memoriesHtml(memories) {
+  const rows = memories.map((m) => `<tr data-memory="${m.id}"><td>${m.id}</td><td>${esc(m.kind)}</td><td>${esc(m.content)}</td>
+      <td>${esc(m.scope)}${m.owner ? ` · ${esc(m.owner)}` : ""}</td><td>${esc(m.ticket_key || "")}</td><td>${esc((m.created_at || "").slice(0, 10))}</td>
+      <td><button class="btn small bad" data-memory-forget="${m.id}">${icon("x-mark")} Bỏ</button></td></tr>`).join("");
+  return `<h3>Memory</h3>` + (rows ? `<table class="list" data-memories><tr><th>#</th><th>Loại</th><th>Nội dung</th><th>Phạm vi</th><th>Ticket nguồn</th><th>Ngày</th><th></th></tr>${rows}</table>`
+    : `<div class="empty">Chưa có memory nào.</div>`);
 }
 
 // The office's own Claude sign-in (AO-98): a token from `claude setup-token`; only "saved or not" comes back.
@@ -2842,6 +2851,10 @@ document.addEventListener("click", (e) => {
   if (ds.ruleApprove) return act(async () => { await api(`/api/rules/${ds.ruleApprove}/approve`, { method: "POST" }); await pageRules(); });
   if (ds.ruleDisable) return act(async () => { await api(`/api/rules/${ds.ruleDisable}/disable`, { method: "POST" }); await pageRules(); });
   if (ds.kb) return act(async () => { await api(`/api/kb/${ds.kb}/status`, { method: "POST", body: { status: ds.kbStatus } }); await pageKb(); });
+  if (ds.memoryForget) {
+    if (!confirm(`Bỏ memory #${ds.memoryForget}? AI không còn thấy nó trong prompt hay khi tìm kiếm.`)) return;
+    return act(async () => { await api(`/api/memories/${ds.memoryForget}/forget`, { method: "POST" }); await pageKb(); });
+  }
   if (ds.teamSave) return act(async () => {
     const box = $(`[data-team-form="${CSS.escape(ds.teamSave)}"]`);
     const v = (n) => ($(`[data-t="${n}"]`, box)?.value || "").trim();

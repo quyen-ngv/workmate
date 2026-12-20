@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 import time
@@ -92,6 +93,16 @@ def test_ac1_related_for_the_real_checks_py_runs_at_most_15_files_and_lists_the_
     chosen, dropped = test_scope.related(REPO, "main", test_scope.Plan([], "changed", "", named))
 
     assert (len(chosen), len(dropped) > 0) == (15, True)
+
+
+def test_ac1_related_for_the_real_checks_py_chooses_no_file_that_only_names_checks(monkeypatch) -> None:
+    monkeypatch.setattr(test_scope, "_changed", lambda _ws, _main: ["src/mimions/services/checks.py"])
+    named, _central = test_scope.select(REPO, ["src/mimions/services/checks.py"], test_scope._git_lines(REPO, "ls-files") or [], True)
+
+    chosen, _dropped = test_scope.related(REPO, "main", test_scope.Plan([], "changed", "", named))
+
+    imports_checks = re.compile(r"mimions\.services\.checks\b|from mimions\.services import \(?[\w\s,]*\bchecks\b")
+    assert [test for test in chosen if not imports_checks.search((REPO / test).read_text(encoding="utf-8"))] == []
 
 
 @pytest.mark.parametrize(

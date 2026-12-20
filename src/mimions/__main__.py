@@ -93,6 +93,41 @@ async def cmd_serve(office: Office, args: argparse.Namespace) -> None:
         watcher.cancel()
 
 
+def cmd_restart(args: argparse.Namespace) -> int:
+    """Ask the running office to restart (AO-41): --graceful waits for the runs in progress, without it they are cut.
+    Talks to the office's web API on the loopback port with the sign-in token of the data dir; opens no database."""
+    import httpx
+
+    from mimions.web.server import COOKIE
+
+    settings = load_settings(Path(args.home) if args.home else None)
+    port = args.port or settings.web_port
+    try:
+        token = (settings.data_dir / "secrets" / "web_token").read_text(encoding="utf-8").strip()
+    except OSError:
+        out(f"error: office không chạy (chưa có {settings.data_dir / 'secrets' / 'web_token'})")
+        return 1
+    try:
+        response = httpx.post(
+            f"http://127.0.0.1:{port}/api/restart", json={"mode": "graceful" if args.graceful else "now"},
+            cookies={COOKIE: token}, headers={"X-Requested-With": "mimions"}, timeout=30,
+        )
+    except httpx.HTTPError:
+        out(f"error: office không chạy (không có office nào nghe ở cổng {port})")
+        return 1
+    data = response.json()
+    if response.status_code != 200:
+        out(f"error: {data.get('error') or data.get('detail') or response.status_code}")
+        return 1
+    if not args.graceful:
+        out("Office đang khởi động lại ngay; lượt bị cắt sẽ làm tiếp từ điểm dừng.")
+    elif data["waiting"]:
+        out(f"Chờ {data['waiting']} lượt xong để khởi động lại")
+    else:
+        out("Không còn lượt nào: khởi động lại ngay")
+    return 0
+
+
 async def cmd_telegram(office: Office, args: argparse.Namespace) -> None:
     """Save, check or remove the Telegram bot token (secrets/telegram_token)."""
     from mimions.channels.telegram import TOKEN_RE, BotApi, TelegramError, load_token, token_path
@@ -286,6 +321,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-browser", action="store_true")
     p.set_defaults(fn=None)
 
+    p = sub.add_parser("restart", help="restart the office running under `mimions supervise`: --graceful waits for the runs in progress, "
+                                       "without it they are cut and pick up where they stopped")
+    p.add_argument("--graceful", action="store_true", help="no new ticket run starts; restart once the runs in progress end")
+    p.add_argument("--port", type=int, help="the office's web port (default web_port of the config)")
+    p.set_defaults(fn=None)
+
     p = sub.add_parser("eval", help="run eval cases, each in a temporary office (not the data directory, no Telegram), and print "
                                     "a table: passed, USD, seconds, check rounds")
     p.add_argument("cases", nargs="*", default=["evals/cases"], help="case files or folders of them (default: evals/cases)")
@@ -342,6 +383,8 @@ def main() -> None:
         from mimions.supervise import supervise
 
         sys.exit(supervise(args))
+    if args.command == "restart":
+        sys.exit(cmd_restart(args))
     if args.command == "eval":
         sys.exit(asyncio.run(cmd_eval(args)))
     try:

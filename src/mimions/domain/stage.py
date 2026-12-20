@@ -136,6 +136,7 @@ class StageRun(BaseModel):
     waivers: list[dict[str, Any]] = Field(default_factory=list)  # checks people waived in this run (services/stages.py waive)
     rounds: list[dict[str, Any]] = Field(default_factory=list)  # failed stage_complete rounds since the last reset (AO-23)
     ci: dict[str, Any] = Field(default_factory=dict)  # CI of the pull request at stage pr (domain/ci.py, AO-26)
+    waiting: dict[str, Any] = Field(default_factory=dict)  # jobs external checks started, by check id (services/external_wait.py, AO-56)
 
 
 STAGE_TITLES = {

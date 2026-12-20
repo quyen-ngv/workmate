@@ -37,9 +37,10 @@ from mimions.domain.stage import (
 )
 from mimions.domain.work import Interaction, InteractionKind, Ticket, TicketStatus
 
-from . import external_checks, test_scope
+from . import external_checks, external_wait, test_scope
 from .checks import CheckResult, CheckRunner, review_acs, ui_evidence
 from .docflow import same_road
+from .external_checks import WAITING
 from .review import gate_items
 from .selfimprove import BY as SELF_IMPROVE_BY
 
@@ -61,9 +62,10 @@ WAITING_KINDS = (
     InteractionKind.WAIVE_CHECK.value,
     InteractionKind.ROUND_LIMIT.value,
     InteractionKind.CI_RED.value,
+    InteractionKind.EXTERNAL_TIMEOUT.value,
 )
-# cards a new stage run withdraws: they belong to one run (its gate, its waivers, its rounds, its CI rounds)
-RUN_CARDS = (InteractionKind.APPROVE_STAGE, InteractionKind.WAIVE_CHECK, InteractionKind.ROUND_LIMIT, InteractionKind.CI_RED)
+# cards a new stage run withdraws: they belong to one run (its gate, its waivers, its rounds, its CI rounds, its jobs)
+RUN_CARDS = (InteractionKind.APPROVE_STAGE, InteractionKind.WAIVE_CHECK, InteractionKind.ROUND_LIMIT, InteractionKind.CI_RED, InteractionKind.EXTERNAL_TIMEOUT)
 ROUND_SUMMARY_MAX = 500  # what the round-limit card keeps of the summary the AI sent with each round
 
 
@@ -350,8 +352,6 @@ class StageService:
         if await self._round_cards(ticket.id):
             raise StageError("Đã hết vòng sửa check: đang chờ người trả lời thẻ hết vòng, check không chạy. Kết thúc lượt.")
         srun = await self.ensure_run(ticket)
-        project = await office.projects.get(ticket.project_id) if ticket.project_id else None
-        compiled = await office.rules.compile(ticket=ticket, project=project, stage=stage.id)
         check_ids = await self._check_ids(ticket, stage)
         results = await self.checks.run(ticket, stage, srun, workspace=workspace, run_id=run_id, only=check_ids, summary=summary)
         results = _apply_waivers(results, srun.waivers)
@@ -359,9 +359,12 @@ class StageService:
             "UPDATE stage_runs SET checks_json = ? WHERE id = ?", (json.dumps([r.model_dump() for r in results], ensure_ascii=False), srun.id)
         )
         failed = [r for r in results if r.failed]
+        waiting = [r for r in results if r.status == WAITING]
         # one event per call, not per check: the eval counts the rounds a stage took (AO-32)
         if run_id:
             await office.runs.event(run_id, "stage_complete", {"stage": stage.id, "failed": [r.id for r in failed]})
+        if not failed and waiting:
+            return await self._wait(ticket, waiting, results, run_id=run_id)
         if failed:
             # the client's tool did not answer: nothing for the AI to fix, the office asks a person on a card (AO-37)
             tool_failed = {r.id: r for r in failed if r.data.get(external_checks.TOOL_ERROR)}
@@ -383,11 +386,22 @@ class StageService:
             else:
                 out["round"] = await self._add_round(ticket, stage, srun, failed, summary, run_id=run_id)
             return out
+        return await self.finish(ticket, stage, srun, summary, results, run_id=run_id, workspace=workspace)
+
+    async def finish(
+        self, ticket: Ticket, stage: StageDef, srun: StageRun, summary: str, results: list[CheckResult], *, run_id: str | None, workspace: Path | None
+    ) -> dict[str, Any]:
+        """Every check passed: close the stage run, then open its gate or move to the next stage. Called by `complete`, and
+        by the external-check watcher when the last job it waited for passed (no AI run then: run_id None)."""
+        office = self.office
         await office.db.execute(
             "UPDATE stage_runs SET finished_at = ?, outcome = ?, summary = ? WHERE id = ?",
             (utcnow(), StageOutcome.COMPLETED.value, summary.strip()[:4000], srun.id),
         )
-        self.finished_runs.add(run_id)
+        if run_id:
+            self.finished_runs.add(run_id)
+        project = await office.projects.get(ticket.project_id) if ticket.project_id else None
+        compiled = await office.rules.compile(ticket=ticket, project=project, stage=stage.id)
         await office.tickets.add_comment(
             ticket.id, f"✅ Xong giai đoạn {stage_title(stage.id)}: {summary.strip()[:1500]}", author_kind="actor", author_id=office.settings.ai_name
         )
@@ -409,6 +423,105 @@ class StageService:
             return {"ok": True, "gate": stage.gate, "interaction_id": item.id, "checks": [r.model_dump() for r in results]}
         nxt = await self.advance(ticket.id, by=office.settings.ai_name, run_id=run_id)
         return {"ok": True, "advanced_to": nxt.stage, "done": nxt.status == S.DONE, "checks": [r.model_dump() for r in results]}
+
+    # ---- jobs started by external checks (AO-56) ----------------------------------------------------------------------
+
+    async def _wait(self, ticket: Ticket, waiting: list[CheckResult], results: list[CheckResult], *, run_id: str | None) -> dict[str, Any]:
+        """The other checks passed and the client's tool runs the jobs of `waiting`: the AI's turn ends here, the ticket
+        stays in progress without a run, and the watcher (services/external_wait.py) carries the stage on."""
+        office = self.office
+        if run_id:
+            self.finished_runs.add(run_id)
+            await office.tickets.release(ticket.id, run_id)
+        for result in waiting:
+            await office.tickets.add_comment(ticket.id, external_wait.waiting_line(result.id, result.data), author_kind="system", author_id=None)
+        await self._publish(ticket.id)
+        return {"ok": True, "waiting": [r.id for r in waiting], "checks": [r.model_dump() for r in results]}
+
+    async def finish_waited(self, ticket_id: int, stage_run_id: int) -> dict[str, Any] | None:
+        """Finish the stage once none of its checks is failed or waiting any more (a job passed, a person waived the
+        check). None while something is left."""
+        office = self.office
+        ticket = await office.tickets.get(ticket_id)
+        srun = await self.get_run(stage_run_id)
+        if srun.finished_at or ticket.stage != srun.stage:
+            return None
+        results = _apply_waivers([CheckResult.model_validate(c) for c in srun.checks], srun.waivers)
+        if any(r.failed or r.status == WAITING for r in results):
+            return None
+        await office.db.execute("UPDATE stage_runs SET checks_json = ? WHERE id = ?", (json.dumps([r.model_dump() for r in results], ensure_ascii=False), srun.id))
+        root = await office.tickets.root_of(ticket.id)
+        workspace = office.settings.workspaces_dir / root.key
+        summary = next((str(e.get("summary") or "") for e in srun.waiting.values()), "")
+        stage = await self.stage_def(ticket)
+        return await self.finish(ticket, stage, srun, summary, results, run_id=None, workspace=workspace if workspace.exists() else None)
+
+    async def external_red(self, ticket_id: int, stage_run_id: int, result: CheckResult, summary: str) -> dict[str, Any]:
+        """A job the office waited for failed: one round like a failed stage_complete (AO-23), and the AI is woken with
+        the issues, unless that round reached the limit (a person is called on a card then)."""
+        office = self.office
+        ticket = await office.tickets.get(ticket_id)
+        stage = await self.stage_def(ticket)
+        srun = await self.get_run(stage_run_id)
+        await office.tickets.add_comment(ticket.id, f"🔴 {result.id}: {result.summary}", author_kind="system", author_id=None)
+        round_info = await self._add_round(ticket, stage, srun, [result], summary, run_id=None)
+        if not round_info.get("card") and ticket.assignee_actor_id:
+            payload = {"stage": ticket.stage, "external": result.id, "summary": result.summary, "issues": result.detail or "", "round": round_info["n"], "limit": round_info["limit"]}
+            await office.wakes.enqueue(ticket.assignee_actor_id, WakeSource.COMMENT, ticket_id=ticket.id, payload=payload)
+            office.scheduler.kick()
+        await self._publish(ticket.id)
+        return round_info
+
+    async def external_card(self, ticket_id: int, stage_run_id: int, result: CheckResult) -> Interaction:
+        """The job ran past its deadline, or the tool could not answer about it: a person chooses to wait one more
+        deadline, waive the check or start the job again. The AI is not woken."""
+        office = self.office
+        ticket = await office.tickets.get(ticket_id)
+        payload = {
+            "ticket": ticket.key,
+            "title": ticket.title,
+            "stage": ticket.stage,
+            "stage_title": stage_title(ticket.stage or ""),
+            "stage_run_id": stage_run_id,
+            "check": result.id,
+            "reason": result.summary,
+        }
+        item = await office.interactions.create(InteractionKind.EXTERNAL_TIMEOUT, payload, ticket_id=ticket.id)
+        note = f"⛔ {result.id}: {result.summary}. Cần người chọn: chờ thêm một hạn, miễn check hoặc kích lại."
+        await self._set_status(ticket.id, S.IN_REVIEW, run_id=None, comment=note)
+        await self._publish(ticket.id)
+        return item
+
+    async def answer_external(self, item: Interaction, response: dict[str, Any], *, by: str) -> Interaction:
+        """A person answers the card of a job past its deadline: `choice` wait (one more deadline, same job), waive (the
+        check counts as passed) or again (a new job for the same commit)."""
+        office = self.office
+        if item.kind != InteractionKind.EXTERNAL_TIMEOUT or item.ticket_id is None:
+            raise StageError("Không phải thẻ chờ công cụ ngoài")
+        ticket = await office.tickets.get(item.ticket_id)
+        srun = await self.current_run(ticket)
+        if ticket.stage != item.payload.get("stage") or srun is None or srun.id != item.payload.get("stage_run_id"):
+            await office.interactions.cancel(item.id)
+            raise Conflict(f"{ticket.key} đã sang lượt khác của giai đoạn: thẻ chờ công cụ ngoài hết hiệu lực")
+        choice = str(response.get("choice") or "")
+        if choice not in external_wait.CHOICES:
+            raise StageError("Chọn một trong: wait (chờ thêm một hạn), waive (miễn check), again (kích lại)")
+        note = str(response.get("note") or "").strip()
+        name = await office.teams.name_of(by)
+        resolved = await office.interactions.resolve(item.id, {"choice": choice, "note": note, "by_name": name, "at": utcnow()}, by=by)
+        check_id = str(item.payload["check"])
+        await office.audit.record("stage:external", choice, ticket_id=ticket.id, target=f"{ticket.key}:{check_id}", detail={"by": by, "by_name": name, "note": note})
+        if choice == external_wait.WAIVE:
+            await self.waive(ticket.id, check_id, str(item.payload.get("reason") or "") + (f" (ghi chú: {note})" if note else ""), by=by, via="card")
+            await self.finish_waited(ticket.id, srun.id)
+            return resolved
+        result = await office.external_wait.again(ticket, srun.id, check_id) if choice == external_wait.AGAIN else await office.external_wait.extend(srun.id, check_id)
+        if result.status == WAITING:
+            await self._set_status(ticket.id, S.IN_PROGRESS, run_id=None, comment=external_wait.waiting_line(check_id, result.data))
+        else:
+            await self.external_card(ticket.id, srun.id, result)
+        await self._publish(ticket.id)
+        return resolved
 
     async def directives(self, ticket: Ticket) -> list[cd.Directive]:
         """The ticket's binding directives (AO-18), read from what is already kept and never changes: the note of
@@ -1420,6 +1533,7 @@ def _stage_run(row: dict[str, Any]) -> StageRun:
         waivers=json.loads(row["waivers_json"] or "[]"),
         rounds=json.loads(row["rounds_json"] or "[]"),
         ci=json.loads(row["ci_json"] or "{}"),
+        waiting=json.loads(row["waiting_json"] or "{}"),
     )
 
 

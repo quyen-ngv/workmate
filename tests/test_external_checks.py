@@ -608,7 +608,7 @@ def test_ac12_the_three_examples_are_valid_profiles() -> None:
 
     check_profile({"external_checks": checks})
 
-    assert [c["name"] for c in checks] == ["jenkins", "quality", "sonar-gate", "sonar-issues"]
+    assert [c["name"] for c in checks] == ["jenkins-build", "jenkins", "quality", "sonar-gate", "sonar-issues"]
 
 
 @pytest.mark.parametrize(

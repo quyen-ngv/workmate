@@ -330,6 +330,12 @@ class GenericHttp:
         response = await self._send(request, values, headers)
         return response.text, parse_json(response.text)
 
+    async def send(self, request: HttpRequest, values: dict[str, Any], headers: dict[str, str]) -> tuple[str, Any, dict[str, str]]:
+        """A check's write call (its `trigger`, AO-56): like `ask`, plus the answer's headers (Jenkins names the job in
+        Location). Whether the connection may write is decided by the caller, which knows the connection."""
+        response = await self._send(request, values, headers)
+        return response.text, parse_json(response.text), {name.lower(): value for name, value in response.headers.items()}
+
     async def fetch(self, ref: DocRef, scope: Scope) -> DocContent:
         value = self._ref(ref.ref)
         if not allowed(value, self.config.allow):

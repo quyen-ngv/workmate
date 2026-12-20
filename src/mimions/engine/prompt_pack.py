@@ -489,6 +489,13 @@ def build(
                 f"The CI of the pull request is red on commit {str(reason['commit'])[:12]} (round {reason.get('round')}/{reason.get('limit')}).{note} Failed checks:",
                 str(reason["ci"]) or "(the code host gave no detail: open the links in the ticket's last comment)",
             ]
+        if reason.get("external"):
+            delta += [
+                "",
+                f"The job of check {reason['external']} failed (round {reason.get('round')}/{reason.get('limit') or '∞'}): {reason.get('summary') or ''}. Issues:",
+                str(reason.get("issues") or "(the tool gave no detail)"),
+                "Fix them, commit, then call stage_complete again (a new commit starts a new job).",
+            ]
         if reason.get("steer"):
             delta += ["", f"Direction from {reason.get('by') or 'a person'}: {reason['steer']}"]
         if reason.get("retry") == "network":

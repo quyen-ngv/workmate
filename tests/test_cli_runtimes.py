@@ -13,13 +13,13 @@ from typing import Any
 import psutil
 import pytest
 
-from mimions.domain.cli_agents import CODEX, GEMINI_CLI, OPENCODE, PROFILES, QWEN_CODE, RESERVED_PREFIXES, CliProfile
-from mimions.domain.run import TurnStatus
-from mimions.runtimes.acp import AcpRuntime
-from mimions.runtimes.base import GateDecision, GateResult, TurnSpec
-from mimions.runtimes.kiro_acp import KiroAcpRuntime
-from mimions.runtimes.router import RuntimeRouter
-from mimions.tools.registry import BoundTool, ToolDef, schema
+from minions.domain.cli_agents import CODEX, GEMINI_CLI, OPENCODE, PROFILES, QWEN_CODE, RESERVED_PREFIXES, CliProfile
+from minions.domain.run import TurnStatus
+from minions.runtimes.acp import AcpRuntime
+from minions.runtimes.base import GateDecision, GateResult, TurnSpec
+from minions.runtimes.kiro_acp import KiroAcpRuntime
+from minions.runtimes.router import RuntimeRouter
+from minions.tools.registry import BoundTool, ToolDef, schema
 
 AGENT = [sys.executable, str(Path(__file__).parent / "fake_cli_agent.py")]
 CLIS = [CODEX, GEMINI_CLI, OPENCODE, QWEN_CODE]

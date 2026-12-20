@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
+from minions.app import Office
+from minions.config import Settings
 
 from .seed import seed_db
 from .test_quality import build_ticket, git, repo_project

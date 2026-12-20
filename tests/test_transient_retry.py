@@ -8,9 +8,9 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.run import RunStatus, TurnResult, TurnStatus, Usage
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.run import RunStatus, TurnResult, TurnStatus, Usage
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import install_positions, person, seed_db

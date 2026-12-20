@@ -13,13 +13,13 @@ from typing import Any
 import httpx
 import pytest
 
-from mimions.adapters import registry
-from mimions.adapters.bitbucket_server import BitbucketServer, BitbucketServerConfig
-from mimions.ports.code import ChangedFile, CloneAuth, RepoRef
-from mimions.ports.connection import Capability, ConnectionSpec, ConnectorError
-from mimions.services.atlassian import ConnectedCodeHost, parse_pr
-from mimions.services.codeintel import Repo
-from mimions.services.webhooks import _same_repo
+from minions.adapters import registry
+from minions.adapters.bitbucket_server import BitbucketServer, BitbucketServerConfig
+from minions.ports.code import ChangedFile, CloneAuth, RepoRef
+from minions.ports.connection import Capability, ConnectionSpec, ConnectorError
+from minions.services.atlassian import ConnectedCodeHost, parse_pr
+from minions.services.codeintel import Repo
+from minions.services.webhooks import _same_repo
 
 from .test_codeintel import PY_REPO
 from .test_docweb import web  # noqa: F401  (fixture)

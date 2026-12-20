@@ -6,9 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from mimions.domain.stage import StageDef, Step
-from mimions.services.checks import check_steps_done
-from mimions.tools.stage_tools import STAGE_TOOLS
+from minions.domain.stage import StageDef, Step
+from minions.services.checks import check_steps_done
+from minions.tools.stage_tools import STAGE_TOOLS
 
 
 def ctx(*steps: tuple[str, bool]):

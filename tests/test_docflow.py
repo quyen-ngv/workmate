@@ -9,12 +9,12 @@ from pathlib import Path
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.errors import OfficeError
-from mimions.domain.run import TurnResult, TurnStatus, Usage
-from mimions.domain.work import InteractionKind, ProjectAccess, Ticket, TicketStatus
-from mimions.services.docflow import pack_gates, pack_templates
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.errors import OfficeError
+from minions.domain.run import TurnResult, TurnStatus, Usage
+from minions.domain.work import InteractionKind, ProjectAccess, Ticket, TicketStatus
+from minions.services.docflow import pack_gates, pack_templates
 
 from .fakes import FakeRuntime, TurnCtx, study
 from .seed import IDENT, build_repo, git, person, seed_db
@@ -227,7 +227,7 @@ async def cards(office: Office, ticket_id: int):
 
 async def put(office: Office, ticket: Ticket, key: str, body: str) -> None:
     current = await office.tickets.get_document(ticket.id, key)
-    await office.tickets.put_document(ticket.id, key, body, author="Mimions", base_revision=current.revision if current else None)
+    await office.tickets.put_document(ticket.id, key, body, author="Minions", base_revision=current.revision if current else None)
     await office.docs.on_saved(await office.tickets.get(ticket.id), key)
 
 

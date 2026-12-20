@@ -8,9 +8,9 @@ from typing import Any
 
 import pytest
 
-from mimions.app import Office
-from mimions.channels.telegram import TelegramBridge, TelegramError
-from mimions.config import Settings
+from minions.app import Office
+from minions.channels.telegram import TelegramBridge, TelegramError
+from minions.config import Settings
 
 from .fakes import FakeRuntime
 from .seed import seed_db

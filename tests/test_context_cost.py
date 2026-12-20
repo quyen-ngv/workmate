@@ -10,21 +10,21 @@ from typing import Any
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.ids import new_id
-from mimions.domain.run import Run, RunKind, RunStatus, TurnResult, TurnStatus, Usage
-from mimions.domain.work import ProjectAccess
-from mimions.engine.executor import TICKET_TOOLS
-from mimions.engine.gate import OfficeGate
-from mimions.engine.reaper import reap_orphans
-from mimions.runtimes.base import GateDecision
-from mimions.services import pricing
-from mimions.tools import groups
-from mimions.tools.atlassian_tools import ATLASSIAN_TOOLS
-from mimions.tools.infra_tools import INFRA_TOOLS
-from mimions.tools.self_tools import SELF_TOOLS
-from mimions.tools.stage_tools import STAGE_TOOLS
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.ids import new_id
+from minions.domain.run import Run, RunKind, RunStatus, TurnResult, TurnStatus, Usage
+from minions.domain.work import ProjectAccess
+from minions.engine.executor import TICKET_TOOLS
+from minions.engine.gate import OfficeGate
+from minions.engine.reaper import reap_orphans
+from minions.runtimes.base import GateDecision
+from minions.services import pricing
+from minions.tools import groups
+from minions.tools.atlassian_tools import ATLASSIAN_TOOLS
+from minions.tools.infra_tools import INFRA_TOOLS
+from minions.tools.self_tools import SELF_TOOLS
+from minions.tools.stage_tools import STAGE_TOOLS
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import install_positions, seed_db

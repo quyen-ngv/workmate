@@ -17,20 +17,20 @@ import httpx
 import pytest
 from pydantic import BaseModel
 
-from mimions.adapters import registry
-from mimions.adapters.bitbucket_cloud import BitbucketCloud, BitbucketCloudConfig
-from mimions.adapters.bitbucket_server import BitbucketServer, BitbucketServerConfig
-from mimions.adapters.github import GitHub, GitHubConfig
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.run import TurnResult, TurnStatus
-from mimions.domain.work import ProjectAccess, TicketStatus
-from mimions.ports.code import CloneAuth, PrComment, PullRequest, RepoRef, TreeEntry, WebhookEvent
-from mimions.ports.connection import Capability, ConnectionSpec, ConnectorError, Health, Scope
-from mimions.services.atlassian import code_hosts, has_code_host
-from mimions.services.checks import check_pr_linked
-from mimions.services.projects import ProjectError
-from mimions.services.webhooks import _is_project_repo
+from minions.adapters import registry
+from minions.adapters.bitbucket_cloud import BitbucketCloud, BitbucketCloudConfig
+from minions.adapters.bitbucket_server import BitbucketServer, BitbucketServerConfig
+from minions.adapters.github import GitHub, GitHubConfig
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.run import TurnResult, TurnStatus
+from minions.domain.work import ProjectAccess, TicketStatus
+from minions.ports.code import CloneAuth, PrComment, PullRequest, RepoRef, TreeEntry, WebhookEvent
+from minions.ports.connection import Capability, ConnectionSpec, ConnectorError, Health, Scope
+from minions.services.atlassian import code_hosts, has_code_host
+from minions.services.checks import check_pr_linked
+from minions.services.projects import ProjectError
+from minions.services.webhooks import _is_project_repo
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import install_positions, seed_db

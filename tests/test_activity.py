@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import asyncio
 
-from mimions.channels import tg_progress
-from mimions.core.activity import describe_tool, event_line
-from mimions.domain.run import Run, RunKind, RunStatus, Usage
+from minions.channels import tg_progress
+from minions.core.activity import describe_tool, event_line
+from minions.domain.run import Run, RunKind, RunStatus, Usage
 
 from .test_telegram import bind, bot, hire, office, until  # noqa: F401  (fixtures)
 from .test_telegram_menu import keyboard, last_text, press, say

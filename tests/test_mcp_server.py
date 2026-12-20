@@ -12,10 +12,10 @@ from typing import Any, ClassVar
 import pytest
 from pydantic import BaseModel
 
-from mimions.adapters import registry
-from mimions.ports.connection import Capability, ConnectionSpec, ConnectorError, Health, Scope
-from mimions.ports.docs import DocContent, DocHit, DocRef
-from mimions.web import mcp_api
+from minions.adapters import registry
+from minions.ports.connection import Capability, ConnectionSpec, ConnectorError, Health, Scope
+from minions.ports.docs import DocContent, DocHit, DocRef
+from minions.web import mcp_api
 
 from .test_docflow import analysis, put
 from .test_docweb import web  # noqa: F401  (fixture)
@@ -145,7 +145,7 @@ def test_handshake_and_tool_list(env) -> None:
     assert (body["jsonrpc"], body["id"]) == ("2.0", 1)
     result = body["result"]
     assert result["protocolVersion"] == "2025-06-18" and result["capabilities"] == {"tools": {}}
-    assert result["serverInfo"]["name"] == "mimions" and "ticket" in result["instructions"]
+    assert result["serverInfo"]["name"] == "minions" and "ticket" in result["instructions"]
     older = rpc(c, env.token, "initialize", {"protocolVersion": "1999-01-01"}).json()["result"]
     assert older["protocolVersion"] == mcp_api.PROTOCOLS[0], "a version the server does not know: it offers its newest"
 
@@ -246,7 +246,7 @@ def test_documents_of_a_ticket(env) -> None:
     c, token = env.c, env.token
     failed, listed = call(c, token, "ticket_docs", ticket=env.key)
     assert not failed and listed.startswith(f"Tài liệu của {env.key} — Nâng hạn mức (giai đoạn analyze)")
-    assert "- analysis: bản 1, chưa duyệt, khớp · cập nhật " in listed and "bởi Mimions" in listed
+    assert "- analysis: bản 1, chưa duyệt, khớp · cập nhật " in listed and "bởi Minions" in listed
     failed, body = call(c, token, "ticket_doc", ticket=env.key.lower(), key="analysis")
     assert not failed and body.startswith(f"{env.key} · analysis · bản 1, chưa duyệt") and SECRET_IN_DOC in body and "Nguồn: src/shop/limits.py:3" in body
 

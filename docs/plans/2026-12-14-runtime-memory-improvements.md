@@ -1,16 +1,16 @@
-# How Mimions drives the AI CLIs, and how it keeps memory and rules
+# How Minions drives the AI CLIs, and how it keeps memory and rules
 
-Date: 2026-12-14 · Status: R1, M1–M5 done; R3, R4, M6 later · Branch: mimions-cloud-ide
+Date: 2026-12-14 · Status: R1, M1–M5 done; R3, R4, M6 later · Branch: minions-cloud-ide
 
-The owner asked Mimions to improve itself in this phase, in two areas:
+The owner asked Minions to improve itself in this phase, in two areas:
 
 1. how it drives the AI through the Claude Agent SDK and Kiro CLI (sessions, resume, streaming, interrupt, permissions,
    errors and retries, rate limits, cost, context size);
 2. how the agent keeps memory and rules (scopes, when it writes and reads them, how they reach the prompt, keeping the
    context small, correcting and forgetting).
 
-The method is the one of [2026-11-03-self-improve-loop.md](2026-11-03-self-improve-loop.md): items go to a Mimions
-office as tickets, Mimions does them on a copy of its own repository, a person reviews the diff and takes what is good.
+The method is the one of [2026-11-03-self-improve-loop.md](2026-11-03-self-improve-loop.md): items go to a Minions
+office as tickets, Minions does them on a copy of its own repository, a person reviews the diff and takes what is good.
 The project stays lean: a change should delete or simplify before it adds a layer.
 
 ## Sources
@@ -39,7 +39,7 @@ The project stays lean: a change should delete or simplify before it adds a laye
 
 ### Driving the CLIs
 
-| Source | Practice | Mimions today | Change |
+| Source | Practice | Minions today | Change |
 | --- | --- | --- | --- |
 | Hermes `retry_utils.py`, `error_classifier.py` | About 25 failure reasons, each with a recovery: retry, wait for the reset, compress, give up. "Retry-After" and "resets in…" are parsed. | `engine/failures.py` has 5 kinds. A rate limit is recognised only from Claude's `RateLimitEvent` / 429 status. Kiro's throttling text is an "AI error" (a person clicks Thử lại). A rate limit with no reset time re-runs **at once**, so it can loop. | **R1**: one rate-limit pattern for both runtimes; no reset time → wait `rate_limit_wait_s`; a wait named in the error text wins. |
 | Claude Agent SDK | The CLI already retries API errors (`CLAUDE_CODE_MAX_RETRIES`, default 10). Retry on top only after that. | 30 s / 120 s / 300 s tries on network and start-up failures, on top of the CLI's own. | Keep. Nothing to add. |
@@ -51,7 +51,7 @@ The project stays lean: a change should delete or simplify before it adds a laye
 
 ### Memory and rules
 
-| Source | Practice | Mimions today | Change |
+| Source | Practice | Minions today | Change |
 | --- | --- | --- | --- |
 | Hermes memory snapshot; Claude Code `MEMORY.md` at session start | Memory goes into the context **once per session**, so it never piles up and the prompt cache holds. | The chat puts up to 2,500 characters of memories into **every** message of a resumed live session: the same lines again and again. | **M1** (done): a chat is told each memory once per session; an edited memory is told again. |
 | Hermes `memory` tool (add / patch / remove by text), Claude API memory tool (`str_replace`, `delete`) | The model corrects and forgets its own notes. | `memory_save` only adds. Nobody can edit or delete a memory any more (the memory page went in f25ad3d). `engine/compaction.py` is no longer called by anything. | **M2**: `memory_update` and `memory_forget` for the AI's own memories; ids shown wherever memories are listed; dead compaction code deleted. |
@@ -64,9 +64,9 @@ The project stays lean: a change should delete or simplify before it adds a laye
 
 ## Plan (in order)
 
-1. **R1 rate limits** — done by Mimions (AO-1), taken as is: `failures.RATE_LIMIT` / `rate_limit_wait`, one check in
+1. **R1 rate limits** — done by Minions (AO-1), taken as is: `failures.RATE_LIMIT` / `rate_limit_wait`, one check in
    `Executor._turn`, `Settings.rate_limit_wait_s`, tests in `tests/test_run_resilience.py`.
-2. **M2 memory_update / memory_forget** — done by Mimions (AO-2), taken with one cut (the forget reason is not stored:
+2. **M2 memory_update / memory_forget** — done by Minions (AO-2), taken with one cut (the forget reason is not stored:
    the logged tool call keeps it). `engine/compaction.py`, its test and `meta_model` deleted.
 3. **M1 chat memories once per session** — done by hand (`engine/executor.py`, test in `tests/test_copilot_chat.py`).
 4. **M5 cuts that say where the rest is** — done by hand (`Rule.excerpt`, test in `tests/test_rules.py`).
@@ -76,7 +76,7 @@ The project stays lean: a change should delete or simplify before it adds a laye
 
 ## Self-run log
 
-2026-12-14, temporary office (`MIMIONS_HOME` in `%TEMP%`, `ai_model: claude-haiku-5-5`) on a clone of this branch with
+2026-12-14, temporary office (`MINIONS_HOME` in `%TEMP%`, `ai_model: claude-haiku-5-5`) on a clone of this branch with
 M1/M3/M4/M5 committed as its base; workflow `quick`, mode `assume`. Claude Opus answered the cards as the owner.
 
 | Ticket | Item | Runs · cost · time | Result | What the run showed |

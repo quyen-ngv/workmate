@@ -8,15 +8,15 @@ from pathlib import Path
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.org import Position, PositionPolicy
-from mimions.runtimes.base import TurnSpec
-from mimions.runtimes.claude_sdk import ClaudeSdkRuntime
-from mimions.security.policy import Decision, PolicyEngine, ToolCallContext
-from mimions.security.redact import Redactor
-from mimions.services.claude_login import ClaudeLogin
-from mimions.services.review import _ReadOnlyGate
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.org import Position, PositionPolicy
+from minions.runtimes.base import TurnSpec
+from minions.runtimes.claude_sdk import ClaudeSdkRuntime
+from minions.security.policy import Decision, PolicyEngine, ToolCallContext
+from minions.security.redact import Redactor
+from minions.services.claude_login import ClaudeLogin
+from minions.services.review import _ReadOnlyGate
 
 from .fakes import FakeRuntime
 
@@ -31,7 +31,7 @@ def _fake_token() -> str:
 
 
 def _spec(**more: object) -> TurnSpec:
-    return TurnSpec(run_id="run_t", prompt="Làm AO-98", cwd=Path.cwd(), system_prompt="Bạn là Mimions", model="sonnet", tools=["Read"], coding_preset=True, **more)
+    return TurnSpec(run_id="run_t", prompt="Làm AO-98", cwd=Path.cwd(), system_prompt="Bạn là Minions", model="sonnet", tools=["Read"], coding_preset=True, **more)
 
 
 def _env(login: ClaudeLogin, spec: TurnSpec | None = None) -> dict[str, str]:

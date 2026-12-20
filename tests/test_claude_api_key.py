@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from mimions.app import Office
-from mimions.security.redact import MASK, Redactor
-from mimions.services.claude_login import ClaudeLogin
+from minions.app import Office
+from minions.security.redact import MASK, Redactor
+from minions.services.claude_login import ClaudeLogin
 
 from .fakes import FakeRuntime
 from .test_claude_login import _env, _fake_token

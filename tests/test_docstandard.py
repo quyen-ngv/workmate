@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from mimions.doccore import DocReview, Evidence, PackError, build_pack, load_pack, parse, parse_sources, run_rules
+from minions.doccore import DocReview, Evidence, PackError, build_pack, load_pack, parse, parse_sources, run_rules
 
 from .test_doccore import ANALYSIS, DESIGN, PACK, SPEC, docs, of, raw_default
 

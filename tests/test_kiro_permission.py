@@ -11,8 +11,8 @@ from typing import Any
 
 import pytest
 
-from mimions.runtimes.base import GateDecision, GateResult, TurnSpec
-from mimions.runtimes.kiro_acp import _Turn
+from minions.runtimes.base import GateDecision, GateResult, TurnSpec
+from minions.runtimes.kiro_acp import _Turn
 
 FIXTURES = Path(__file__).parent / "fixtures"
 

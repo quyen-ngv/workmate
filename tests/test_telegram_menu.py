@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from mimions.domain.knowledge import SkillRef, SkillScope
+from minions.domain.knowledge import SkillRef, SkillScope
 
 from .test_telegram import GROUP, FakeBot, bind, bot, hire, office, tg_message  # noqa: F401  (fixtures)
 

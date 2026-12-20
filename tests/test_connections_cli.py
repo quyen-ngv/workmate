@@ -1,4 +1,4 @@
-"""`mimions connections …` and the network part of `mimions doctor`, with adapters that reach nothing."""
+"""`minions connections …` and the network part of `minions doctor`, with adapters that reach nothing."""
 
 from __future__ import annotations
 
@@ -12,15 +12,15 @@ import httpx
 import pytest
 from pydantic import BaseModel, Field
 
-from mimions import cli_connections, cli_team
-from mimions.__main__ import build_parser
-from mimions.adapters import registry
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.work import ProjectAccess
-from mimions.ports.code import CloneAuth, RepoRef
-from mimions.ports.connection import Capability, ConnectionSpec, Health
-from mimions.services import doctor
+from minions import cli_connections, cli_team
+from minions.__main__ import build_parser
+from minions.adapters import registry
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.work import ProjectAccess
+from minions.ports.code import CloneAuth, RepoRef
+from minions.ports.connection import Capability, ConnectionSpec, Health
+from minions.services import doctor
 
 from .fake_adapters import connect, install, uninstall
 from .seed import seed_db
@@ -132,13 +132,13 @@ async def test_cli_refuses_what_is_wrong_and_takes_no_secret_from_argv(office: O
             parser.parse_args(["connections", "add", "x", "--use", "cli_host", flag, TOKEN])
     capsys.readouterr()
     for argv, said in (
-        (("add", "x"), "Cách dùng: mimions connections add"),
+        (("add", "x"), "Cách dùng: minions connections add"),
         (("add", "x", "--use", "cli_host", "--config", "{not json"), "--config phải là JSON"),
         (("add", "x", "--use", "nothing_like_this"), "không có adapter tên"),
         (("add", "Bad Id", "--use", "cli_host"), "id của kết nối"),
         (("test", "missing"), "Không có kết nối 'missing'"),
         (("remove", "missing"), "Không có kết nối 'missing'"),
-        (("test",), "Cách dùng: mimions connections test <id>"),
+        (("test",), "Cách dùng: minions connections test <id>"),
     ):
         with pytest.raises(SystemExit) as stopped:
             await cli_connections.cmd_connections(office, args(*argv))
@@ -219,7 +219,7 @@ async def test_doctor_names_a_certificate_error_and_goes_on(office: Office, monk
 
 
 async def test_doctor_survives_a_check_that_raises_and_says_which_trust(office: Office, tmp_path, monkeypatch) -> None:
-    from mimions.core import http as office_http
+    from minions.core import http as office_http
 
     await office.connections.save(ConnectionSpec(id="git-main", use="cli_host"), secret={"token": TOKEN})
 
@@ -252,7 +252,7 @@ async def test_doctor_checks_the_ai_cli(office: Office) -> None:
 
 
 async def test_jira_sync_from_the_cli_needs_a_tracker_connection(tmp_path, capsys) -> None:
-    from mimions.domain.errors import OfficeError
+    from minions.domain.errors import OfficeError
 
     from .fake_adapters import FakeTracker
 

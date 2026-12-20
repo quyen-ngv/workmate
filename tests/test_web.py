@@ -5,15 +5,15 @@ import contextlib
 import pytest
 from fastapi.testclient import TestClient
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.web.server import create_app
+from minions.app import Office
+from minions.config import Settings
+from minions.web.server import create_app
 
 from .fakes import FakeRuntime
 from .seed import seed_db
 
 TOKEN = "t" * 40
-HEADERS = {"X-Requested-With": "mimions"}
+HEADERS = {"X-Requested-With": "minions"}
 
 
 @pytest.fixture

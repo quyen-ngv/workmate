@@ -1,4 +1,4 @@
-# mimions
+# minions
 
 One AI engineer working with your team. The AI takes tickets through stages and stops at each gate for people
 to approve. Anyone may approve anything, their own request too; the history keeps who approved and when. Web UI
@@ -26,12 +26,12 @@ You need Python 3.12, [uv](https://docs.astral.sh/uv/), git and a logged-in Clau
 scripted from the terminal:
 
 ```sh
-uv run mimions init                                   # creates the AI engineer, checks this machine (doctor)
-uv run mimions team set --jira BIL                    # --jira: issues labelled "ai" become tickets
-uv run mimions project add billing --path F:/code/billing      # the repo the AI works in (git worktree per ticket)
-uv run mimions project set billing --repo-url acme/billing --profile '{"test": ["mvn","-q","test"]}'
-uv run mimions task "Hoàn tiền VIP 60 ngày" --owner Lan --project billing   # --owner: who asked (a name)
-uv run mimions serve                                  # web: /team (herdr-like) · Telegram: /task, topic per ticket
+uv run minions init                                   # creates the AI engineer, checks this machine (doctor)
+uv run minions team set --jira BIL                    # --jira: issues labelled "ai" become tickets
+uv run minions project add billing --path F:/code/billing      # the repo the AI works in (git worktree per ticket)
+uv run minions project set billing --repo-url acme/billing --profile '{"test": ["mvn","-q","test"]}'
+uv run minions task "Hoàn tiền VIP 60 ngày" --owner Lan --project billing   # --owner: who asked (a name)
+uv run minions serve                                  # web: /team (herdr-like) · Telegram: /task, topic per ticket
 ```
 
 - Connections (credentials stay in `<data>/secrets`, never shown to the AI): every outside system (Jira, Confluence,
@@ -78,11 +78,11 @@ uv run mimions serve                                  # web: /team (herdr-like) 
 
 ```bash
 uv sync
-uv run mimions serve        # opens http://localhost:8765/login?t=… in your browser
+uv run minions serve        # opens http://localhost:8765/login?t=… in your browser
 ```
 
 The login link is printed in the terminal and stays the same across restarts (the token is kept in
-`~/.mimions/secrets/web_token`). In the UI, chat with the AI or press **+** to give it a task; set up the
+`~/.minions/secrets/web_token`). In the UI, chat with the AI or press **+** to give it a task; set up the
 team's Jira, Confluence and MCP servers in **Team** and repositories in **Cài đặt**.
 
 The server binds to 127.0.0.1 only. Do not expose it. Use a tunnel with authentication if you need remote
@@ -96,19 +96,19 @@ to its card.
 
 1. In Telegram, open @BotFather, send `/newbot` and copy the token (`123456789:AA…`).
 2. Provide the token in one of these ways. They are checked in this order:
-   - an environment variable (`MIMIONS_TELEGRAM_TOKEN`, `TELEGRAM_BOT_TOKEN` or `TELEGRAM`);
-   - `uv run mimions telegram <token>`, which stores it in `~/.mimions/secrets/telegram_token`;
-   - a `TELEGRAM=…` line in a `.env` file, in the folder you start from or in `~/.mimions`.
+   - an environment variable (`MINIONS_TELEGRAM_TOKEN`, `TELEGRAM_BOT_TOKEN` or `TELEGRAM`);
+   - `uv run minions telegram <token>`, which stores it in `~/.minions/secrets/telegram_token`;
+   - a `TELEGRAM=…` line in a `.env` file, in the folder you start from or in `~/.minions`.
 3. Create a Telegram group, turn on **Topics** in its settings, and add the bot as an **admin** with
    "Manage topics" permission. Admin rights are also what let the bot read every message.
-4. Start (or restart) `uv run mimions serve`, then send `/start` in the group. The bot binds to that group
+4. Start (or restart) `uv run minions serve`, then send `/start` in the group. The bot binds to that group
    `/sync` creates any missing topics.
 
 Type `/` to see the commands, or `/menu`. `/task code Tên việc` gives the AI a task; inside a ticket's topic,
 `/status`, `/steer`, `/pause`, `/resume`, `/retry` and `/merged` control it. `/tickets`, `/automations`,
 `/skills`, `/inbox` and `/usage` browse; `/new_project` creates a project. Anyone in the group may act and
 approve; what they do is recorded under their Telegram name. The bot ignores every other chat. To turn Telegram off, run
-`uv run mimions telegram --off`.
+`uv run minions telegram --off`.
 
 ## Kiro CLI as a runtime (optional)
 
@@ -121,7 +121,7 @@ tools such as tickets, chat and memory reach Kiro through a local MCP server.
 1. Install Kiro CLI. On Windows 11, run this in PowerShell:
    `irm 'https://cli.kiro.dev/install.ps1' | iex`
 2. Sign in once with `kiro-cli login`.
-3. If `kiro-cli` is not on PATH, set `kiro_cli_path` in `~/.mimions/config.yaml`. Set `kiro_engine: v2`
+3. If `kiro-cli` is not on PATH, set `kiro_cli_path` in `~/.minions/config.yaml`. Set `kiro_engine: v2`
    only for an old CLI.
 
 Kiro reports credits rather than tokens, so the usage line shows steps, files, lines and time but not tokens.
@@ -129,14 +129,14 @@ Kiro reports credits rather than tokens, so the usage line shows steps, files, l
 ## Quick start (terminal only)
 
 ```bash
-uv run mimions init                                   # ~/.mimions: config + the AI engineer
-uv run mimions task "Hoàn tiền cho đơn VIP" --project shop
-uv run mimions stage AO-1                             # where the AI is
-uv run mimions serve --view-only                      # or plain `serve` to let the AI work
+uv run minions init                                   # ~/.minions: config + the AI engineer
+uv run minions task "Hoàn tiền cho đơn VIP" --project shop
+uv run minions stage AO-1                             # where the AI is
+uv run minions serve --view-only                      # or plain `serve` to let the AI work
 ```
 
-Data lives in `~/.mimions` (override with `--home` or `MIMIONS_HOME`). The ticket workspaces are in
-`~/.mimions/ws/<ticket>`.
+Data lives in `~/.minions` (override with `--home` or `MINIONS_HOME`). The ticket workspaces are in
+`~/.minions/ws/<ticket>`.
 
 ### What the AI does not see
 
@@ -195,7 +195,7 @@ So that the `coverage_changed_lines` check (build stage of the code workflow) me
 make that the profile's test command (web Cài đặt → "Lệnh test") and declare the report:
 
 ```bash
-uv run mimions project set mimions --profile '{"coverage": {"kind": "lcov", "path": ".cov/lcov.info", "min": 80}}'
+uv run minions project set minions --profile '{"coverage": {"kind": "lcov", "path": ".cov/lcov.info", "min": 80}}'
 ```
 
 `kind` is `lcov`, `cobertura` or `jacoco`; `path` is relative to the worktree; `min` is the % of changed lines that
@@ -216,12 +216,12 @@ The browser is driven by playwright with the installed Chrome or Edge (nothing i
 
 Set it up in web Cài đặt → the project's "Giao diện" fields. The commands get `AO_UI_PORT`, `AO_UI_DATA` (a fresh
 temporary folder) and `AO_UI_TOKEN` (random each start) in their environment; `{port}` and `{data}` are replaced in
-their arguments, `{token}` only in the URL. The app must listen on 127.0.0.1 only. For mimions itself:
+their arguments, `{token}` only in the URL. The app must listen on 127.0.0.1 only. For minions itself:
 
 | Field | Value |
 |---|---|
 | Lệnh seed | `uv run python scripts/ui_seed.py` |
-| Lệnh start | `uv run mimions --home {data} serve --host 127.0.0.1 --port {port} --view-only --no-browser --token-env AO_UI_TOKEN` |
+| Lệnh start | `uv run minions --home {data} serve --host 127.0.0.1 --port {port} --view-only --no-browser --token-env AO_UI_TOKEN` |
 | URL | `http://127.0.0.1:{port}/login?t={token}&next=/team` |
 | File UI | `src/**/static/**` |
 

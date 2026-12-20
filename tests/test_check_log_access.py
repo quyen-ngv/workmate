@@ -10,13 +10,13 @@ from pathlib import Path
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.org import Position, PositionPolicy
-from mimions.domain.run import TurnResult, TurnStatus
-from mimions.domain.work import ProjectAccess
-from mimions.runtimes.base import GateDecision
-from mimions.security.policy import Decision, PolicyEngine, ToolCallContext
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.org import Position, PositionPolicy
+from minions.domain.run import TurnResult, TurnStatus
+from minions.domain.work import ProjectAccess
+from minions.runtimes.base import GateDecision
+from minions.security.policy import Decision, PolicyEngine, ToolCallContext
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import copy_repo, seed_db

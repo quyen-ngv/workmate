@@ -7,12 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from mimions.codeintel import extractors, parse, services
-from mimions.codeintel.index import IndexOptions, chunks_of, classify, index_repo
-from mimions.codeintel.query import CodeQuery
-from mimions.codeintel.store import IndexStore
-from mimions.codeintel.sync import FolderSource, local_source, mirror
-from mimions.ports.intel import RepoFacts
+from minions.codeintel import extractors, parse, services
+from minions.codeintel.index import IndexOptions, chunks_of, classify, index_repo
+from minions.codeintel.query import CodeQuery
+from minions.codeintel.store import IndexStore
+from minions.codeintel.sync import FolderSource, local_source, mirror
+from minions.ports.intel import RepoFacts
 
 from .seed import IDENT, build_repo, git
 
@@ -233,7 +233,7 @@ def test_mirror_of_a_remote_repository(tmp_path: Path, store: IndexStore) -> Non
 
 
 def test_broken_repository_is_recorded_not_raised(tmp_path: Path, store: IndexStore) -> None:
-    from mimions.codeintel.sync import GitSource
+    from minions.codeintel.sync import GitSource
 
     state = index_repo(store, "gone", GitSource(tmp_path / "nowhere"))
     assert state.state == "error" and state.error
@@ -489,11 +489,11 @@ def test_focus_keeps_the_neighbourhood(three: list[str], store: IndexStore) -> N
 
 
 def test_codeintel_and_ports_do_not_import_the_office() -> None:
-    root = Path(__file__).parent.parent / "src" / "mimions"
-    allowed = {"ports": ("mimions.ports",), "codeintel": ("mimions.ports", "mimions.codeintel")}
+    root = Path(__file__).parent.parent / "src" / "minions"
+    allowed = {"ports": ("minions.ports",), "codeintel": ("minions.ports", "minions.codeintel")}
     for package, ok in allowed.items():
         for file in (root / package).rglob("*.py"):
             for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"))):
                 names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""] if isinstance(node, ast.ImportFrom) and node.level == 0 else []
                 for name in names:
-                    assert not name.startswith("mimions") or name.startswith(ok), f"{file.name} imports {name}"
+                    assert not name.startswith("minions") or name.startswith(ok), f"{file.name} imports {name}"

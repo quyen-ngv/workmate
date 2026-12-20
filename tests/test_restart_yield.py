@@ -12,15 +12,15 @@ from pathlib import Path
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.run import TurnResult, TurnStatus
-from mimions.domain.work import ProjectAccess, TicketStatus
-from mimions.engine.executor import YIELD_NOTE
-from mimions.runtimes.base import GateDecision
-from mimions.services import selfimprove
-from mimions.services.restart import CUT_NOTE
-from mimions.services.selfimprove import RESTART_EXIT, SUPERVISED_ENV
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.run import TurnResult, TurnStatus
+from minions.domain.work import ProjectAccess, TicketStatus
+from minions.engine.executor import YIELD_NOTE
+from minions.runtimes.base import GateDecision
+from minions.services import selfimprove
+from minions.services.restart import CUT_NOTE
+from minions.services.selfimprove import RESTART_EXIT, SUPERVISED_ENV
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import build_repo, git, install_positions, seed_db
@@ -75,14 +75,14 @@ def runtime() -> StepRuntime:
 
 @pytest.fixture
 async def office(tmp_path, monkeypatch, runtime, clock) -> AsyncIterator[Office]:
-    repo = build_repo(tmp_path / "code", {"src/mimions/app.py": "VERSION = 1\n"})
+    repo = build_repo(tmp_path / "code", {"src/minions/app.py": "VERSION = 1\n"})
     monkeypatch.setattr(selfimprove, "code_root", lambda: repo)
     monkeypatch.setenv(SUPERVISED_ENV, "1")
     o = Office(Settings(data_dir=tmp_path / "home", approval_wait_s=0.05, ai_review=False), runtime=runtime)
     seed_db(o.settings.db_path)
     await o.open()
     await install_positions(o)
-    project = await o.projects.create("mimions", path=str(repo), access=ProjectAccess.WORKTREE)
+    project = await o.projects.create("minions", path=str(repo), access=ProjectAccess.WORKTREE)
     await o.projects.configure(project.id, profile={"test": "python -c pass"})
     o.self_improve.clock = clock
     yield o
@@ -113,11 +113,11 @@ async def running_ticket(office: Office, runtime: StepRuntime, script: StepScrip
 
 
 async def merge_to_office_code(office: Office) -> str:
-    """Another ticket merged a change to src/mimions of the office's project (AO-74); returns its key."""
+    """Another ticket merged a change to src/minions of the office's project (AO-74); returns its key."""
     project = await office.self_improve.project()
     repo = Path(project.path)
     merged = await office.tickets.create("Sửa ngưỡng tín hiệu tự cải tiến", project_id=project.id)
-    (repo / "src/mimions/app.py").write_text("VERSION = 2\n", encoding="utf-8")
+    (repo / "src/minions/app.py").write_text("VERSION = 2\n", encoding="utf-8")
     git(repo, "commit", "-qam", "v2")
     await office.self_improve.after_merge(merged, project, git(repo, "rev-parse", "HEAD"))
     return merged.key

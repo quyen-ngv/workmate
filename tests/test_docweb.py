@@ -8,10 +8,10 @@ import contextlib
 import pytest
 from fastapi.testclient import TestClient
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.work import ProjectAccess
-from mimions.web.server import create_app
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.work import ProjectAccess
+from minions.web.server import create_app
 
 from .fakes import FakeRuntime
 from .seed import build_repo, install_positions, person, seed_db

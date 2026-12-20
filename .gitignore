@@ -15,7 +15,7 @@ wheels/
 .cov/
 
 # Local data and secrets
-.mimions/
+.minions/
 .env
 *.pem
 *.db

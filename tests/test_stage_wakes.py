@@ -8,13 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.run import TurnResult, TurnStatus, WakeSource
-from mimions.domain.team import LOCAL_OWNER_ID
-from mimions.domain.work import InteractionKind, InteractionStatus
-from mimions.runtimes.base import GateDecision
-from mimions.services.wakes import only_comments
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.run import TurnResult, TurnStatus, WakeSource
+from minions.domain.team import LOCAL_OWNER_ID
+from minions.domain.work import InteractionKind, InteractionStatus
+from minions.runtimes.base import GateDecision
+from minions.services.wakes import only_comments
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import person, seed_db
@@ -214,8 +214,8 @@ def test_only_comments() -> None:
 
 async def rules_ticket(office: Office, tmp_path: Path) -> int:
     """A build stage with only review_clean, then pr and close; a gate rule on src/** asks a lead (gate 'rules')."""
-    from mimions.domain.stage import StageDef, StageTemplate
-    from mimions.domain.team import TeamSettings
+    from minions.domain.stage import StageDef, StageTemplate
+    from minions.domain.team import TeamSettings
 
     project = await repo_project(office, tmp_path)
     ticket = await office.tickets.create("Tổng tiền", description="x", project_id=project.id)
@@ -320,8 +320,8 @@ async def test_ac8_change_wake_opens_new_attempt_and_cancels_card(office: Office
 
 async def test_ac11_external_gate_follow_up_runs_in_the_same_attempt(office: Office, runtime: FakeRuntime) -> None:
     """Regression: a pr waiting for its merge (external gate) still answers comments in the same attempt."""
-    from mimions.domain.stage import StageDef, StageTemplate
-    from mimions.domain.team import TeamSettings
+    from minions.domain.stage import StageDef, StageTemplate
+    from minions.domain.team import TeamSettings
 
     stages = [StageDef(id="pr", gate="merge"), StageDef(id="close")]
     team = await office.teams.create_team("T", settings=TeamSettings(stage_templates={"code": StageTemplate(name="code", stages=stages)}))
@@ -413,7 +413,7 @@ async def test_ac10_si12_sequence(office: Office, runtime: FakeRuntime, tmp_path
 
 async def test_a_tool_call_after_stage_complete_keeps_the_gate_card(office, runtime) -> None:
     """SI-16: step_done right after a passing stage_complete opened a second attempt and cancelled the plan card."""
-    from mimions.domain.run import TurnResult, TurnStatus
+    from minions.domain.run import TurnResult, TurnStatus
 
     ticket = await office.tickets.create("x", description="x")
     plan = "Problem: a.\nFix: b.\n- AC-1: Given x, When y, Then z."

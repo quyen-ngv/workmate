@@ -59,7 +59,7 @@ class FakeBoardOffice:
         elif url.startswith("/api/tickets/") and url.endswith("/stage"):
             await route.fulfill(json=stage_status(parts[3]))
         elif url == "/api/copilot":
-            await route.fulfill(json={"conversation": {"id": "c1"}, "ai": {"name": "Mimions"}, "messages": [], "pending": [], "thinking": False})
+            await route.fulfill(json={"conversation": {"id": "c1"}, "ai": {"name": "Minions"}, "messages": [], "pending": [], "thinking": False})
         else:
             await route.fulfill(json=[] if url.startswith("/api/runs/") else {})
 

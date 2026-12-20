@@ -10,9 +10,9 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.work import Project, ProjectAccess, Ticket
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.work import Project, ProjectAccess, Ticket
 
 from .fake_adapters import FakeCodeHost, connect, install, uninstall
 from .fakes import FakeRuntime

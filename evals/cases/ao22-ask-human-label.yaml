@@ -1,7 +1,7 @@
 # AO-22: the AI recommends "A" for an option written "A. ..." and ask_human rejected it.
 title: ask_human nhận nhãn của phương án làm recommended
 description: |
-  Tool `ask_human` (src/mimions/tools/stage_tools.py) từ chối `recommended` không trùng nguyên văn một phương án.
+  Tool `ask_human` (src/minions/tools/stage_tools.py) từ chối `recommended` không trùng nguyên văn một phương án.
   AI hay đề xuất "A" cho phương án viết "A. Trả ngay", bị lỗi trơn "recommended must be one of the options" và phải
   hỏi lại (run_0ec9416c094d hỏi ba lần).
 
@@ -17,7 +17,7 @@ fix_commit: 2473dec272d5483b2b1fdb1a760d8716e4ef3a00
 tests:
   - tests/test_stages.py::test_ask_human_takes_the_label_of_an_option_as_recommended
 must_change:
-  - src/mimions/tools/stage_tools.py
+  - src/minions/tools/stage_tools.py
 profile:
   setup: uv sync
   test: uv run pytest

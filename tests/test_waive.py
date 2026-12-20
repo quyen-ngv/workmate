@@ -13,18 +13,18 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from mimions.app import Office
-from mimions.cli_team import cmd_stage
-from mimions.config import Settings
-from mimions.domain.errors import Conflict, OfficeError
-from mimions.domain.run import TurnResult, TurnStatus
-from mimions.domain.stage import StageOutcome
-from mimions.domain.team import LOCAL_OWNER_ID
-from mimions.domain.work import InteractionKind, InteractionStatus, TicketStatus
-from mimions.services.checks import CheckResult
-from mimions.services.stages import StageError, _apply_waivers
-from mimions.tools.registry import catalog
-from mimions.web.server import create_app
+from minions.app import Office
+from minions.cli_team import cmd_stage
+from minions.config import Settings
+from minions.domain.errors import Conflict, OfficeError
+from minions.domain.run import TurnResult, TurnStatus
+from minions.domain.stage import StageOutcome
+from minions.domain.team import LOCAL_OWNER_ID
+from minions.domain.work import InteractionKind, InteractionStatus, TicketStatus
+from minions.services.checks import CheckResult
+from minions.services.stages import StageError, _apply_waivers
+from minions.tools.registry import catalog
+from minions.web.server import create_app
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import seed_db
@@ -122,7 +122,7 @@ def test_ac1_api_waive_then_complete_passes_marked_waived(web) -> None:
     key = c.portal.call(office.tickets.get, ticket_id).key
     assert check(c.portal.call(complete, office, ticket_id), "pr_linked")["status"] == "failed"
 
-    r = c.post(f"/api/tickets/{key}/control", json={"cmd": "waive", "check": "pr_linked", "text": REASON}, headers={**HEADERS, "X-Mimions-Name": "Lan"})
+    r = c.post(f"/api/tickets/{key}/control", json={"cmd": "waive", "check": "pr_linked", "text": REASON}, headers={**HEADERS, "X-Minions-Name": "Lan"})
     assert r.status_code == 200, r.text
 
     result = c.portal.call(complete, office, ticket_id)
@@ -338,7 +338,7 @@ def test_ac10_web_waive_command(web) -> None:
     ticket_id = c.portal.call(at_pr, office)
     key = c.portal.call(office.tickets.get, ticket_id).key
     c.portal.call(complete, office, ticket_id)
-    r = c.post(f"/api/tickets/{key}/control", json={"cmd": "waive", "check": "pr_linked", "text": REASON}, headers={**HEADERS, "X-Mimions-Name": "Lan"})
+    r = c.post(f"/api/tickets/{key}/control", json={"cmd": "waive", "check": "pr_linked", "text": REASON}, headers={**HEADERS, "X-Minions-Name": "Lan"})
     assert r.status_code == 200 and r.json()["status"]["waivers"][0]["by_name"] == "Lan"
     c.portal.call(complete, office, ticket_id)
     stage = c.get(f"/api/tickets/{key}/stage").json()
@@ -350,9 +350,9 @@ def test_ac10_web_waive_command(web) -> None:
 def test_ac10_team_js_has_the_waive_button() -> None:
     from pathlib import Path
 
-    import mimions
+    import minions
 
-    js = (Path(mimions.__file__).parent / "web" / "static" / "team" / "team.js").read_text(encoding="utf-8")
+    js = (Path(minions.__file__).parent / "web" / "static" / "team" / "team.js").read_text(encoding="utf-8")
     assert 'cmd: "waive"' in js and "no_secrets" in js and 'kind === "waive_check"' in js and 'cmd: "force"' in js
 
 
@@ -504,7 +504,7 @@ def test_ac15_stage_status_lists_waivers(web, capsys) -> None:
     office, c = web
     ticket_id = c.portal.call(at_pr, office)
     key = c.portal.call(office.tickets.get, ticket_id).key
-    c.post(f"/api/tickets/{key}/control", json={"cmd": "waive", "check": "pr_linked", "text": REASON}, headers={**HEADERS, "X-Mimions-Name": "Lan"})
+    c.post(f"/api/tickets/{key}/control", json={"cmd": "waive", "check": "pr_linked", "text": REASON}, headers={**HEADERS, "X-Minions-Name": "Lan"})
     [w] = c.get(f"/api/tickets/{key}/stage").json()["status"]["waivers"]
     assert (w["check"], w["by_name"], w["reason"]) == ("pr_linked", "Lan", REASON) and w["at"]
     run_cli(office, c.portal, key, "status")

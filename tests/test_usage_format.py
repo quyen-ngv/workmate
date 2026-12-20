@@ -7,11 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from mimions.channels.tg_format import usage_line
-from mimions.cli_watch import line
-from mimions.domain.run import Run, RunKind, RunStatus, Usage
-from mimions.domain.usage import cost_text, format_cost, format_tokens, usage_text
-from mimions.engine.activity import ActivityTracker
+from minions.channels.tg_format import usage_line
+from minions.cli_watch import line
+from minions.domain.run import Run, RunKind, RunStatus, Usage
+from minions.domain.usage import cost_text, format_cost, format_tokens, usage_text
+from minions.engine.activity import ActivityTracker
 
 from .test_ticket_models import office, runtime  # noqa: F401  (fixtures)
 

@@ -7,11 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from mimions.__main__ import cmd_pack
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.doccore import PackError
-from mimions.services import docflow
+from minions.__main__ import cmd_pack
+from minions.app import Office
+from minions.config import Settings
+from minions.doccore import PackError
+from minions.services import docflow
 
 from .fakes import FakeRuntime
 from .seed import seed_db

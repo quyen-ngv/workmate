@@ -7,8 +7,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mimions.runtimes.session_store import DbSessionStore
-from mimions.store import Database
+from minions.runtimes.session_store import DbSessionStore
+from minions.store import Database
 
 from .seed import seed_db
 
@@ -52,8 +52,8 @@ async def test_subagent_transcripts_are_listed_and_deleted_with_the_session(stor
 
 
 async def test_a_session_resumes_from_another_folder_only_when_the_database_holds_its_transcript(store: DbSessionStore) -> None:
-    from mimions.core.events import EventBus
-    from mimions.services.runs import RunService
+    from minions.core.events import EventBus
+    from minions.services.runs import RunService
 
     runs = RunService(store.db, EventBus(), lambda text: text)
     await store.db.execute("PRAGMA foreign_keys=OFF")  # sessions.actor_id: no actor needed to test the lookup

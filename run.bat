@@ -1,5 +1,5 @@
 @echo off
-rem Double-click to start Mimions. Everything else is set up on the web page that opens.
+rem Double-click to start Minions. Everything else is set up on the web page that opens.
 cd /d "%~dp0"
 where uv >nul 2>nul
 if errorlevel 1 (
@@ -12,5 +12,5 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-uv run mimions serve %*
+uv run minions serve %*
 pause

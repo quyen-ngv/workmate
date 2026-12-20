@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-TEAM = Path(__file__).resolve().parents[1] / "src" / "mimions" / "web" / "static" / "team"
+TEAM = Path(__file__).resolve().parents[1] / "src" / "minions" / "web" / "static" / "team"
 # Emoji and the symbol blocks (dingbats, geometric shapes, technical) that were used as icons: ⛔ ❌ ● ⏳ ✅ …
 ICON_CHARACTER = re.compile("[\U0001f300-\U0001faff☀-➿⬀-⯿■-◿⌀-⏿]")
 ICON_ONLY_BUTTON = re.compile(r"<button([^>]*)>\s*\$\{icon\([^)]*\)\}\s*</button>")

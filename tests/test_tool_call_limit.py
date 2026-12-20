@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 
-from mimions.tools import registry
-from mimions.tools.registry import BoundTool, ToolDef, ToolError, schema
+from minions.tools import registry
+from minions.tools.registry import BoundTool, ToolDef, ToolError, schema
 
 
 def bound(name: str, handler: registry.Handler) -> BoundTool:

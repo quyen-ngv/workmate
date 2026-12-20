@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from mimions.domain import ci_main
+from minions.domain import ci_main
 
 
 def test_ao39_ac3_red_on_another_commit_of_an_open_ticket_is_a_comment() -> None:

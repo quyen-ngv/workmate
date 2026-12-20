@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from mimions.domain.stage import StageOutcome, StageRun, stage_marks
-from mimions.domain.work import Ticket, TicketStatus
+from minions.domain.stage import StageOutcome, StageRun, stage_marks
+from minions.domain.work import Ticket, TicketStatus
 
 from .test_waive import HEADERS, web  # noqa: F401  (fixture)
 

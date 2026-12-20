@@ -1,5 +1,5 @@
 """A throwaway office that shows the Doc Core pages with sample data, on its own port and its own data folder (never
-~/.mimions). No AI runs: the scheduler is not started.
+~/.minions). No AI runs: the scheduler is not started.
 
     uv run python scripts/doc_ui_demo.py [--port 8766]
 
@@ -21,11 +21,11 @@ from types import SimpleNamespace
 
 import uvicorn
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.ids import utcnow
-from mimions.domain.work import ProjectAccess
-from mimions.web.server import create_app
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.ids import utcnow
+from minions.domain.work import ProjectAccess
+from minions.web.server import create_app
 
 TOKEN = "doc-ui-demo-token-0123456789abcdef"
 LOG = "\n## {n}. Change log\n| Phiên bản | Ngày | Thay đổi | Người |\n|---|---|---|---|\n| 1 | 2026-11-13 | Bản đầu | Lan |\n"
@@ -295,7 +295,7 @@ async def seed(office: Office, root: Path) -> None:
     await office.codeintel.ensure(await office.codeintel.repos(team_id=team.id))
     await office.knowledge.note(kind="decision", title="Hạn mức là hằng số trong code", content="Chưa ai cần đổi lúc chạy.", by="Copilot", team_id=team.id)
     await office.docrepo.sync(full=True)  # every document as a file in <data_dir>/docs, committed
-    from mimions.domain.work import InteractionKind
+    from minions.domain.work import InteractionKind
 
     ai = await office.ensure_ai()
     await office.tickets.add_comment(first.id, "Nhớ giữ tên hằng số MAX_PER_DAY, đừng đổi tên.", author_kind="steer", author_id="user")

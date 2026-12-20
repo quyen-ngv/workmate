@@ -1,14 +1,14 @@
 # AO-13: an office tool that raised anything but ToolError left the Claude CLI waiting for its result.
 title: Lỗi bất kỳ của tool office trả lời agent ngay; hook PostToolUse có timeout
 description: |
-  Trong runtime Claude (src/mimions/runtimes/claude_sdk.py) handler của một tool office (`_sdk_tool`) chỉ bắt
+  Trong runtime Claude (src/minions/runtimes/claude_sdk.py) handler của một tool office (`_sdk_tool`) chỉ bắt
   ToolError. Tool ném lỗi khác (RuntimeError, ValueError, KeyError…) thì CLI chờ kết quả mãi, lượt treo.
   Hook PostToolUse và PostToolUseFailure cũng không có timeout như PreToolUse.
 
   Cần:
   - Tool ném lỗi bất kỳ (trừ asyncio.CancelledError, vẫn phải lan ra) thì handler trả ngay
     `{"content": [{"type": "text", "text": "<tên tool> failed: <TênLớpLỗi>: <thông điệp>"}], "is_error": True}`,
-    vd "code_search failed: ValueError: bad", và ghi log mức ERROR kèm tên tool (logger mimions.runtimes.claude_sdk).
+    vd "code_search failed: ValueError: bad", và ghi log mức ERROR kèm tên tool (logger minions.runtimes.claude_sdk).
   - ToolError giữ như cũ: text là thông điệp lỗi, is_error True.
   - Lượt vẫn tiếp tục: tool sau vẫn nhận kết quả bình thường.
   - HookMatcher của PostToolUse và PostToolUseFailure có `timeout=spec.hook_timeout_s` như PreToolUse.
@@ -20,7 +20,7 @@ tests:
   - tests/test_claude_sdk_tools.py::test_ac9_a_cancelled_tool_is_not_swallowed
   - tests/test_claude_sdk_tools.py::test_ac10_post_tool_hooks_have_the_hook_timeout
 must_change:
-  - src/mimions/runtimes/claude_sdk.py
+  - src/minions/runtimes/claude_sdk.py
 profile:
   setup: uv sync
   test: uv run pytest

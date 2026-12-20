@@ -6,11 +6,11 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mimions.domain.run import RunStatus, TurnResult, TurnStatus
-from mimions.engine import failures
-from mimions.engine.executor import PAST_FAILURE
-from mimions.engine.failures import FailureKind
-from mimions.runtimes.kiro_acp import stderr_summary
+from minions.domain.run import RunStatus, TurnResult, TurnStatus
+from minions.engine import failures
+from minions.engine.executor import PAST_FAILURE
+from minions.engine.failures import FailureKind
+from minions.runtimes.kiro_acp import stderr_summary
 
 from .test_transient_retry import delays, office, ok, run_ticket, runtime  # noqa: F401  (fixtures)
 
@@ -48,7 +48,7 @@ def test_kiro_stderr_is_shown_without_the_request_it_echoes() -> None:
         "[ERROR] (node:6460) ExperimentalWarning: SQLite is an experimental feature and might change at any time\n"
         "(Use `node --trace-warnings ...` to show where the warning was created)\n"
         '[ERROR] Error handling request {"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"C:\\\\ws\\\\AO-1","mcpServers":[{"name":"office",'
-        '"env":[{"name":"MIMIONS_MCP_TOKEN","value":"ba1472f56518f4055a52cd0f050617d2"}]}],"prompt":"bí mật của ticket"}} '
+        '"env":[{"name":"MINIONS_MCP_TOKEN","value":"ba1472f56518f4055a52cd0f050617d2"}]}],"prompt":"bí mật của ticket"}} '
         '{"code":-32601,"message":"_kiro/terminal/shell_type is not supported by this client"}\n'
     )
     shown = stderr_summary(stderr)

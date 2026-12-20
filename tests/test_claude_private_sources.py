@@ -2,10 +2,10 @@
 
 from pathlib import Path
 
-from mimions.engine.command_guard import CommandGuard
-from mimions.runtimes.base import TurnSpec
-from mimions.runtimes.claude_sdk import ClaudeSdkRuntime
-from mimions.services.review import _ReadOnlyGate
+from minions.engine.command_guard import CommandGuard
+from minions.runtimes.base import TurnSpec
+from minions.runtimes.claude_sdk import ClaudeSdkRuntime
+from minions.services.review import _ReadOnlyGate
 
 REVIEW_SCHEMA = {"type": "object", "properties": {"verdict": {"type": "string"}}}
 
@@ -15,7 +15,7 @@ def _env(spec: TurnSpec) -> dict[str, str]:
 
 
 def _ticket_spec(**more: object) -> TurnSpec:
-    return TurnSpec(run_id="run_t", prompt="Làm AO-95", cwd=Path.cwd(), system_prompt="Bạn là Mimions", model="sonnet", tools=["Read"], coding_preset=True, **more)
+    return TurnSpec(run_id="run_t", prompt="Làm AO-95", cwd=Path.cwd(), system_prompt="Bạn là Minions", model="sonnet", tools=["Read"], coding_preset=True, **more)
 
 
 def test_ac1_ticket_run_turns_auto_memory_off() -> None:

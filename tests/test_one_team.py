@@ -7,10 +7,10 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.team import LOCAL_OWNER_ID
-from mimions.domain.work import ProjectAccess
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.team import LOCAL_OWNER_ID
+from minions.domain.work import ProjectAccess
 
 from .fakes import FakeRuntime
 from .seed import seed_db

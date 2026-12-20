@@ -11,20 +11,20 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.ids import new_id
-from mimions.domain.org import Actor
-from mimions.domain.run import Run, RunKind, TurnResult, TurnStatus, Usage, WakeRequest, WakeSource
-from mimions.domain.sources import parse_refs
-from mimions.domain.stage import StageRun, default_templates
-from mimions.domain.work import ProjectAccess, Ticket
-from mimions.engine import prompt_pack
-from mimions.ports.connection import ConnectionSpec
-from mimions.tools.office_tools import ticket_create
-from mimions.tools.registry import ToolCtx, ToolError
-from mimions.tools.stage_tools import source_skip
-from mimions.web.server import create_app
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.ids import new_id
+from minions.domain.org import Actor
+from minions.domain.run import Run, RunKind, TurnResult, TurnStatus, Usage, WakeRequest, WakeSource
+from minions.domain.sources import parse_refs
+from minions.domain.stage import StageRun, default_templates
+from minions.domain.work import ProjectAccess, Ticket
+from minions.engine import prompt_pack
+from minions.ports.connection import ConnectionSpec
+from minions.tools.office_tools import ticket_create
+from minions.tools.registry import ToolCtx, ToolError
+from minions.tools.stage_tools import source_skip
+from minions.web.server import create_app
 
 from .fake_adapters import FakeTracker, connect, install, uninstall
 from .fakes import FakeRuntime, TurnCtx
@@ -87,7 +87,7 @@ def stage_prompt(ticket: Ticket, srcs: list[dict[str, Any]], template: str = "co
     stage = tpl.stage(stage_id)
     assert stage is not None
     prompt = prompt_pack.build(
-        actor=Actor(id="copilot", position_id="ai-engineer", name="Mimions"),
+        actor=Actor(id="copilot", position_id="ai-engineer", name="Minions"),
         ticket=ticket,
         template=tpl,
         stage=stage,
@@ -286,7 +286,7 @@ async def test_ac5_source_skip_needs_reason(office: Office) -> None:
 async def test_ac6_quick_scope_runs_sources_read(office: Office) -> None:
     assert "sources_read" in default_templates()["quick"].stage("scope").checks
     ticket = await staged(office, "Sửa nhỏ", "Lỗi ở src/a.py:12", template="quick")
-    await office.tickets.put_document(ticket.id, "plan", "AC-1: Given x When y Then z", author="Mimions", base_revision=None)
+    await office.tickets.put_document(ticket.id, "plan", "AC-1: Given x When y Then z", author="Minions", base_revision=None)
     ctx = await ctx_for(office, ticket.id)
     result = await office.stages.complete(ticket.id, run_id=ctx.run_id, summary="xong", workspace=None)
     checks = {c["id"]: c for c in (await office.stages.runs(ticket.id))[-1].checks}
@@ -499,12 +499,12 @@ async def project_with_files(office: Office, folder: Path, files: list[str]) -> 
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
         (folder / name).write_text("x = 1\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(folder), "add", "-A"], check=True)
-    project = await office.projects.create("mimions", path=str(folder), access=ProjectAccess.READ_ONLY)
+    project = await office.projects.create("minions", path=str(folder), access=ProjectAccess.READ_ONLY)
     return project.id
 
 
 async def test_ac1_a_function_name_that_looks_like_a_path_is_not_required(office: Office, tmp_path: Path) -> None:
-    project_id = await project_with_files(office, tmp_path / "repo", ["src/mimions/services/test_scope.py"])
+    project_id = await project_with_files(office, tmp_path / "repo", ["src/minions/services/test_scope.py"])
     ticket = await office.tickets.create("Chọn test", description="Sửa services/test_scope.select", project_id=project_id)
 
     unread = await office.sources.unread_required(ticket)
@@ -514,7 +514,7 @@ async def test_ac1_a_function_name_that_looks_like_a_path_is_not_required(office
 
 
 async def test_ac2_a_path_that_ends_a_repo_file_is_still_required(office: Office, tmp_path: Path) -> None:
-    project_id = await project_with_files(office, tmp_path / "repo", ["src/mimions/services/checks.py"])
+    project_id = await project_with_files(office, tmp_path / "repo", ["src/minions/services/checks.py"])
     ticket = await office.tickets.create("Check", description="Xem services/checks.py", project_id=project_id)
 
     unread = await office.sources.unread_required(ticket)

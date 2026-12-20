@@ -13,27 +13,27 @@ from typing import Any
 import httpx
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.ids import new_id
-from mimions.domain.run import Run, RunKind, RunStatus, TurnResult, TurnStatus
-from mimions.domain.work import (
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.ids import new_id
+from minions.domain.run import Run, RunKind, RunStatus, TurnResult, TurnStatus
+from minions.domain.work import (
     Interaction,
     InteractionKind,
     ProjectAccess,
     TicketStatus,
 )
-from mimions.engine.gate import OfficeGate
-from mimions.runtimes.base import GateDecision
-from mimions.security.policy import WAIT_LOOP_REASON
-from mimions.services.approvals_recheck import AUTO_BY
-from mimions.services.interactions import input_hash
+from minions.engine.gate import OfficeGate
+from minions.runtimes.base import GateDecision
+from minions.security.policy import WAIT_LOOP_REASON
+from minions.services.approvals_recheck import AUTO_BY
+from minions.services.interactions import input_hash
 
 from .fakes import FakeRuntime, TurnCtx, deferred
 from .seed import install_positions, seed_db
 
 TOKEN = "t" * 40
-HEADERS = {"X-Requested-With": "mimions"}
+HEADERS = {"X-Requested-With": "minions"}
 
 
 @pytest.fixture
@@ -106,7 +106,7 @@ async def test_always_allow_is_remembered_for_the_project_only(office, runtime, 
 
 
 async def test_permission_mode_per_project_from_the_api(office, tmp_path):
-    from mimions.domain.errors import OfficeError
+    from minions.domain.errors import OfficeError
 
     billing = await project(office, tmp_path, "billing")
     assert billing.permission_mode == "workspace"
@@ -160,7 +160,7 @@ async def test_one_click_switches_the_project_to_the_folder_mode(office, runtime
 
 @pytest.fixture
 async def api(office) -> AsyncIterator[httpx.AsyncClient]:
-    from mimions.web.server import create_app
+    from minions.web.server import create_app
 
     transport = httpx.ASGITransport(app=create_app(office, TOKEN))
     async with httpx.AsyncClient(transport=transport, base_url="http://localhost:8765") as client:

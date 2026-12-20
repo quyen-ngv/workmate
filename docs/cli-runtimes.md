@@ -1,6 +1,6 @@
 # Chạy actor qua CLI (ACP)
 
-Actor có model `<tiền tố>` hoặc `<tiền tố>:<model>` chạy qua CLI của tiền tố đó, bằng một runtime ACP chung (`src/mimions/runtimes/acp.py`). Hồ sơ từng CLI (lệnh, cờ, lệnh cài, lệnh đăng nhập) nằm ở `src/mimions/domain/cli_agents.py`; CLI đổi cờ ở bản sau thì chỉ sửa hồ sơ.
+Actor có model `<tiền tố>` hoặc `<tiền tố>:<model>` chạy qua CLI của tiền tố đó, bằng một runtime ACP chung (`src/minions/runtimes/acp.py`). Hồ sơ từng CLI (lệnh, cờ, lệnh cài, lệnh đăng nhập) nằm ở `src/minions/domain/cli_agents.py`; CLI đổi cờ ở bản sau thì chỉ sửa hồ sơ.
 
 | CLI | Tiền tố model | Lệnh office chạy | Gate | MCP (office tools) | Usage | Resume | Lệnh kiểm đăng nhập |
 |---|---|---|---|---|---|---|---|

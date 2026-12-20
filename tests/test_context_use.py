@@ -7,14 +7,14 @@ from pathlib import Path
 
 import pytest
 
-from mimions.core.stats import RunStats
-from mimions.domain.knowledge import Memory, MemoryKind, MemoryScope, Skill, SkillRef, SkillScope
-from mimions.domain.org import Actor
-from mimions.domain.run import WakeRequest, WakeSource
-from mimions.domain.stage import StageRun, default_templates
-from mimions.domain.work import Project, Ticket
-from mimions.engine import context, prompt_pack
-from mimions.services.knowledge import KbItem
+from minions.core.stats import RunStats
+from minions.domain.knowledge import Memory, MemoryKind, MemoryScope, Skill, SkillRef, SkillScope
+from minions.domain.org import Actor
+from minions.domain.run import WakeRequest, WakeSource
+from minions.domain.stage import StageRun, default_templates
+from minions.domain.work import Project, Ticket
+from minions.engine import context, prompt_pack
+from minions.services.knowledge import KbItem
 
 READ_THEM = "read them before you change anything"
 CUT = "phần còn lại đọc ở"
@@ -31,7 +31,7 @@ def stage_prompt(*, conventions: str = "", project_line: str = "", **known) -> p
     template = default_templates()["code"]
     stage = template.stage("understand")
     return prompt_pack.build(
-        actor=Actor(id="copilot", position_id="ai-engineer", name="Mimions"), ticket=Ticket(id=1, key="AO-78", title="Memory"),
+        actor=Actor(id="copilot", position_id="ai-engineer", name="Minions"), ticket=Ticket(id=1, key="AO-78", title="Memory"),
         template=template, stage=stage, stage_run=StageRun(id=1, ticket_id=1, stage="understand", attempt=1, started_at=""),
         language="Vietnamese", team_name=None, project_line=project_line, dossier="", guidelines=[],
         memories=known.get("memories", []), skills=known.get("skills", []), similar=known.get("similar"), kb=known.get("kb"),
@@ -41,7 +41,7 @@ def stage_prompt(*, conventions: str = "", project_line: str = "", **known) -> p
 
 
 def memory(memory_id: int) -> Memory:
-    return Memory(id=memory_id, scope=MemoryScope.ACTOR, kind=MemoryKind.LESSON, content=f"Bài học số {memory_id}", created_by="Mimions")
+    return Memory(id=memory_id, scope=MemoryScope.ACTOR, kind=MemoryKind.LESSON, content=f"Bài học số {memory_id}", created_by="Minions")
 
 
 def skill(name: str) -> Skill:
@@ -49,7 +49,7 @@ def skill(name: str) -> Skill:
 
 
 def kb_item(item_id: int) -> KbItem:
-    return KbItem(id=item_id, kind="fact", title="Hàng đợi tắt mặc định", content="AO-47", created_by="Mimions")
+    return KbItem(id=item_id, kind="fact", title="Hàng đợi tắt mặc định", content="AO-47", created_by="Minions")
 
 
 def similar(key: str) -> dict[str, str]:

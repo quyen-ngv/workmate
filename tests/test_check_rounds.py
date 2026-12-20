@@ -15,20 +15,20 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-import mimions
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.errors import Conflict
-from mimions.domain.run import TurnResult, TurnStatus
-from mimions.domain.work import Interaction, InteractionKind, InteractionStatus, TicketStatus
-from mimions.services.stages import StageError
-from mimions.web.server import create_app
+import minions
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.errors import Conflict
+from minions.domain.run import TurnResult, TurnStatus
+from minions.domain.work import Interaction, InteractionKind, InteractionStatus, TicketStatus
+from minions.services.stages import StageError
+from minions.web.server import create_app
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import seed_db
 from .test_web import HEADERS, TOKEN, login
 
-TEAM_JS = Path(mimions.__file__).parent / "web" / "static" / "team" / "team.js"
+TEAM_JS = Path(minions.__file__).parent / "web" / "static" / "team" / "team.js"
 NODE = shutil.which("node")
 
 

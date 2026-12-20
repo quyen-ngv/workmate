@@ -15,17 +15,17 @@ from pathlib import Path
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.core.schedule import next_after, normalize_repeat, parse_when
-from mimions.domain.automation import AutomationStatus
-from mimions.domain.chat import ConversationKind
-from mimions.domain.run import TurnResult, TurnStatus, Usage
-from mimions.domain.work import InteractionKind, InteractionStatus, ProjectAccess, TicketStatus
-from mimions.runtimes.base import GateDecision
-from mimions.security.policy import OFFICE_DATA_HINT
-from mimions.services.automations import AutomationError
-from mimions.tools.registry import ToolError
+from minions.app import Office
+from minions.config import Settings
+from minions.core.schedule import next_after, normalize_repeat, parse_when
+from minions.domain.automation import AutomationStatus
+from minions.domain.chat import ConversationKind
+from minions.domain.run import TurnResult, TurnStatus, Usage
+from minions.domain.work import InteractionKind, InteractionStatus, ProjectAccess, TicketStatus
+from minions.runtimes.base import GateDecision
+from minions.security.policy import OFFICE_DATA_HINT
+from minions.services.automations import AutomationError
+from minions.tools.registry import ToolError
 
 from .fakes import FakeRuntime, Script, TurnCtx
 from .seed import install_positions, seed_db
@@ -193,7 +193,7 @@ async def test_change_reaches_running_queued_and_done_work(office, runtime):
     first_prompts: list[str] = []
 
     async def dev_works(ctx: TurnCtx) -> None:
-        assert ctx.spec.env["GIT_AUTHOR_NAME"] == "Minh (Developer)" and ctx.spec.env["GIT_AUTHOR_EMAIL"] == "minh@mimions.local"
+        assert ctx.spec.env["GIT_AUTHOR_NAME"] == "Minh (Developer)" and ctx.spec.env["GIT_AUTHOR_EMAIL"] == "minh@minions.local"
         assert await ctx.tool("Write", {"file_path": str(ctx.spec.cwd / "a.py"), "content": "x"}) == GateDecision.ALLOW
         # Meanwhile the BA records a change on the whole tree.
         await office.tickets.change_notice(root.id, "Thêm cột lợi nhuận; bỏ PDF, dùng Excel", by="Hoa", reopen_done=True)
@@ -410,8 +410,8 @@ async def test_merge_brings_a_finished_tree_into_main(office, tmp_path):
 
     if shutil.which("git") is None:
         pytest.skip("git not installed")
-    from mimions.engine.workspace import branch_name
-    from mimions.services.merges import MergeError
+    from minions.engine.workspace import branch_name
+    from minions.services.merges import MergeError
 
     project = await office.projects.create("Leave", path=str(tmp_path / "leave"), access=ProjectAccess.WORKTREE)
     dev = await hire(office, "dev", "Minh")
@@ -441,8 +441,8 @@ async def test_merge_brings_a_finished_tree_into_main(office, tmp_path):
 
 
 def test_project_conventions_are_pointed_out(tmp_path):
-    from mimions.domain.work import Project
-    from mimions.engine.context import project_line
+    from minions.domain.work import Project
+    from minions.engine.context import project_line
 
     (tmp_path / "AGENTS.md").write_text("Use tabs", encoding="utf-8")
     (tmp_path / "docs").mkdir()
@@ -620,7 +620,7 @@ async def test_failing_automation_opens_one_fix_ticket(office, tmp_path):
 
 
 async def test_automation_timeout_kills_the_script(tmp_path):
-    from mimions.services.automations import _execute
+    from minions.services.automations import _execute
 
     (tmp_path / "slow.py").write_text("import time\ntime.sleep(30)\n", encoding="utf-8")
     code, _out, err = await _execute(tmp_path, "slow.py", 1, "slow")
@@ -628,7 +628,7 @@ async def test_automation_timeout_kills_the_script(tmp_path):
 
 
 async def test_automation_relative_writes_land_in_the_output_folder(tmp_path):
-    from mimions.services.automations import _execute
+    from minions.services.automations import _execute
 
     (tmp_path / "rel.py").write_text("open('report.csv', 'w').write('a,b\\n')\n", encoding="utf-8")
     code, _out, err = await _execute(tmp_path, "rel.py", 30, "rel")
@@ -637,8 +637,8 @@ async def test_automation_relative_writes_land_in_the_output_folder(tmp_path):
 
 
 async def test_only_the_reviewed_version_can_be_approved_and_run(office, tmp_path):
-    from mimions.domain.errors import Conflict
-    from mimions.services.automations import AutomationError
+    from minions.domain.errors import Conflict
+    from minions.services.automations import AutomationError
 
     col = await hire(office, "collector", "Khoa")
     script = tmp_path / "job.py"

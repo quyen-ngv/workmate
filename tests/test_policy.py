@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from mimions.domain.org import Position, PositionPolicy
-from mimions.security.policy import OFFICE_DATA_HINT, Decision, PolicyEngine, ToolCallContext
-from mimions.security.redact import MASK, Redactor
+from minions.domain.org import Position, PositionPolicy
+from minions.security.policy import OFFICE_DATA_HINT, Decision, PolicyEngine, ToolCallContext
+from minions.security.redact import MASK, Redactor
 
 OFFICE_DATA_DENY = f"command touches a protected location. {OFFICE_DATA_HINT}"
 
@@ -104,15 +104,15 @@ def test_ac1_shell_naming_protected_db_as_git_bash_path_is_denied(engine, ws, tm
 @pytest.mark.parametrize(
     "command",
     [
-        "py -c \"import sqlite3; sqlite3.connect('~/.mimions-ao53/office.db')\"",
-        "cat $HOME/.mimions-ao53/office.db",
-        "cat ${HOME}/.mimions-ao53/office.db",
-        "type %USERPROFILE%\\.mimions-ao53\\office.db",
-        "Get-Content $env:USERPROFILE\\.mimions-ao53\\office.db",
+        "py -c \"import sqlite3; sqlite3.connect('~/.minions-ao53/office.db')\"",
+        "cat $HOME/.minions-ao53/office.db",
+        "cat ${HOME}/.minions-ao53/office.db",
+        "type %USERPROFILE%\\.minions-ao53\\office.db",
+        "Get-Content $env:USERPROFILE\\.minions-ao53\\office.db",
     ],
 )
 def test_ac2_shell_naming_protected_db_from_home_is_denied(ws, command):
-    engine = PolicyEngine(protected_dirs=[Path.home() / ".mimions-ao53" / "office.db"])
+    engine = PolicyEngine(protected_dirs=[Path.home() / ".minions-ao53" / "office.db"])
 
     verdict = engine.decide("Bash", {"command": command}, allow_all(ws))
 
@@ -139,9 +139,9 @@ def test_ao80_ac3_reading_office_db_file_is_denied_with_hint(engine, ws, tmp_pat
     assert (verdict.decision, verdict.reason) == (Decision.DENY, f"{db} is a protected location. {OFFICE_DATA_HINT}")
 
 
-@pytest.mark.parametrize("command", ["git status", "py -c \"print(1)\"", "cat src/app.py", "cat ~/.mimions-ao53/notes.md"])
+@pytest.mark.parametrize("command", ["git status", "py -c \"print(1)\"", "cat src/app.py", "cat ~/.minions-ao53/notes.md"])
 def test_ac3_shell_not_naming_protected_location_is_allowed(ws, command):
-    engine = PolicyEngine(protected_dirs=[Path.home() / ".mimions-ao53" / "office.db"])
+    engine = PolicyEngine(protected_dirs=[Path.home() / ".minions-ao53" / "office.db"])
 
     verdict = engine.decide("Bash", {"command": command}, allow_all(ws))
 
@@ -191,7 +191,7 @@ def test_redactor_masks_known_and_pattern_secrets():
 
 
 def test_shell_file_write_detection_cases():
-    from mimions.security.policy import SHELL_FILE_WRITE as R
+    from minions.security.policy import SHELL_FILE_WRITE as R
 
     deny = [
         "cat > a.py <<EOF",

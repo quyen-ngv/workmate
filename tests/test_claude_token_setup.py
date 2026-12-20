@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import secrets
 
-from mimions.security.redact import Redactor
-from mimions.services.claude_login import ClaudeLogin
+from minions.security.redact import Redactor
+from minions.services.claude_login import ClaudeLogin
 
 from .test_web import HEADERS, client, login  # noqa: F401  (fixture re-export)
 

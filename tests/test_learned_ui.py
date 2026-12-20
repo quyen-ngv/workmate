@@ -18,7 +18,7 @@ TRACKING = {
 
 def learned(id_: str) -> dict[str, Any]:
     items = [
-        {"n": 1, "type": "skill", "ref": "release-checklist", "owner": "Mimions", "title": "release-checklist", "text": "Trước khi gộp nhánh phát hành"},
+        {"n": 1, "type": "skill", "ref": "release-checklist", "owner": "Minions", "title": "release-checklist", "text": "Trước khi gộp nhánh phát hành"},
         {"n": 2, "type": "memory", "ref": 11, "title": "lesson", "text": "Dự án cappybara: chạy ruff check, không chạy ruff format."},
         {"n": 3, "type": "kb", "ref": 7, "title": "Hàng đợi dự án tắt mặc định", "text": "one_at_a_time mặc định tắt từ AO-47."},
     ]

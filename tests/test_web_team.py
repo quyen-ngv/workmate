@@ -10,11 +10,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-import mimions
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.services.review import evaluate
-from mimions.web.server import create_app
+import minions
+from minions.app import Office
+from minions.config import Settings
+from minions.services.review import evaluate
+from minions.web.server import create_app
 
 from .fakes import FakeRuntime
 from .seed import install_positions, seed_db
@@ -75,8 +75,8 @@ def test_ac9_stage_api_returns_review_acs(office_client) -> None:
     async def at_pr() -> None:
         ticket = await office.tickets.get(task["key"])
         requirements = "- AC-1: Given a When b Then c\n- AC-2 [review]: Given README When đọc Then đủ.\n  Cách kiểm: đọc diff\n"
-        await office.tickets.put_document(ticket.id, "requirements", requirements, author="Mimions", base_revision=None)
-        await office.tickets.put_document(ticket.id, "handoff", "| AC-2 | đã đọc diff |\n", author="Mimions", base_revision=None)
+        await office.tickets.put_document(ticket.id, "requirements", requirements, author="Minions", base_revision=None)
+        await office.tickets.put_document(ticket.id, "handoff", "| AC-2 | đã đọc diff |\n", author="Minions", base_revision=None)
         await office.db.execute("UPDATE tickets SET stage = 'pr' WHERE id = ?", (ticket.id,))
 
     c.portal.call(at_pr)
@@ -88,9 +88,9 @@ def test_ac9_stage_api_returns_review_acs(office_client) -> None:
 def test_ac9_team_js_renders_review_acs() -> None:
     from pathlib import Path
 
-    import mimions
+    import minions
 
-    js = (Path(mimions.__file__).parent / "web" / "static" / "team" / "team.js").read_text(encoding="utf-8")
+    js = (Path(minions.__file__).parent / "web" / "static" / "team" / "team.js").read_text(encoding="utf-8")
     start = js.index("function reviewAcList(items)")
     body = js[start : js.index("\n}\n", start)]
     assert "AC kiểm bằng review" in body and "Cách kiểm" in body and "Đã kiểm" in body and "a.done" in body
@@ -100,7 +100,7 @@ def test_ac9_team_js_renders_review_acs() -> None:
     assert 'reviewList(d.stage?.review) + reviewAcList(d.stage?.review_acs)' in pane
 
 
-TEAM_JS = Path(mimions.__file__).parent / "web" / "static" / "team" / "team.js"
+TEAM_JS = Path(minions.__file__).parent / "web" / "static" / "team" / "team.js"
 IDENTITY = ["-c", "user.name=t", "-c", "user.email=t@x", "-c", "commit.gpgsign=false"]
 
 
@@ -391,7 +391,7 @@ def test_team_page_and_knowledge_api(client):  # noqa: F811
     task = client.post("/api/tasks", json={"title": "Báo cáo", "template": "research"}, headers=HEADERS).json()
     assert task["stage"] == "understand"
     # a gate note reaches the stage service (answer body accepts `note`)
-    from mimions.web.server import Answer
+    from minions.web.server import Answer
 
     assert Answer(approved=False, note="thiếu AC").note == "thiếu AC"
 
@@ -401,7 +401,7 @@ def test_team_page_and_knowledge_api(client):  # noqa: F811
 
 def _propose(office: Office, c: TestClient, *, ticket_key: str | None = None) -> tuple[str, str | None]:
     """The AI proposes ITEMS from a ticket session (ticket_key) or from its DM; returns (card id, DM id)."""
-    from mimions.tools.proposal_tools import propose_tickets
+    from minions.tools.proposal_tools import propose_tickets
 
     from .test_propose_tickets import ITEMS, ctx_for
 
@@ -486,7 +486,7 @@ def test_ac13_board_backlog_and_start(office_client) -> None:
 
 
 def _code_project(office: Office, c: TestClient, tmp_path: Path, name: str = "Leave") -> str:
-    from mimions.domain.work import ProjectAccess
+    from minions.domain.work import ProjectAccess
 
     async def make() -> str:  # "Chạy từng ticket một" is off by default since AO-47: these tests are about it on
         project = await office.projects.create(name, path=str(tmp_path / name.lower()), access=ProjectAccess.WORKTREE)
@@ -501,7 +501,7 @@ def _task(c: TestClient, project_id: str, title: str) -> dict:
 
 @pytest.mark.parametrize("path", ["tasks", "backlog/start"])
 def test_ac1_tasks_and_stage_start_queue(office_client, tmp_path: Path, path: str) -> None:
-    from mimions.domain.work import TicketStatus
+    from minions.domain.work import TicketStatus
 
     office, c = office_client
     login(c)
@@ -585,8 +585,8 @@ def test_ac12_team_js_switch_and_waiting_label() -> None:
 
 def test_ac15_pane_shows_the_failure_kind_of_the_last_run(office_client) -> None:
     """SI-38 AC-15: the ticket API returns the kind of a failed run, and the pane shows its label and guidance."""
-    from mimions.domain.run import Run, RunKind, RunStatus
-    from mimions.engine.failures import FailureKind, run_error
+    from minions.domain.run import Run, RunKind, RunStatus
+    from minions.engine.failures import FailureKind, run_error
 
     office, c = office_client
     login(c)
@@ -621,8 +621,8 @@ def _gate(office: Office, c: TestClient, title: str) -> tuple[str, str]:
 
     async def open_card() -> str:
         ticket = await office.tickets.get(key)
-        await office.tickets.put_document(ticket.id, "requirements", "AC-1: Given a When b Then c", author="Mimions", base_revision=None)
-        await office.tickets.put_document(ticket.id, "dossier", "# Dossier", author="Mimions", base_revision=None)
+        await office.tickets.put_document(ticket.id, "requirements", "AC-1: Given a When b Then c", author="Minions", base_revision=None)
+        await office.tickets.put_document(ticket.id, "dossier", "# Dossier", author="Minions", base_revision=None)
         stage = await office.stages.stage_def(ticket)
         return (await office.stages._open_gate(ticket, stage, "requirement", "xong", [], run_id=None)).id
 
@@ -633,7 +633,7 @@ def test_the_name_this_browser_set_is_who_approved(office_client) -> None:
     office, c = office_client
     login(c)
     key, card = _gate(office, c, "Hoàn tiền VIP")
-    named = {**HEADERS, "X-Mimions-Name": "L%C3%A2n%20Tr%E1%BA%A7n"}  # "Lân Trần", URL-encoded as the page sends it
+    named = {**HEADERS, "X-Minions-Name": "L%C3%A2n%20Tr%E1%BA%A7n"}  # "Lân Trần", URL-encoded as the page sends it
     assert c.get(f"/api/tickets/{key}/stage", headers=named).json()["cards"][card] == {"may_answer": True, "approved": False}
     assert c.post(f"/api/interactions/{card}/answer", json={"approved": True}, headers=named).status_code == 200
     item = c.portal.call(office.interactions.get, card)
@@ -690,9 +690,9 @@ def test_ao15_board_orders_queue_with_positions(office_client, tmp_path: Path) -
 def test_ao15_board_status_of_each_kind(office_client, tmp_path: Path) -> None:
     """AC-2 (TC-7/8): on the board a running ticket is working, a card needs_you, a ticket in line in_line,
     a real dependency blocked and a failed last run failed; only the last two get the red dot."""
-    from mimions.domain.ids import new_id
-    from mimions.domain.run import Run, RunKind, RunStatus
-    from mimions.domain.work import InteractionKind
+    from minions.domain.ids import new_id
+    from minions.domain.run import Run, RunKind, RunStatus
+    from minions.domain.work import InteractionKind
 
     office, c = office_client
     login(c)
@@ -799,12 +799,12 @@ def test_ao15_pane_front_button_condition() -> None:
 
 def _ticket_without_stages(office: Office, c: TestClient, *, ask: bool) -> str:
     """A ticket that never started a workflow (stage NULL), in review, with a pending question when `ask`."""
-    from mimions.domain.work import InteractionKind, TicketStatus
+    from minions.domain.work import InteractionKind, TicketStatus
 
     async def prepare() -> str:
         ticket = await office.tickets.create("Kích job CI rồi chờ", status=TicketStatus.IN_REVIEW)
         if ask:
-            await office.interactions.create(InteractionKind.QUESTION, {"question": "Chờ tối đa bao lâu?", "asked_by": "Mimions"}, ticket_id=ticket.id)
+            await office.interactions.create(InteractionKind.QUESTION, {"question": "Chờ tối đa bao lâu?", "asked_by": "Minions"}, ticket_id=ticket.id)
         return ticket.key
 
     return c.portal.call(prepare)
@@ -823,7 +823,7 @@ def test_ao52_ac1_ticket_without_stages_with_a_question_needs_the_viewer(office_
 
 def test_ao52_ac1_ticket_without_stages_and_no_card_stays_off_the_board(office_client) -> None:
     """In review without a card it waits for a person, so it is listed now (AO-92 BR-1): a todo ticket stays off."""
-    from mimions.domain.work import TicketStatus
+    from minions.domain.work import TicketStatus
 
     office, c = office_client
     login(c)

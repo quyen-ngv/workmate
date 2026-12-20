@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from mimions.domain.work import Ticket, branch_name
-from mimions.engine import workspace
+from minions.domain.work import Ticket, branch_name
+from minions.engine import workspace
 
 
 def test_ac3_branch_name_of_a_vietnamese_title_is_plain_ascii_cut_to_24() -> None:

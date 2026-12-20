@@ -20,12 +20,12 @@ from typing import Any
 
 import pytest
 
-from mimions.runtimes.base import TurnResult, TurnSpec
-from mimions.runtimes.claude_sdk import ClaudeSdkRuntime
-from mimions.runtimes.session_store import DbSessionStore
-from mimions.security.redact import Redactor
-from mimions.services.claude_login import ClaudeLogin
-from mimions.store import Database
+from minions.runtimes.base import TurnResult, TurnSpec
+from minions.runtimes.claude_sdk import ClaudeSdkRuntime
+from minions.runtimes.session_store import DbSessionStore
+from minions.security.redact import Redactor
+from minions.services.claude_login import ClaudeLogin
+from minions.store import Database
 
 from .seed import seed_db
 from .test_claude_private_sources_cli import BUNDLED_CLI, MODEL, _AllowGate
@@ -117,7 +117,7 @@ class _Office:
             events.append((kind, data))
 
         spec = TurnSpec(
-            run_id="run_ao98", prompt=prompt, cwd=self.project, system_prompt="Bạn là Mimions", model=MODEL, tools=["Bash"],
+            run_id="run_ao98", prompt=prompt, cwd=self.project, system_prompt="Bạn là Minions", model=MODEL, tools=["Bash"],
             coding_preset=True, resume_session_id=resume, env={**self.env(), **(env or {})},
         )
         runtime = ClaudeSdkRuntime(session_store=self.store, login_env=self.login.env)

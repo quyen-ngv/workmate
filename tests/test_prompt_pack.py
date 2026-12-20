@@ -6,12 +6,12 @@ import re
 
 import pytest
 
-from mimions.domain.directives import Directive
-from mimions.domain.org import Actor
-from mimions.domain.run import WakeRequest, WakeSource
-from mimions.domain.stage import StageRun, default_templates
-from mimions.domain.work import Ticket
-from mimions.engine import prompt_pack
+from minions.domain.directives import Directive
+from minions.domain.org import Actor
+from minions.domain.run import WakeRequest, WakeSource
+from minions.domain.stage import StageRun, default_templates
+from minions.domain.work import Ticket
+from minions.engine import prompt_pack
 
 OLD = "run the project's build/test/lint"
 NO_RERUN = "Do not run the test suite again"
@@ -23,7 +23,7 @@ def _prompt(template_name: str, office_runs_tests: bool, stage_id: str = "build"
     stage = template.stage(stage_id)
     assert stage is not None
     return prompt_pack.build(
-        actor=Actor(id="copilot", position_id="ai-engineer", name="Mimions"),
+        actor=Actor(id="copilot", position_id="ai-engineer", name="Minions"),
         ticket=Ticket(id=1, key="SI-3", title="t"),
         template=template,
         stage=stage,
@@ -184,7 +184,7 @@ def _ao18(stage_id: str = "build", *, resumed: bool = False, directives: list[Di
     stage = template.stage(stage_id)
     assert stage is not None
     return prompt_pack.build(
-        actor=Actor(id="copilot", position_id="ai-engineer", name="Mimions"),
+        actor=Actor(id="copilot", position_id="ai-engineer", name="Minions"),
         ticket=Ticket(id=1, key="AO-18", title="t", description="owner/lead/dev"),
         template=template,
         stage=stage,
@@ -287,7 +287,7 @@ def _ao77(
     stage = template.stage(stage_id)
     assert stage is not None
     return prompt_pack.build(
-        actor=Actor(id="copilot", position_id="ai-engineer", name="Mimions"),
+        actor=Actor(id="copilot", position_id="ai-engineer", name="Minions"),
         ticket=ticket,
         template=template,
         stage=stage,

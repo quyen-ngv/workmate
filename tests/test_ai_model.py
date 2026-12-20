@@ -7,11 +7,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.run import TurnResult, TurnStatus, Usage
-from mimions.engine.activity import ActivityTracker
-from mimions.runtimes.claude_sdk import _to_turn_result
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.run import TurnResult, TurnStatus, Usage
+from minions.engine.activity import ActivityTracker
+from minions.runtimes.claude_sdk import _to_turn_result
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import install_positions, person, seed_db

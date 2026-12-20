@@ -10,12 +10,12 @@ from pathlib import Path
 import httpx
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.run import TurnResult, TurnStatus, Usage
-from mimions.runtimes.openai_compat import OpenAICompatRuntime
-from mimions.runtimes.router import RuntimeRouter
-from mimions.runtimes.session_store import DbSessionStore
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.run import TurnResult, TurnStatus, Usage
+from minions.runtimes.openai_compat import OpenAICompatRuntime
+from minions.runtimes.router import RuntimeRouter
+from minions.runtimes.session_store import DbSessionStore
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import seed_db

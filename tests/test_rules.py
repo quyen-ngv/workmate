@@ -7,12 +7,12 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.run import TurnResult, TurnStatus
-from mimions.domain.work import ProjectAccess
-from mimions.runtimes.base import GateDecision
-from mimions.services.rules import gate_rules_hit, policy_denial
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.run import TurnResult, TurnStatus
+from minions.domain.work import ProjectAccess
+from minions.runtimes.base import GateDecision
+from minions.services.rules import gate_rules_hit, policy_denial
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import person, seed_db
@@ -79,7 +79,7 @@ async def test_narrow_scope_wins_and_ai_proposals_are_drafts(office: Office, set
     team_rule = await office.rules.propose(title="Test framework", body="JUnit 5", kind="guideline", scope=f"team:{a.id}", by="user", activate=True)
     compiled = await office.rules.compile(ticket=await ticket_in(office, a.id), project=None, stage="build")
     assert [r.id for r in compiled.guidelines] == [team_rule.id]
-    ai = await office.rules.propose(title="Log JSON", body="log có traceId", kind="guideline", scope="global", by="Mimions", activate=True, ai=True)
+    ai = await office.rules.propose(title="Log JSON", body="log có traceId", kind="guideline", scope="global", by="Minions", activate=True, ai=True)
     assert ai.status.value == "draft"
     assert [r.id for r in await office.rules.search("traceId", active_only=False)] == [ai.id]
 
@@ -160,8 +160,8 @@ async def test_repo_conventions_import_and_gate_rules(office: Office, setup, tmp
 
 
 def test_chains_of_allowed_commands_need_no_approval(tmp_path) -> None:
-    from mimions.domain.org import Position, PositionPolicy
-    from mimions.security.policy import Decision, PolicyEngine, ToolCallContext
+    from minions.domain.org import Position, PositionPolicy
+    from minions.security.policy import Decision, PolicyEngine, ToolCallContext
 
     position = Position(id="p", name="engineer", title="E", policy=PositionPolicy(bash_allow=["git add *", "git commit *", "py -m pytest*", "tail *"]))
     ctx = ToolCallContext(position=position, workspace=tmp_path)
@@ -174,7 +174,7 @@ def test_chains_of_allowed_commands_need_no_approval(tmp_path) -> None:
 
 
 def test_a_long_rule_is_never_cut_silently() -> None:
-    from mimions.domain.rules import CompiledRules, Rule, RuleKind
+    from minions.domain.rules import CompiledRules, Rule, RuleKind
 
     repo = Rule(id="R-1", title="Quy ước repo: CLAUDE.md", kind=RuleKind.GUIDELINE, body="x" * 3000, source="file:CLAUDE.md")
     team = Rule(id="R-2", title="Viết test", kind=RuleKind.GUIDELINE, body="y" * 3000)

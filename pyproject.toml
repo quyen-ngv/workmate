@@ -1,7 +1,7 @@
 [project]
-name = "mimions"
+name = "minions"
 version = "0.1.0"
-description = "Mimions: one AI engineer working with your team through tickets, stages and approval gates (web + Telegram)."
+description = "Minions: one AI engineer working with your team through tickets, stages and approval gates (web + Telegram)."
 readme = "README.md"
 authors = [
     { name = "lux", email = "luxofons@gmail.com" }
@@ -21,7 +21,8 @@ dependencies = [
 ]
 
 [project.scripts]
-mimions = "mimions.__main__:main"
+minions = "minions.__main__:main"
+mimions = "minions.__main__:main"  # the old name, kept so existing scripts and shortcuts keep working
 
 [project.optional-dependencies]
 ui = [
@@ -68,7 +69,7 @@ tmp_path_retention_policy = "failed"
 
 [tool.coverage.run]
 # Only when asked (`--cov`, see README "Coverage"); xdist workers' data is combined by pytest-cov.
-source = ["mimions"]
+source = ["minions"]
 
 [tool.ruff]
 line-length = 200

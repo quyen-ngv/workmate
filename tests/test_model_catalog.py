@@ -11,9 +11,9 @@ from typing import Any
 import httpx
 import pytest
 
-from mimions.app import Office
-from mimions.ports.connection import ConnectionSpec
-from mimions.services.model_catalog import MAX_BYTES, SOURCE_URL
+from minions.app import Office
+from minions.ports.connection import ConnectionSpec
+from minions.services.model_catalog import MAX_BYTES, SOURCE_URL
 
 from .test_providers import CLOUD, TEST_KEY, FakeApi, api, claude, client, office  # noqa: F401
 

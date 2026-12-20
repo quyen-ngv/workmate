@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from mimions.domain import ci
+from minions.domain import ci
 
 
 @pytest.mark.parametrize(

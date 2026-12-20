@@ -8,11 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.run import TurnResult, TurnStatus
-from mimions.domain.work import ProjectAccess
-from mimions.services.knowledge import KbError
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.run import TurnResult, TurnStatus
+from minions.domain.work import ProjectAccess
+from minions.services.knowledge import KbError
 
 from .fake_adapters import FakeWiki, connect, install, uninstall
 from .fakes import FakeRuntime, TurnCtx
@@ -39,13 +39,13 @@ async def office(tmp_path, runtime) -> AsyncIterator[Office]:
 async def test_items_dedupe_search_and_verification(office: Office) -> None:
     team = await office.teams.create_team("Billing")
     with pytest.raises(KbError):
-        await office.knowledge.note(kind="code_note", title="Làm tròn", content="ở RoundingUtil", by="Mimions", team_id=team.id)
-    a = await office.knowledge.note(kind="fact", title="Hạn hoàn tiền", content="30 ngày", by="Mimions", team_id=team.id)
+        await office.knowledge.note(kind="code_note", title="Làm tròn", content="ở RoundingUtil", by="Minions", team_id=team.id)
+    a = await office.knowledge.note(kind="fact", title="Hạn hoàn tiền", content="30 ngày", by="Minions", team_id=team.id)
     await office.knowledge.set_status(a.id, "verified", by="Lan")
-    b = await office.knowledge.note(kind="fact", title="hạn hoàn tiền", content="VIP 60 ngày", by="Mimions", team_id=team.id)
+    b = await office.knowledge.note(kind="fact", title="hạn hoàn tiền", content="VIP 60 ngày", by="Minions", team_id=team.id)
     assert b.id == a.id and b.status == "draft" and b.content == "VIP 60 ngày"  # a changed fact needs confirming again
     contract = await office.knowledge.note(
-        kind="contract", title="payments-api POST /v1/refunds", content="Tạo lệnh hoàn", by="Mimions", team_id=team.id,
+        kind="contract", title="payments-api POST /v1/refunds", content="Tạo lệnh hoàn", by="Minions", team_id=team.id,
         data={"spec": {"where": "repo:payments/openapi.yaml"}, "auth": {"kind": "api_key", "source": "secret:payments"}, "quirks": ["idempotency-key bắt buộc"]},
     )
     other = await office.teams.create_team("Search")
@@ -66,9 +66,9 @@ async def test_code_notes_go_stale_after_a_merge_and_the_team_publishes_to_confl
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
     subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"], check=True)
     project = await office.projects.create("svc", path=str(repo), access=ProjectAccess.WORKTREE)
-    note = await office.knowledge.note(kind="code_note", title="Làm tròn tiền", content="rounding.py dùng round()", by="Mimions", team_id=team.id, anchor={"path": "rounding.py"})
+    note = await office.knowledge.note(kind="code_note", title="Làm tròn tiền", content="rounding.py dùng round()", by="Minions", team_id=team.id, anchor={"path": "rounding.py"})
     await office.knowledge.set_status(note.id, "verified", by="Minh")
-    untouched = await office.knowledge.note(kind="code_note", title="Xuất hoá đơn", content="invoice.py", by="Mimions", team_id=team.id, anchor={"path": "invoice.py"})
+    untouched = await office.knowledge.note(kind="code_note", title="Xuất hoá đơn", content="invoice.py", by="Minions", team_id=team.id, anchor={"path": "invoice.py"})
 
     ticket = await office.tickets.create("Sửa làm tròn", description="x", project_id=project.id)
     await office.db.execute("UPDATE tickets SET team_id = ?, stage = 'pr', stage_template = 'code', pr_url = 'https://bitbucket.org/a/b/pull-requests/1' WHERE id = ?", (team.id, ticket.id))
@@ -116,8 +116,8 @@ async def test_publish_goes_through_a_wiki_connection_that_may_write(office: Off
     other = await office.teams.create_team("Ledger")
     ticket = await office.tickets.create("Hoàn tiền", description="x")
     await office.db.execute("UPDATE tickets SET team_id = ? WHERE id = ?", (team.id, ticket.id))
-    await office.tickets.put_document(ticket.id, "dossier", "# Dossier\n\nVIP 60 ngày", author="Mimions", base_revision=None)
-    caplog.set_level("INFO", logger="mimions.services.knowledge")
+    await office.tickets.put_document(ticket.id, "dossier", "# Dossier\n\nVIP 60 ngày", author="Minions", base_revision=None)
+    caplog.set_level("INFO", logger="minions.services.knowledge")
 
     assert await office.knowledge.publish(ticket.id) == [] and "chưa có kết nối wiki" in caplog.text, "nothing connected: skipped, with the reason"
     await connect(office, "fake_wiki")

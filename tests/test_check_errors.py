@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.work import ProjectAccess
-from mimions.services.check_errors import filter_log, render_failed
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.work import ProjectAccess
+from minions.services.check_errors import filter_log, render_failed
 
 from .fakes import FakeRuntime
 from .seed import seed_db

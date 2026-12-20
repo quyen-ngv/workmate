@@ -7,15 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from mimions.app import Office
-from mimions.domain.run import Run, RunKind
-from mimions.engine.activity import ActivityTracker
-from mimions.services.checks import CheckResult
+from minions.app import Office
+from minions.domain.run import Run, RunKind
+from minions.engine.activity import ActivityTracker
+from minions.services.checks import CheckResult
 
 from .seed import install_positions
 from .test_tests_catch_change import office, run_check, setup  # noqa: F401  (fixture)
 
-JS = Path(__file__).resolve().parents[1] / "src/mimions/web/static/team/team.js"
+JS = Path(__file__).resolve().parents[1] / "src/minions/web/static/team/team.js"
 
 
 def test_check_start_is_a_running_line_the_result_replaces() -> None:

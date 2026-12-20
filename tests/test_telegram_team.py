@@ -8,10 +8,10 @@ from typing import Any
 
 import pytest
 
-from mimions.app import Office
-from mimions.channels.telegram import TelegramBridge
-from mimions.config import Settings
-from mimions.domain.work import InteractionKind
+from minions.app import Office
+from minions.channels.telegram import TelegramBridge
+from minions.config import Settings
+from minions.domain.work import InteractionKind
 
 from .fakes import FakeRuntime
 from .seed import seed_db
@@ -76,7 +76,7 @@ async def test_anyone_in_the_group_answers_under_their_telegram_name(office: Off
     ticket = await office.tickets.create("Hoàn tiền", description="x")
     await office.db.execute("UPDATE tickets SET stage = 'understand', stage_template = 'code' WHERE id = ?", (ticket.id,))
     item = await office.interactions.create(
-        InteractionKind.QUESTION, {"question": "VIP?", "options": ["Có", "Không"], "recommended": "Có", "asked_by": "Mimions"}, ticket_id=ticket.id
+        InteractionKind.QUESTION, {"question": "VIP?", "options": ["Có", "Không"], "recommended": "Có", "asked_by": "Minions"}, ticket_id=ticket.id
     )
     await tg.handle_update(press(f"i:{item.id}:o0", STRANGER))  # never registered: their @username is their name
     resolved = await office.interactions.get(item.id)
@@ -90,8 +90,8 @@ async def test_a_gate_approved_on_telegram_keeps_the_display_name(office: Office
     await tg.handle_update(msg("/task research So sánh 3 cổng thanh toán", LAN))
     ticket = (await office.tickets.list(limit=1))[0]
     assert ticket.owner_user_id == "Lan", "who asked is their Telegram name"
-    await office.tickets.put_document(ticket.id, "requirements", "AC-1: Given a When b Then c", author="Mimions", base_revision=None)
-    await office.tickets.put_document(ticket.id, "dossier", "# Dossier", author="Mimions", base_revision=None)
+    await office.tickets.put_document(ticket.id, "requirements", "AC-1: Given a When b Then c", author="Minions", base_revision=None)
+    await office.tickets.put_document(ticket.id, "dossier", "# Dossier", author="Minions", base_revision=None)
     stage = await office.stages.stage_def(await office.tickets.get(ticket.id))
     gate = await office.stages._open_gate(await office.tickets.get(ticket.id), stage, "requirement", "xong", [], run_id=None)
 
@@ -120,8 +120,8 @@ async def test_task_command_opens_a_ticket_topic_and_gate_reply_sends_it_back(of
     assert any("Giai đoạn" in p["text"] and ticket.key in p["text"] for p in bot.sent())
 
     # a gate card; a plain reply is a remark on the ticket, "trả lại: …" sends the stage back with the note
-    await office.tickets.put_document(ticket.id, "requirements", "AC-1: Given a When b Then c", author="Mimions", base_revision=None)
-    await office.tickets.put_document(ticket.id, "dossier", "# Dossier", author="Mimions", base_revision=None)
+    await office.tickets.put_document(ticket.id, "requirements", "AC-1: Given a When b Then c", author="Minions", base_revision=None)
+    await office.tickets.put_document(ticket.id, "dossier", "# Dossier", author="Minions", base_revision=None)
     stage = await office.stages.stage_def(await office.tickets.get(ticket.id))
     gate = await office.stages._open_gate(await office.tickets.get(ticket.id), stage, "requirement", "xong", [], run_id=None)
     card = None
@@ -153,8 +153,8 @@ async def test_reject_button_asks_for_the_reason_first(office: Office, bot: Fake
     await tg.handle_update(msg("/task research So sánh 3 cổng thanh toán", LAN))
     ticket = (await office.tickets.list(limit=1))[0]
     thread = await tg.topic_for(ticket.origin_conversation_id)
-    await office.tickets.put_document(ticket.id, "requirements", "AC-1: Given a When b Then c", author="Mimions", base_revision=None)
-    await office.tickets.put_document(ticket.id, "dossier", "# Dossier", author="Mimions", base_revision=None)
+    await office.tickets.put_document(ticket.id, "requirements", "AC-1: Given a When b Then c", author="Minions", base_revision=None)
+    await office.tickets.put_document(ticket.id, "dossier", "# Dossier", author="Minions", base_revision=None)
     stage = await office.stages.stage_def(await office.tickets.get(ticket.id))
     gate = await office.stages._open_gate(await office.tickets.get(ticket.id), stage, "requirement", "xong", [], run_id=None)
 

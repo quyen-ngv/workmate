@@ -15,11 +15,11 @@ from typing import Any, ClassVar
 
 from pydantic import BaseModel
 
-from mimions.adapters import registry
-from mimions.app import Office
-from mimions.ports.code import CiCheck, PrComment, PullRequest, RepoRef, WebhookEvent
-from mimions.ports.connection import Capability, ConnectionSpec, ConnectorError, Health
-from mimions.ports.docs import Issue, Page, PageRef
+from minions.adapters import registry
+from minions.app import Office
+from minions.ports.code import CiCheck, PrComment, PullRequest, RepoRef, WebhookEvent
+from minions.ports.connection import Capability, ConnectionSpec, ConnectorError, Health
+from minions.ports.docs import Issue, Page, PageRef
 
 
 class Config(BaseModel):

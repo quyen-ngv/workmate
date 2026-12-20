@@ -11,11 +11,11 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.work import Ticket
-from mimions.services.models import reviewer_model
-from mimions.web.server import create_app
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.work import Ticket
+from minions.services.models import reviewer_model
+from minions.web.server import create_app
 
 from .fakes import FakeRuntime
 from .seed import install_positions, seed_db

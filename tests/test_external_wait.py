@@ -15,15 +15,15 @@ from typing import Any
 import httpx
 import pytest
 
-from mimions.adapters import registry
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.errors import Conflict
-from mimions.domain.work import InteractionKind, TicketStatus
-from mimions.ports.connection import ConnectionSpec
-from mimions.services import external_checks
-from mimions.services.checks import ProfileError, check_profile
-from mimions.services.external_wait import ExternalWaitWatcher
+from minions.adapters import registry
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.errors import Conflict
+from minions.domain.work import InteractionKind, TicketStatus
+from minions.ports.connection import ConnectionSpec
+from minions.services import external_checks
+from minions.services.checks import ProfileError, check_profile
+from minions.services.external_wait import ExternalWaitWatcher
 
 from .fakes import FakeRuntime
 from .seed import IDENT, git, seed_db

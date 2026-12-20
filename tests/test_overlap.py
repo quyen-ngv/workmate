@@ -7,19 +7,19 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.ids import utcnow
-from mimions.domain.stage import StageDef, StageTemplate
-from mimions.domain.work import ProjectAccess
-from mimions.engine import overlap
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.ids import utcnow
+from minions.domain.stage import StageDef, StageTemplate
+from minions.domain.work import ProjectAccess
+from minions.engine import overlap
 
 from .fakes import FakeRuntime
 from .seed import install_positions, seed_db
 
-PLAN_A = "## File\n| src/mimions/services/codeintel.py | ensure |\n| tests/test_codeintel.py | test |"
-PLAN_B = "Sửa `services/codeintel.py:132` và src/mimions/web/team_api.py"
-PLAN_C = "Chỉ sửa src/mimions/web/static/team/team.js"
+PLAN_A = "## File\n| src/minions/services/codeintel.py | ensure |\n| tests/test_codeintel.py | test |"
+PLAN_B = "Sửa `services/codeintel.py:132` và src/minions/web/team_api.py"
+PLAN_C = "Chỉ sửa src/minions/web/static/team/team.js"
 
 
 @pytest.fixture
@@ -39,13 +39,13 @@ async def office(tmp_path, runtime) -> AsyncIterator[Office]:
 
 
 def test_plan_paths_keep_relative_files_and_drop_line_numbers() -> None:
-    assert overlap.plan_paths(PLAN_B) == {"services/codeintel.py", "src/mimions/web/team_api.py"}
-    assert overlap.plan_paths("đọc ~/.mimions/index.db và https://x.io/a.py") == set()
+    assert overlap.plan_paths(PLAN_B) == {"services/codeintel.py", "src/minions/web/team_api.py"}
+    assert overlap.plan_paths("đọc ~/.minions/index.db và https://x.io/a.py") == set()
 
 
 def test_a_partial_path_matches_the_full_one() -> None:
     a = overlap.plan_paths(PLAN_A)
-    assert overlap.shared(a, overlap.plan_paths(PLAN_B)) == ["src/mimions/services/codeintel.py"]
+    assert overlap.shared(a, overlap.plan_paths(PLAN_B)) == ["src/minions/services/codeintel.py"]
     assert overlap.shared(a, overlap.plan_paths(PLAN_C)) == []
 
 
@@ -70,7 +70,7 @@ async def _ticket(office: Office, actor_id: str, title: str, stage: str, plan: s
 async def test_builds_on_the_same_file_wait_others_run_in_parallel(office: Office, runtime: FakeRuntime) -> None:
     runtime.hold = asyncio.Event()
     pos = await office.org.find_position("writer")
-    ai = await office.org.hire(pos.id, "Mimions")
+    ai = await office.org.hire(pos.id, "Minions")
     shop = await office.projects.create("Shop", path=None, access=ProjectAccess.READ_ONLY)
     a = await _ticket(office, ai.id, "A", "build", PLAN_A, shop.id)
     b = await _ticket(office, ai.id, "B", "build", PLAN_B, shop.id)  # same codeintel.py as A
@@ -82,7 +82,7 @@ async def test_builds_on_the_same_file_wait_others_run_in_parallel(office: Offic
     running = {int(s.split(":")[1]) for (_, s) in office.scheduler._busy}
     assert running == {a, c, d}
     key_a = (await office.tickets.get(a)).key
-    assert office.scheduler.waiting[b] == (key_a, f"chờ {key_a} vì cùng sửa một đoạn code trong src/mimions/services/codeintel.py")
+    assert office.scheduler.waiting[b] == (key_a, f"chờ {key_a} vì cùng sửa một đoạn code trong src/minions/services/codeintel.py")
     status = await office.stages.status(b)
     assert status["status"] == "queued" and status["waiting_for"] == key_a and "cùng sửa" in status["status_label"]
 
@@ -94,7 +94,7 @@ async def test_builds_on_the_same_file_wait_others_run_in_parallel(office: Offic
 async def test_ac1_builds_on_the_same_file_in_two_projects_run_in_parallel(office: Office, runtime: FakeRuntime) -> None:
     runtime.hold = asyncio.Event()
     pos = await office.org.find_position("writer")
-    ai = await office.org.hire(pos.id, "Mimions")
+    ai = await office.org.hire(pos.id, "Minions")
     shop = await office.projects.create("Shop", path=None, access=ProjectAccess.READ_ONLY)
     billing = await office.projects.create("Billing", path=None, access=ProjectAccess.READ_ONLY)
     await _ticket(office, ai.id, "A", "build", PLAN_A, shop.id)
@@ -110,7 +110,7 @@ async def test_ac1_builds_on_the_same_file_in_two_projects_run_in_parallel(offic
 async def test_ac3_a_ticket_without_a_project_neither_waits_nor_holds_others(office: Office, runtime: FakeRuntime) -> None:
     runtime.hold = asyncio.Event()
     pos = await office.org.find_position("writer")
-    ai = await office.org.hire(pos.id, "Mimions")
+    ai = await office.org.hire(pos.id, "Minions")
     shop = await office.projects.create("Shop", path=None, access=ProjectAccess.READ_ONLY)
     loose = await _ticket(office, ai.id, "A", "build", PLAN_A, None)
     b = await _ticket(office, ai.id, "B", "build", PLAN_B, shop.id)

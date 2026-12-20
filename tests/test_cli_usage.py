@@ -10,14 +10,14 @@ from pathlib import Path
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.cli_agents import PROFILES
-from mimions.domain.run import Run, Usage
-from mimions.domain.usage import cost_text, usage_text
-from mimions.runtimes.acp import AcpRuntime
-from mimions.runtimes.router import RuntimeRouter
-from mimions.services import pricing
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.cli_agents import PROFILES
+from minions.domain.run import Run, Usage
+from minions.domain.usage import cost_text, usage_text
+from minions.runtimes.acp import AcpRuntime
+from minions.runtimes.router import RuntimeRouter
+from minions.services import pricing
 
 from .fakes import FakeRuntime
 from .seed import seed_db

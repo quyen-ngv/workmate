@@ -19,26 +19,26 @@ import httpx
 import psutil
 import pytest
 
-from mimions import proctree
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.run import RateLimit, RunStatus, TurnResult, TurnStatus, Usage
-from mimions.engine import executor as executor_module
-from mimions.engine import failures
-from mimions.engine.clock import AwakeClock
-from mimions.engine.command_guard import CommandGuard, command_limit
-from mimions.engine.failures import FailureKind, classify
-from mimions.engine.watchdog import Watchdog
-from mimions.runtimes.base import GateDecision, GateResult, TurnSpec
-from mimions.runtimes.claude_sdk import ClaudeSdkRuntime, _error_text
-from mimions.runtimes.kiro_acp import _Turn
+from minions import proctree
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.run import RateLimit, RunStatus, TurnResult, TurnStatus, Usage
+from minions.engine import executor as executor_module
+from minions.engine import failures
+from minions.engine.clock import AwakeClock
+from minions.engine.command_guard import CommandGuard, command_limit
+from minions.engine.failures import FailureKind, classify
+from minions.engine.watchdog import Watchdog
+from minions.runtimes.base import GateDecision, GateResult, TurnSpec
+from minions.runtimes.claude_sdk import ClaudeSdkRuntime, _error_text
+from minions.runtimes.kiro_acp import _Turn
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import seed_db
 
 CERT = "API Error: Unable to connect to API: Self-signed certificate detected"
 INIT_TIMEOUT = "Exception: Control request timeout: initialize"
-SRC = Path(__file__).resolve().parents[1] / "src" / "mimions"
+SRC = Path(__file__).resolve().parents[1] / "src" / "minions"
 SLEEPER = [sys.executable, "-c", "import time; time.sleep(60)"]
 
 
@@ -331,9 +331,9 @@ def test_ac4_single_kill_tree() -> None:
             if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and ("kill_tree" in node.name or "kill_and_wait" in node.name):
                 defined.append(f"{path.relative_to(SRC).as_posix()}:{node.name}")
     assert defined == ["proctree.py:kill_tree"]
-    from mimions.engine import command_guard
-    from mimions.runtimes import kiro_acp
-    from mimions.services import automations, checks, merges, ui_preview
+    from minions.engine import command_guard
+    from minions.runtimes import kiro_acp
+    from minions.services import automations, checks, merges, ui_preview
 
     for module in (automations, checks, merges, ui_preview, kiro_acp, command_guard):
         assert module.kill_tree is proctree.kill_tree
@@ -409,7 +409,7 @@ async def test_ac5_running_command_not_stall() -> None:
 
 async def test_office_checks_in_stage_complete_are_not_a_stall() -> None:
     """AO-9 (19/12): stage_complete ran the full suite then the mutant suite (~16 min) and the run was stopped."""
-    from mimions.engine.watchdog import OFFICE_CHECKS_LIMIT_S
+    from minions.engine.watchdog import OFFICE_CHECKS_LIMIT_S
 
     clock = FakeClock()
     dog, seen = watchdog(900, clock)
@@ -713,7 +713,7 @@ async def test_ac14_error_kind_each_class(office: Office, runtime: FakeRuntime, 
     assert run.status == RunStatus.FAILED and run.error_kind == kind
     assert hint in await comments(office, ticket.id) and hint in (run.error or "")
     # what the web team pane receives (GET /api/tickets/{key}: detail.runs[])
-    from mimions.web.server import create_app
+    from minions.web.server import create_app
 
     app = create_app(office, "t" * 40)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost:8765") as client:
@@ -731,7 +731,7 @@ def test_ac14_command_line_too_long_is_a_start_failure() -> None:
     except FileNotFoundError as exc:
         text = _error_text(exc)
     assert "Claude Code not found" in text and "WinError 206" in text
-    from mimions.engine.failures import hint
+    from minions.engine.failures import hint
 
     assert classify(text, progressed=False) == FailureKind.RUNTIME_START
     assert "quá dài (WinError 206), không phải thiếu Claude" in hint("runtime_start", "Claude", 3, text)
@@ -771,7 +771,7 @@ def powershell(command: str) -> list[str]:
 async def test_ac1_pid_file_of_a_process_outside_the_runtime_not_killed(tmp_path, monkeypatch) -> None:
     """A PID file is only trusted for a process the run's runtime started, after the command started."""
     groups: list[tuple] = []
-    monkeypatch.setattr("mimions.engine.command_guard.kill_msys_group", lambda *a: groups.append(a))
+    monkeypatch.setattr("minions.engine.command_guard.kill_msys_group", lambda *a: groups.append(a))
     runtime_proc = subprocess.Popen(SLEEPER)  # stands for claude.exe of this run
     foreign = subprocess.Popen(SLEEPER)  # a python of its own: not started by that runtime
     clock = FakeClock()

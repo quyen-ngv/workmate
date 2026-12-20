@@ -10,10 +10,10 @@ from typing import Any
 
 import pytest
 
-from mimions.runtimes.base import TurnSpec
-from mimions.runtimes.claude_sdk import ClaudeSdkRuntime, _sdk_tool, _TurnCtx
-from mimions.services.review import _ReadOnlyGate
-from mimions.tools.registry import ToolError
+from minions.runtimes.base import TurnSpec
+from minions.runtimes.claude_sdk import ClaudeSdkRuntime, _sdk_tool, _TurnCtx
+from minions.services.review import _ReadOnlyGate
+from minions.tools.registry import ToolError
 
 
 class Gate:
@@ -42,7 +42,7 @@ def _handler(bound: Bound, ctx: _TurnCtx | None = None) -> Any:
 async def test_ac9_a_tool_raising_any_error_answers_with_is_error_and_a_log(caplog: pytest.LogCaptureFixture) -> None:
     broken, fine = Bound("code_outline", RuntimeError("x")), Bound("repo_list", answer="cappybara")
     ctx = _TurnCtx(Gate(), None, {"code_outline": broken, "repo_list": fine})
-    with caplog.at_level(logging.ERROR, logger="mimions.runtimes.claude_sdk"):
+    with caplog.at_level(logging.ERROR, logger="minions.runtimes.claude_sdk"):
         out = await asyncio.wait_for(_handler(broken, ctx)({}), timeout=5)
     assert out["is_error"] is True
     assert out["content"][0]["text"].startswith("code_outline failed: RuntimeError:")

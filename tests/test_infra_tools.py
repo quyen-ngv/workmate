@@ -11,12 +11,12 @@ from pathlib import Path
 import httpx
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.errors import PolicyDenied
-from mimions.domain.run import TurnResult, TurnStatus
-from mimions.services.infra import check_read_only_sql
-from mimions.services.logs import cluster, error_groups, parse_line, template
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.errors import PolicyDenied
+from minions.domain.run import TurnResult, TurnStatus
+from minions.services.infra import check_read_only_sql
+from minions.services.logs import cluster, error_groups, parse_line, template
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import person, seed_db
@@ -64,7 +64,7 @@ async def test_tools_need_a_grant_and_answer_read_only(office: Office, runtime: 
     with sqlite3.connect(db) as conn:
         conn.execute("CREATE TABLE orders (id INTEGER, status TEXT, email TEXT)")
         conn.executemany("INSERT INTO orders VALUES (?, ?, ?)", [(i, "ACKED" if i % 2 else "NEW", f"u{i}@x.vn") for i in range(300)])
-    from mimions.services.access import save_secret
+    from minions.services.access import save_secret
 
     save_secret(office.settings.data_dir, "orders-db", {"dsn": {"read": f"sqlite:///{db.as_posix()}"}})
     await office.access.add_resource("orders-db", "db", team_id=team.id, config={"secret": "orders-db", "mask_columns": ["email"]})
@@ -97,7 +97,7 @@ async def test_tools_need_a_grant_and_answer_read_only(office: Office, runtime: 
     out: dict[str, str] = {}
 
     async def explore(ctx: TurnCtx) -> TurnResult:
-        from mimions.tools.registry import ToolError
+        from minions.tools.registry import ToolError
 
         with pytest.raises(ToolError, match="env_access"):
             await ctx.office("db_query", {"resource": "orders-db", "sql": "SELECT count(*) FROM orders"})
@@ -113,7 +113,7 @@ async def test_tools_need_a_grant_and_answer_read_only(office: Office, runtime: 
         out["schema"] = await ctx.office("db_schema", {"resource": "orders-db"})
         out["rows"] = await ctx.office("db_query", {"resource": "orders-db", "sql": "SELECT id, status, email FROM orders"})
         out["count"] = await ctx.office("db_query", {"resource": "orders-db", "sql": "SELECT status, count(*) AS n FROM orders GROUP BY status ORDER BY status"})
-        from mimions.tools.registry import ToolError
+        from minions.tools.registry import ToolError
 
         with pytest.raises(ToolError):
             await ctx.office("db_query", {"resource": "orders-db", "sql": "DELETE FROM orders"})

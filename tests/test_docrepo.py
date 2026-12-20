@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.docrepo import layout
-from mimions.docrepo.chunks import chunks
+from minions.app import Office
+from minions.config import Settings
+from minions.docrepo import layout
+from minions.docrepo.chunks import chunks
 
 from .seed import seed_db
 from .test_docflow import design, designed, put, runtime, setup  # noqa: F401  (fixtures)
@@ -79,7 +79,7 @@ async def test_the_office_writes_a_tree_of_epics_stories_and_documents_and_commi
     assert f"[{child.key} · {child.title}](stories/{story.name}/README.md)" in (epic_dir / "README.md").read_text(encoding="utf-8")
     assert f"[{epic.key} · {epic.title}](epics/{epic_dir.name}/README.md)" in (root / "README.md").read_text(encoding="utf-8")
     assert "Phụ thuộc: <ID>" in (root / "AGENTS.md").read_text(encoding="utf-8")
-    assert git(root, "status", "--porcelain") == "" and git(root, "log", "--format=%an") == "Mimions"
+    assert git(root, "status", "--porcelain") == "" and git(root, "log", "--format=%an") == "Minions"
 
     # nothing changed: nothing to commit
     assert (await office.docrepo.sync())["commits"] == []
@@ -88,7 +88,7 @@ async def test_the_office_writes_a_tree_of_epics_stories_and_documents_and_commi
     office.docrepo.touch(child.id)
     await office.docrepo.sync()
     assert "Từ 5 lên 10." in (story / "design.md").read_text(encoding="utf-8")
-    assert git(root, "log", "-1", "--format=%s") == f"{child.key} design bản 2 (Mimions)"
+    assert git(root, "log", "-1", "--format=%s") == f"{child.key} design bản 2 (Minions)"
 
 
 async def test_the_files_follow_the_office_events(office: Office, designed) -> None:
@@ -166,7 +166,7 @@ async def test_a_new_file_in_a_ticket_folder_is_a_new_document_and_the_library_i
 
 async def test_knowledge_items_are_files_and_an_edit_there_is_confirmed_knowledge(office: Office, designed) -> None:
     team, *_ = designed
-    item = await office.knowledge.note(kind="decision", title="Hạn mức là hằng số", content="Giữ trong code.", by="Mimions", team_id=team.id)
+    item = await office.knowledge.note(kind="decision", title="Hạn mức là hằng số", content="Giữ trong code.", by="Minions", team_id=team.id)
     office.docrepo.touch(kb_id=item.id)
     await office.docrepo.sync()
     path = office.docrepo.root / layout.kb_path("decision", item.id, item.title)
@@ -218,7 +218,7 @@ async def test_an_outside_edit_that_cannot_be_taken_in_now_is_kept_and_taken_in_
     real = office.tickets.put_document
 
     async def busy(*args, **kwargs):
-        from mimions.domain.errors import Conflict
+        from minions.domain.errors import Conflict
 
         raise Conflict("Document 'spec' is at revision 2, not 1")
 

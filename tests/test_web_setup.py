@@ -8,7 +8,7 @@ import httpx
 import pytest
 import yaml
 
-from mimions.web import team_api
+from minions.web import team_api
 
 from .seed import copy_repo, seed_db
 from .test_telegram import GROUP, FakeBot
@@ -27,7 +27,7 @@ def fake(request: httpx.Request) -> httpx.Response:
 @pytest.fixture(autouse=True)
 def no_machine_token(monkeypatch, tmp_path):
     """This machine's own Telegram token (env or a .env in the repo) must not leak into the test."""
-    from mimions.channels.telegram import ENV_KEYS
+    from minions.channels.telegram import ENV_KEYS
 
     for key in ENV_KEYS:
         monkeypatch.delenv(key, raising=False)
@@ -111,8 +111,8 @@ def test_launchers_exist():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    assert "mimions serve" in (root / "run.bat").read_text(encoding="ascii")
-    assert "mimions serve" in (root / "run.sh").read_text(encoding="ascii")
+    assert "minions serve" in (root / "run.bat").read_text(encoding="ascii")
+    assert "minions serve" in (root / "run.sh").read_text(encoding="ascii")
 
 
 def test_telegram_can_be_turned_off_and_env_tokens_are_flagged(client, tmp_path, mocked, monkeypatch):  # noqa: F811
@@ -134,10 +134,10 @@ def bound(tmp_path):
 
     from fastapi.testclient import TestClient
 
-    from mimions.app import Office
-    from mimions.channels.telegram import TelegramBridge
-    from mimions.config import Settings
-    from mimions.web.server import create_app
+    from minions.app import Office
+    from minions.channels.telegram import TelegramBridge
+    from minions.config import Settings
+    from minions.web.server import create_app
 
     from .fakes import FakeRuntime
     from .test_web import TOKEN

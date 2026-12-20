@@ -10,16 +10,16 @@ from pathlib import Path
 import pytest
 from fastapi import HTTPException
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.core import http as core_http
-from mimions.domain.stage import default_templates
-from mimions.domain.work import Project, split_command
-from mimions.engine.gate import _profile_commands
-from mimions.services import checks
-from mimions.services.checks import CheckContext, ProfileError, check_profile, project_env
-from mimions.services.docflow import pack_templates
-from mimions.web import team_api
+from minions.app import Office
+from minions.config import Settings
+from minions.core import http as core_http
+from minions.domain.stage import default_templates
+from minions.domain.work import Project, split_command
+from minions.engine.gate import _profile_commands
+from minions.services import checks
+from minions.services.checks import CheckContext, ProfileError, check_profile, project_env
+from minions.services.docflow import pack_templates
+from minions.web import team_api
 
 from .fakes import FakeRuntime
 from .seed import copy_repo, seed_db
@@ -63,11 +63,11 @@ async def test_proxy_mirror_and_tool_variables_reach_the_projects_commands(offic
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("http_proxy", "http://proxy.acme.test:3128")  # curl and pip read the lower-case name
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-not-for-the-build")
-    monkeypatch.setenv("MIMIONS_SECRET_THING", "nope")
+    monkeypatch.setenv("MINIONS_SECRET_THING", "nope")
     env = checks.test_env(office)
     assert {name: env.get(name) for name in kept} == kept
     assert env.get("http_proxy" if sys.platform != "win32" else "HTTP_PROXY") == "http://proxy.acme.test:3128"
-    assert "ANTHROPIC_API_KEY" not in env and "MIMIONS_SECRET_THING" not in env
+    assert "ANTHROPIC_API_KEY" not in env and "MINIONS_SECRET_THING" not in env
     assert env["CI"] == "1" and "PATH" in {k.upper() for k in env}
 
 

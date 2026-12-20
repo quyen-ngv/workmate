@@ -12,12 +12,12 @@ from typing import Any
 import httpx
 import pytest
 
-from mimions.app import Office
-from mimions.domain.cli_agents import COPILOT, GOOSE, KIMI_CLI, MISTRAL_VIBE, PROFILES, CliProfile
-from mimions.domain.run import TurnStatus
-from mimions.ports.connection import ConnectionSpec, ConnectorError
-from mimions.runtimes.acp import AcpRuntime
-from mimions.web.server import create_app
+from minions.app import Office
+from minions.domain.cli_agents import COPILOT, GOOSE, KIMI_CLI, MISTRAL_VIBE, PROFILES, CliProfile
+from minions.domain.run import TurnStatus
+from minions.ports.connection import ConnectionSpec, ConnectorError
+from minions.runtimes.acp import AcpRuntime
+from minions.web.server import create_app
 
 from .test_cli_preflight import Cli, bin_dir, cli, install, office, runtime  # noqa: F401
 from .test_cli_runtimes import AGENT, Gate, Sink, agent_log, gone_within, long_started, run, spec_for, wait_for, workspace  # noqa: F401

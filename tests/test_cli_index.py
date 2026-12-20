@@ -1,4 +1,4 @@
-"""`mimions index vacuum`: index.db gives the pages of deleted rows back to the disk, beside a running office (AO-13)."""
+"""`minions index vacuum`: index.db gives the pages of deleted rows back to the disk, beside a running office (AO-13)."""
 
 from __future__ import annotations
 
@@ -9,8 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from mimions.__main__ import build_parser, cmd_index
-from mimions.codeintel.store import IndexStore
+from minions.__main__ import build_parser, cmd_index
+from minions.codeintel.store import IndexStore
 
 
 def _office(home: Path) -> SimpleNamespace:

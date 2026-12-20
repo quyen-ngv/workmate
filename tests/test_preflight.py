@@ -13,12 +13,12 @@ from datetime import timedelta
 import httpx
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.run import RunStatus, TurnResult, TurnStatus, Usage
-from mimions.domain.work import Ticket, TicketStatus
-from mimions.engine.scheduler import Scheduler
-from mimions.services.preflight import Preflight
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.run import RunStatus, TurnResult, TurnStatus, Usage
+from minions.domain.work import Ticket, TicketStatus
+from minions.engine.scheduler import Scheduler
+from minions.services.preflight import Preflight
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import seed_db
@@ -101,7 +101,7 @@ async def signed_out_waiting(office: Office, cli: Cli) -> Ticket:
     return await start(office)
 
 
-async def chat_with_mimions(office: Office) -> None:
+async def chat_with_minions(office: Office) -> None:
     actor = await office.ensure_ai()
     conversation = await office.chat.dm(actor.id)
     await office.chat.post_user(conversation.id, "Hôm nay còn ticket nào chờ không?")
@@ -338,7 +338,7 @@ async def test_ac6_answer_kept_60s(office: Office, cli: Cli, later: int, checks:
 async def test_ac7_chat_runs_while_not_signed_in_without_check(office: Office, cli: Cli) -> None:
     cli.claude = SIGNED_OUT
 
-    await chat_with_mimions(office)
+    await chat_with_minions(office)
 
     assert len(await chat_runs(office)) == 1
     assert cli.asked == []
@@ -347,7 +347,7 @@ async def test_ac7_chat_runs_while_not_signed_in_without_check(office: Office, c
 async def test_ac7_chat_runs_while_api_unreachable_without_probe(office: Office, road: Road) -> None:
     road.up = ()
 
-    await chat_with_mimions(office)
+    await chat_with_minions(office)
 
     assert len(await chat_runs(office)) == 1
     assert road.asked == []
@@ -440,7 +440,7 @@ async def test_ac10_quota_97_percent_holds_ticket_run(office: Office, runtime: F
 async def test_ac10_quota_97_percent_chat_still_runs(office: Office) -> None:
     office.scheduler.observe_rate_limit(warning(0.97, 3600))
 
-    await chat_with_mimions(office)
+    await chat_with_minions(office)
 
     assert len(await chat_runs(office)) == 1
 

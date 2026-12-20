@@ -11,9 +11,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from mimions.services import test_scope
-from mimions.services.checks import command_list
-from mimions.tools.registry import ToolCtx
+from minions.services import test_scope
+from minions.services.checks import command_list
+from minions.tools.registry import ToolCtx
 
 REPO = Path(__file__).resolve().parents[1]
 FAKE_RUNNER = 'import sys, time\nfor name in sys.argv[1:]:\n    if "slow" in name:\n        time.sleep(30)\n    print("ran", name)\n'
@@ -87,8 +87,8 @@ def test_ac1_related_puts_a_test_file_the_branch_changed_before_the_importers(bi
 
 def test_ac1_related_for_the_real_checks_py_runs_at_most_15_files_and_lists_the_rest(monkeypatch) -> None:
     # the AO-58 case: 44 test files name "checks", 17 import services/checks.py
-    monkeypatch.setattr(test_scope, "_changed", lambda _ws, _main: ["src/mimions/services/checks.py"])
-    named, _central = test_scope.select(REPO, ["src/mimions/services/checks.py"], test_scope._git_lines(REPO, "ls-files") or [], True)
+    monkeypatch.setattr(test_scope, "_changed", lambda _ws, _main: ["src/minions/services/checks.py"])
+    named, _central = test_scope.select(REPO, ["src/minions/services/checks.py"], test_scope._git_lines(REPO, "ls-files") or [], True)
 
     chosen, dropped = test_scope.related(REPO, "main", test_scope.Plan([], "changed", "", named))
 
@@ -96,19 +96,19 @@ def test_ac1_related_for_the_real_checks_py_runs_at_most_15_files_and_lists_the_
 
 
 def test_ac1_related_for_the_real_checks_py_chooses_no_file_that_only_names_checks(monkeypatch) -> None:
-    monkeypatch.setattr(test_scope, "_changed", lambda _ws, _main: ["src/mimions/services/checks.py"])
-    named, _central = test_scope.select(REPO, ["src/mimions/services/checks.py"], test_scope._git_lines(REPO, "ls-files") or [], True)
+    monkeypatch.setattr(test_scope, "_changed", lambda _ws, _main: ["src/minions/services/checks.py"])
+    named, _central = test_scope.select(REPO, ["src/minions/services/checks.py"], test_scope._git_lines(REPO, "ls-files") or [], True)
 
     chosen, _dropped = test_scope.related(REPO, "main", test_scope.Plan([], "changed", "", named))
 
-    imports_checks = re.compile(r"mimions\.services\.checks\b|from mimions\.services import \(?[\w\s,]*\bchecks\b")
+    imports_checks = re.compile(r"minions\.services\.checks\b|from minions\.services import \(?[\w\s,]*\bchecks\b")
     assert [test for test in chosen if not imports_checks.search((REPO / test).read_text(encoding="utf-8"))] == []
 
 
 @pytest.mark.parametrize(
     ("path", "expected"),
     [
-        ("src/mimions/services/test_scope.py", False),
+        ("src/minions/services/test_scope.py", False),
         ("src/pkg/tests/test_pkg.py", True),
         ("src/web/page.test.ts", True),
         ("tests/test_billing.py", True),
@@ -142,7 +142,7 @@ def tool_ctx(repo: Path, full: list[str]) -> ToolCtx:
 
 
 async def test_ac3_test_related_over_its_time_cap_returns_the_finished_batch_and_the_files_not_run(tmp_path, monkeypatch) -> None:
-    from mimions.tools.stage_tools import test_related  # imported here: pytest would collect a test_* name at module level
+    from minions.tools.stage_tools import test_related  # imported here: pytest would collect a test_* name at module level
 
     monkeypatch.setattr(test_scope, "RELATED_BUDGET_S", 1.0)
     monkeypatch.setattr(test_scope, "RELATED_BATCH", 1)

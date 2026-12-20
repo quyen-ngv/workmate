@@ -27,7 +27,7 @@ Test tự động: `uv run pytest -q -p no:cacheprovider -n 0 tests/test_on_edit
 
 ## C. Trên giao diện (UI) — AC-10
 
-Điều kiện đầu: Mimions chạy, có một dự án.
+Điều kiện đầu: Minions chạy, có một dự án.
 
 1. Cài đặt → dự án: thấy trường "Lệnh sau mỗi lần sửa file" (cạnh "Lệnh lint") và "Chỉ chạy cho file (glob)".
 2. Nhập `uv run ruff check {file}` và glob `src/**/*.py, tests/**/*.py`, bấm Lưu.

@@ -8,8 +8,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from mimions.domain.run import TurnResult, TurnStatus, Usage
-from mimions.runtimes.base import EventSink, GateDecision, RuntimeCaps, ToolGate, TurnSpec
+from minions.domain.run import TurnResult, TurnStatus, Usage
+from minions.runtimes.base import EventSink, GateDecision, RuntimeCaps, ToolGate, TurnSpec
 
 
 @dataclass
@@ -89,7 +89,7 @@ async def _noop(_ctx: TurnCtx) -> None:
 
 
 def deferred(spec: TurnSpec, tool: str, args: dict[str, Any]) -> TurnResult:
-    from mimions.domain.run import DeferredTool
+    from minions.domain.run import DeferredTool
 
     return TurnResult(
         status=TurnStatus.DEFERRED, session_id=f"sess-{spec.run_id}", deferred=DeferredTool(tool_use_id="tu1", name=tool, input=args)

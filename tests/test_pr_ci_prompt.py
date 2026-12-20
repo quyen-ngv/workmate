@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from mimions.domain.org import Actor
-from mimions.domain.run import WakeRequest, WakeSource
-from mimions.domain.stage import StageRun, default_templates
-from mimions.domain.work import Ticket
-from mimions.engine import prompt_pack
+from minions.domain.org import Actor
+from minions.domain.run import WakeRequest, WakeSource
+from minions.domain.stage import StageRun, default_templates
+from minions.domain.work import Ticket
+from minions.engine import prompt_pack
 
 ERRORS = "- pytest: failed · 2 tests failed · https://ci.test/pytest\ntests/test_refund.py:42: AssertionError: 30 != 31"
 
@@ -16,7 +16,7 @@ def _turn(reason: dict[str, object]) -> str:
     stage = template.stage("pr")
     assert stage is not None
     return prompt_pack.build(
-        actor=Actor(id="copilot", position_id="ai-engineer", name="Mimions"),
+        actor=Actor(id="copilot", position_id="ai-engineer", name="Minions"),
         ticket=Ticket(id=1, key="AO-26", title="t"),
         template=template,
         stage=stage,

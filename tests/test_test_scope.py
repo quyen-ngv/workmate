@@ -10,8 +10,8 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from mimions.services import test_scope
-from mimions.services.checks import command_list
+from minions.services import test_scope
+from minions.services.checks import command_list
 
 from .test_web import HEADERS, client, login  # noqa: F401  (fixture re-export)
 
@@ -144,7 +144,7 @@ async def test_outside_git_the_whole_suite_runs(tmp_path) -> None:
 
 
 def test_names_a_test_would_use_for_a_file() -> None:
-    assert test_scope.names_of("src/mimions/engine/overlap.py") == ["overlap.py", "overlap"]
+    assert test_scope.names_of("src/minions/engine/overlap.py") == ["overlap.py", "overlap"]
     assert test_scope.names_of("src/pkg/billing/__init__.py") == ["__init__.py", "billing"]
     assert test_scope.names_of("src/app.py") == ["app.py"], "too common a word to search by"
     assert test_scope.runnable("tests/test_x.py") and test_scope.runnable("web/Page.test.tsx") and test_scope.runnable("src/FooTest.java")
@@ -186,14 +186,14 @@ async def test_a_file_most_tests_name_runs_the_whole_suite(repo) -> None:
 
 
 def test_an_entry_point_is_not_its_package() -> None:
-    assert test_scope.names_of("src/mimions/__main__.py") == ["__main__.py", "__main__"]
+    assert test_scope.names_of("src/minions/__main__.py") == ["__main__.py", "__main__"]
 
 
 async def test_test_commands_of_two_tickets_never_run_together(tmp_path) -> None:
     import asyncio
     import sys
 
-    from mimions.services.checks import CheckRunner
+    from minions.services.checks import CheckRunner
 
     runner = CheckRunner(office=None)  # type: ignore[arg-type]
     log = tmp_path / "log.txt"
@@ -217,7 +217,7 @@ class _Ticket:
 
 
 def test_a_ticket_follows_the_office_settings_until_it_chooses_for_itself() -> None:
-    from mimions.services.test_scope import check_off, scope_of
+    from minions.services.test_scope import check_off, scope_of
 
     settings = _Settings()
 
@@ -232,7 +232,7 @@ def test_a_ticket_follows_the_office_settings_until_it_chooses_for_itself() -> N
 
 
 def test_a_tickets_options_keep_only_what_it_may_choose() -> None:
-    from mimions.services.test_scope import clean_options
+    from minions.services.test_scope import clean_options
 
     given = {"test_scope": "some", "flaky_rerun": True, "tests_catch_change": None, "repo:test": False}
 
@@ -282,7 +282,7 @@ async def test_ac1_skipping_with_only_the_central_file_changed_runs_the_whole_su
 
 
 def tool_ctx(repo: Path, full: list[str]) -> object:
-    from mimions.tools.registry import ToolCtx
+    from minions.tools.registry import ToolCtx
 
     ticket = SimpleNamespace(id=1, key="AO-1", project_id=7)
     project = SimpleNamespace(profile={"test": full}, main_branch="main")
@@ -298,7 +298,7 @@ def tool_ctx(repo: Path, full: list[str]) -> object:
 
 
 async def test_ac2_test_related_with_only_a_central_file_changed_runs_nothing_and_warns_of_the_limit(repo) -> None:
-    from mimions.tools.stage_tools import test_related
+    from minions.tools.stage_tools import test_related
 
     make_billing_central(repo)
     change(repo, "src/app/billing.py")
@@ -312,7 +312,7 @@ async def test_ac2_test_related_with_only_a_central_file_changed_runs_nothing_an
 async def test_ac3_test_related_runs_the_tests_of_the_other_changed_files(repo) -> None:
     import sys
 
-    from mimions.tools.stage_tools import test_related
+    from minions.tools.stage_tools import test_related
 
     make_billing_central(repo)
     change(repo, "src/app/billing.py")

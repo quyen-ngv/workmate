@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from mimions.app import Office
-from mimions.services import test_scope
-from mimions.services.checks import CheckResult
+from minions.app import Office
+from minions.services import test_scope
+from minions.services.checks import CheckResult
 
 from .test_quality import build_ticket, git, repo_project
 from .test_tests_catch_change import commit_all, office  # noqa: F401  (fixture)

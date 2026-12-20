@@ -6,21 +6,21 @@ import subprocess
 
 import pytest
 
-from mimions.channels import tg_format as fmt
-from mimions.domain.errors import PolicyDenied
-from mimions.domain.work import InteractionKind, ProjectAccess, TicketStatus
-from mimions.engine.workspace import WorkspaceManager
-from mimions.tools.chat_tools import propose_ticket
-from mimions.tools.office_tools import project_access_request, ticket_update
-from mimions.tools.registry import ToolCtx, ToolError
+from minions.channels import tg_format as fmt
+from minions.domain.errors import PolicyDenied
+from minions.domain.work import InteractionKind, ProjectAccess, TicketStatus
+from minions.engine.workspace import WorkspaceManager
+from minions.tools.chat_tools import propose_ticket
+from minions.tools.office_tools import project_access_request, ticket_update
+from minions.tools.registry import ToolCtx, ToolError
 
 from .test_telegram import hire, office  # noqa: F401  (fixture)
 
 
 async def ctx_for(office, actor, *, ticket=None, conversation=None) -> ToolCtx:
     """A tool call always happens inside a real run."""
-    from mimions.domain.ids import new_id
-    from mimions.domain.run import Run, RunKind
+    from minions.domain.ids import new_id
+    from minions.domain.run import Run, RunKind
 
     position = await office.org.get_position(actor.position_id)
     run = await office.runs.start(Run(id=new_id("run"), actor_id=actor.id, kind=RunKind.TICKET if ticket else RunKind.CHAT,
@@ -46,7 +46,7 @@ async def test_access_request_makes_a_read_only_project_writable_after_one_click
     again = await project_access_request({"reason": "lần nữa"}, await ctx_for(office, minh, ticket=ticket))
     assert "already waiting" in again
 
-    from mimions.domain.run import RunStatus
+    from minions.domain.run import RunStatus
 
     await office.runs.finish(ctx.run_id, RunStatus.PARKED)  # the actor ended its turn waiting for the decision
     for wake in await office.wakes.pending():
@@ -74,8 +74,8 @@ async def test_drafts_from_the_read_only_phase_stay_readable(tmp_path):
     repo.mkdir()
     for args in (["init", "-b", "main"], ["-c", "user.email=a@b", "-c", "user.name=a", "commit", "--allow-empty", "-m", "init"]):
         subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
-    from mimions.domain.org import Position
-    from mimions.domain.work import Project, Ticket
+    from minions.domain.org import Position
+    from minions.domain.work import Project, Ticket
 
     manager = WorkspaceManager(tmp_path / "ws")
     scratch = tmp_path / "ws" / "AO-5"
@@ -93,7 +93,7 @@ async def test_drafts_from_the_read_only_phase_stay_readable(tmp_path):
 
 
 async def test_writing_into_a_read_only_folder_points_to_the_access_request(office, tmp_path):
-    from mimions.security.policy import ToolCallContext
+    from minions.security.policy import ToolCallContext
 
     minh = await hire(office, "dev", "Minh")
     position = await office.org.get_position(minh.position_id)

@@ -11,14 +11,14 @@ from typing import Any
 import pytest
 from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock, ToolUseBlock
 
-from mimions.app import Office
-from mimions.domain.org import Actor, Position
-from mimions.domain.run import Run, RunKind, RunStatus, TurnResult, TurnStatus, Usage
-from mimions.engine import activity as activity_mod
-from mimions.engine import context
-from mimions.engine.activity import ActivityTracker, doing
-from mimions.runtimes.base import TurnSpec
-from mimions.runtimes.claude_sdk import ClaudeSdkRuntime, _TurnState
+from minions.app import Office
+from minions.domain.org import Actor, Position
+from minions.domain.run import Run, RunKind, RunStatus, TurnResult, TurnStatus, Usage
+from minions.engine import activity as activity_mod
+from minions.engine import context
+from minions.engine.activity import ActivityTracker, doing
+from minions.runtimes.base import TurnSpec
+from minions.runtimes.claude_sdk import ClaudeSdkRuntime, _TurnState
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import install_positions

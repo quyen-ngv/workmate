@@ -21,10 +21,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 from doc_ui_demo import analysis, design, make_repo, spec  # noqa: E402
 
-from mimions.app import Office  # noqa: E402
-from mimions.config import Settings  # noqa: E402
-from mimions.domain.work import ProjectAccess  # noqa: E402
-from mimions.services.checks import CheckContext  # noqa: E402
+from minions.app import Office  # noqa: E402
+from minions.config import Settings  # noqa: E402
+from minions.domain.work import ProjectAccess  # noqa: E402
+from minions.services.checks import CheckContext  # noqa: E402
 
 
 def log(text: str = "") -> None:

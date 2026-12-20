@@ -11,16 +11,16 @@ from typing import Any
 
 import pytest
 
-from mimions.__main__ import cmd_skills
-from mimions.domain.errors import NotFound, OfficeError
-from mimions.domain.knowledge import SkillRef, SkillScope
-from mimions.domain.org import Actor, Position
-from mimions.engine import prompt_pack
-from mimions.engine.context import system_prompt
-from mimions.engine.timers import run_skill_curator
-from mimions.services.skills import SkillError
-from mimions.tools.knowledge_tools import skill_list, skill_read
-from mimions.tools.registry import ToolCtx, ToolError
+from minions.__main__ import cmd_skills
+from minions.domain.errors import NotFound, OfficeError
+from minions.domain.knowledge import SkillRef, SkillScope
+from minions.domain.org import Actor, Position
+from minions.engine import prompt_pack
+from minions.engine.context import system_prompt
+from minions.engine.timers import run_skill_curator
+from minions.services.skills import SkillError
+from minions.tools.knowledge_tools import skill_list, skill_read
+from minions.tools.registry import ToolCtx, ToolError
 
 from .test_telegram import FakeBot, bind, bot, hire, office  # noqa: F401  (fixtures)
 from .test_telegram_menu import last_text, press, say
@@ -105,7 +105,7 @@ async def test_ac3_a_failing_usage_write_does_not_break_skill_read(office, clock
     _, _, ctx = await setup(office)
     await write(office)
     await office.db.execute("DROP TABLE skill_usage")
-    with caplog.at_level(logging.WARNING, logger="mimions.services.skills"):
+    with caplog.at_level(logging.WARNING, logger="minions.services.skills"):
         text = await skill_read({"name": "release"}, ctx)
     assert "Nội dung release" in text
     assert [r for r in caplog.records if r.levelno == logging.WARNING and "skill usage" in r.getMessage()]
@@ -349,9 +349,9 @@ async def test_ac13_prompt_pack_lists_active_before_stale(office, clock):
         s.model_copy(update={"state": "stale", "idle_days": 20}) if s.ref.name == "aaa-old" else s
         for s in office.skills.for_actor(minh, pos)
     ]
-    from mimions.domain.run import WakeRequest, WakeSource
-    from mimions.domain.stage import StageRun, default_templates
-    from mimions.domain.work import Ticket
+    from minions.domain.run import WakeRequest, WakeSource
+    from minions.domain.stage import StageRun, default_templates
+    from minions.domain.work import Ticket
 
     template = default_templates()["code"]
     stage = template.stage("build")
@@ -473,6 +473,6 @@ async def test_ac17_telegram_shows_stale_label_and_restores_from_the_archive(off
 
 
 def test_the_archive_folder_is_not_a_valid_skill_name():
-    from mimions.services.skills import NAME
+    from minions.services.skills import NAME
 
     assert not NAME.match(".archive")

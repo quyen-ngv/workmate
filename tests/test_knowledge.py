@@ -5,10 +5,10 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.errors import NotFound, OfficeError
-from mimions.domain.knowledge import MemoryKind, MemoryScope, SkillRef, SkillScope
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.errors import NotFound, OfficeError
+from minions.domain.knowledge import MemoryKind, MemoryScope, SkillRef, SkillScope
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import install_positions, seed_db
@@ -91,8 +91,8 @@ async def _noop() -> None:
 
 
 async def test_memory_from_chat_is_announced_in_that_chat(office, runtime, tmp_path):
-    from mimions.domain.run import TurnResult, TurnStatus
-    from mimions.domain.work import ProjectAccess
+    from minions.domain.run import TurnResult, TurnStatus
+    from minions.domain.work import ProjectAccess
 
     folder = tmp_path / "goroute"
     folder.mkdir()
@@ -203,7 +203,7 @@ async def test_ai_updates_and_forgets_memories_it_can_see(office, runtime):
 
 
 async def test_ai_cannot_change_or_forget_a_memory_it_cannot_see(office, runtime):
-    from mimions.tools.registry import ToolError
+    from minions.tools.registry import ToolError
 
     minh, hung = await hire(office, "dev", "Minh"), await hire(office, "dev", "Hung")
     lan = await hire(office, "writer", "Lan")
@@ -265,7 +265,7 @@ async def test_a_memory_learned_in_a_project_stays_with_that_project(office, run
     """A lesson about one repository is put in front of that project's work only; a person's preference saved with
     everywhere=true, and any memory saved outside a project, holds in every project. The AI's own search finds all."""
     minh = await hire(office, "dev", "Minh")
-    from mimions.domain.work import ProjectAccess
+    from minions.domain.work import ProjectAccess
 
     billing = await office.projects.create("billing", path=None, access=ProjectAccess.READ_ONLY)
     shop = await office.projects.create("shop", path=None, access=ProjectAccess.READ_ONLY)
@@ -298,7 +298,7 @@ async def test_a_long_memory_is_refused_not_cut(office, runtime):
     seen: list[str] = []
 
     async def work(ctx: TurnCtx) -> None:
-        from mimions.tools.registry import ToolError
+        from minions.tools.registry import ToolError
 
         with pytest.raises(ToolError) as refused:
             await ctx.office("memory_save", {"content": "Quy trình release: " + "bước " * 100})

@@ -8,11 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from mimions.app import Office
-from mimions.domain.errors import OfficeError
-from mimions.domain.work import TicketStatus
-from mimions.services import docflow
-from mimions.services.docflow import DocProfile
+from minions.app import Office
+from minions.domain.errors import OfficeError
+from minions.domain.work import TicketStatus
+from minions.services import docflow
+from minions.services.docflow import DocProfile
 
 from .test_docflow import design, office, put, runtime, setup, spec  # noqa: F401  (fixtures)
 from .test_docpack import STRICT, write_pack

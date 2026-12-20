@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from mimions.runtimes import kiro_acp
+from minions.runtimes import kiro_acp
 
 LIVE_TESTS = Path(__file__).parent / "test_kiro_live.py"
 

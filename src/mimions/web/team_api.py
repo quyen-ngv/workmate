@@ -20,7 +20,7 @@ from mimions.domain.errors import NotFound, OfficeError
 from mimions.domain.queue import order_board
 from mimions.domain.stage import TEMPLATE_TITLES, default_templates, stage_marks
 from mimions.domain.team import LOCAL_OWNER_ID, MCP_DEFAULT_ALLOWED, TeamSettings
-from mimions.domain.work import Priority, TicketStatus
+from mimions.domain.work import InteractionKind, Priority, TicketStatus
 from mimions.engine.activity import doing
 from mimions.runtimes import kiro_acp
 from mimions.runtimes.kiro_acp import KiroAcpRuntime
@@ -271,11 +271,13 @@ def register(app: FastAPI, office: Office) -> None:
             }
         statuses = [s for s in TicketStatus if s not in CLOSED]
         # a ticket without stages is listed too while a card waits on it, or nobody sees its question (AO-52)
+        # a done ticket too while what its run after it proposes waits for a person (AO-78)
         rows = await office.db.fetchall(
-            f"SELECT id FROM tickets t WHERE status IN ({','.join('?' * len(statuses))}) AND (stage IS NOT NULL OR EXISTS ("
+            f"SELECT id FROM tickets t WHERE (status IN ({','.join('?' * len(statuses))}) AND (stage IS NOT NULL OR EXISTS ("
             "SELECT 1 FROM interactions i WHERE i.ticket_id = t.id AND i.status = 'pending'"
-            f" AND i.kind IN ({','.join('?' * len(WAITING_KINDS))}))) ORDER BY updated_at DESC LIMIT 300",
-            [*(s.value for s in statuses), *WAITING_KINDS],
+            f" AND i.kind IN ({','.join('?' * len(WAITING_KINDS))})))) OR EXISTS (SELECT 1 FROM interactions i WHERE i.ticket_id = t.id "
+            "AND i.status = 'pending' AND i.kind = ?) ORDER BY updated_at DESC LIMIT 300",
+            [*(s.value for s in statuses), *WAITING_KINDS, InteractionKind.REVIEW_LEARNED.value],
         )
         queue = await office.tickets.queue_positions()
         items = []

@@ -10,8 +10,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import re
 from typing import TYPE_CHECKING, Any
 
 from mimions.domain.errors import OfficeError
@@ -20,7 +22,6 @@ from mimions.domain.knowledge import MemoryKind, SkillRef, SkillScope
 from mimions.domain.run import Run, RunKind, RunStatus, TurnStatus
 from mimions.domain.work import Interaction, InteractionKind, Ticket, TicketStatus
 from mimions.runtimes.base import GateDecision, GateResult, TurnSpec
-from mimions.services.crosscheck import answer_object
 from mimions.services.knowledge import KINDS
 from mimions.services.review import STRUCTURED_TOOL
 from mimions.services.skills import SkillError, slug
@@ -93,8 +94,10 @@ class LearnService:
     def __init__(self, office: Office) -> None:
         self.office = office
 
-    async def run_forever(self) -> None:
+    async def run_forever(self, ready: asyncio.Event | None = None) -> None:
         async with self.office.bus.subscribe() as queue:
+            if ready:
+                ready.set()
             while True:
                 event = await queue.get()
                 try:
@@ -154,8 +157,7 @@ class LearnService:
             )
         if result is None or result.status != TurnStatus.COMPLETED:
             return None
-        answer = answer_object(result.text, result.structured) or {}
-        items = await self._save(ticket, ai, answer, with_kb)
+        items = await self._save(ticket, ai, parse_answer(result.text, result.structured), with_kb)
         if not items:
             return None
         return await office.interactions.create(
@@ -283,6 +285,23 @@ class LearnService:
                 await office.memory.delete(int(draft["ref"]))
         elif draft["type"] == "kb":
             await office.knowledge.set_status(int(draft["ref"]), "verified" if keep else "rejected", by=by)
+
+
+def parse_answer(text: str, structured: Any = None) -> dict[str, Any]:
+    """The run's JSON object: the structured output, else the last object in its text (runtimes without structured
+    output); {} when there is none."""
+    if isinstance(structured, dict):
+        return structured
+    decoder = json.JSONDecoder()
+    found: dict[str, Any] = {}
+    for match in re.finditer(r"\{", text or ""):
+        try:
+            data, _ = decoder.raw_decode(text, match.start())
+        except json.JSONDecodeError:
+            continue
+        if isinstance(data, dict) and {"skills", "memories"} & set(data):
+            found = data
+    return found
 
 
 def _skill_ref(draft: dict[str, Any]) -> SkillRef:

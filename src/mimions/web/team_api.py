@@ -694,6 +694,7 @@ class SetupProject(BaseModel):
     repo_url: str | None = None  # slug or link of the repository; with a connection it is saved as the canonical slug
     code_connection: str | None = None  # id of the code-host connection; "" unbinds, None leaves it
     main_branch: str = ""  # empty: leave it
+    ci_tickets: bool | None = None  # "Tạo ticket khi CI nhánh chính đỏ" (AO-39); None: leave it
     test: str = ""
     build: str = ""
     lint: str = ""
@@ -962,7 +963,7 @@ def register_setup(app: FastAPI, office: Office) -> None:
         try:
             project = await office.projects.configure(
                 project.id, team_id=body.team_id or None, repo=body.repo_url or None, profile=profile, code_connection=body.code_connection,
-                main_branch=body.main_branch or None, warnings=warnings,
+                main_branch=body.main_branch or None, ci_tickets=body.ci_tickets, warnings=warnings,
             )  # fmt: skip
         except OfficeError:
             if not body.id:  # the repository was refused: a project created by this very request is taken back

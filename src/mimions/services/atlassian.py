@@ -97,6 +97,13 @@ class ConnectedCodeHost:
         pr = await self._do(self.adapter.pr_get(self._ref(repo), pr_id))
         return {"id": pr.id, "state": pr.state.upper(), "title": pr.title, "url": pr.url, "approvals": None, "head": pr.head_commit}
 
+    async def head(self, repo: str, branch: str) -> str:
+        """The head commit of a branch; "" when the adapter cannot tell."""
+        read = getattr(self.adapter, "head", None)
+        if read is None:
+            return ""
+        return str(await self._do(read(self._ref(repo), branch)) or "")
+
     async def ci(self, repo: str, commit: str) -> list[dict[str, Any]]:
         """The checks and builds of a commit as {name, state, description, url, ref}. [] when the adapter reads no CI."""
         read = getattr(self.adapter, "ci_checks", None)

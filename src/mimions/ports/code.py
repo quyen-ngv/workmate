@@ -71,6 +71,7 @@ class WebhookEvent(BaseModel):
     ref: str = ""  # branch
     commit: str = ""
     pr_id: int | None = None
+    check: CiCheck | None = None  # kind ci: the one check or build the event is about, when it says (AO-39)
     raw: dict[str, Any] = Field(default_factory=dict)
 
 

@@ -271,3 +271,68 @@ def test_ac10_github_check_run_with_a_wrong_signature_is_refused() -> None:
     found = github(Fake()).verify_webhook({"X-GitHub-Event": "check_run", "X-Hub-Signature-256": signed("wrong", body)}, body)
 
     assert found is None
+
+
+# ---- AO-39: the check and the branch of a CI event ------------------------------------------------------------
+
+
+def github_event(event: str, payload: dict[str, Any]) -> Any:
+    body = json.dumps({**payload, "repository": {"full_name": "acme/payments"}}).encode()
+    return github(Fake()).verify_webhook({"X-GitHub-Event": event, "X-Hub-Signature-256": signed("hook-secret", body)}, body)
+
+
+def check_run_event(status: str, conclusion: str | None, branch: str = "main") -> dict[str, Any]:
+    run = {**check_run(11, "CI / test", conclusion), "status": status, "head_sha": SHA, "check_suite": {"head_branch": branch}}
+    return {"action": "completed", "check_run": run}
+
+
+def test_ao39_ac1_github_check_run_event_carries_the_check_and_its_branch() -> None:
+    found = github_event("check_run", check_run_event("completed", "failure"))
+
+    assert (found.kind, found.ref, found.commit) == ("ci", "main", SHA)
+    assert found.check == CiCheck(name="CI / test", state="failed", description="failure", url="https://github.com/acme/payments/runs/11", ref="job:11")
+
+
+@pytest.mark.parametrize(
+    ("status", "conclusion", "expected"),
+    [("completed", "success", "passed"), ("completed", "timed_out", "failed"), ("completed", "cancelled", "failed"), ("in_progress", None, "running")],
+)
+def test_ao39_ac1_github_check_run_state(status: str, conclusion: str | None, expected: str) -> None:
+    found = github_event("check_run", check_run_event(status, conclusion))
+
+    assert found.check.state == expected
+
+
+def test_ao39_ac1_github_check_suite_event_has_no_check() -> None:
+    found = github_event("check_suite", {"action": "completed", "check_suite": {"head_sha": SHA, "head_branch": "main"}})
+
+    assert (found.kind, found.check) == ("ci", None)
+
+
+def test_ao39_ac8_github_status_event_has_the_check_and_no_branch() -> None:
+    payload = {"sha": SHA, "context": "ci/jenkins", "state": "failure", "description": "Build #88 failed", "target_url": "https://jenkins.test/88"}
+
+    found = github_event("status", payload)
+
+    assert (found.ref, found.commit) == ("", SHA)
+    assert found.check == CiCheck(name="ci/jenkins", state="failed", description="Build #88 failed", url="https://jenkins.test/88")
+
+
+def bitbucket_status_event(state: str) -> Any:
+    status = {**build(state), "refname": "main", "commit": {"hash": SHA}}
+    body = json.dumps({"commit_status": status, "repository": {"full_name": "acme/payments"}}).encode()
+    return bitbucket(Fake()).verify_webhook({"X-Event-Key": "repo:commit_status_updated", "X-Hub-Signature": signed("hook-secret", body)}, body)
+
+
+def test_ao39_ac2_bitbucket_commit_status_event_carries_the_build_and_its_branch() -> None:
+    found = bitbucket_status_event("FAILED")
+
+    assert (found.kind, found.ref, found.commit) == ("ci", "main", SHA)
+    assert found.check == CiCheck(name="Jenkins #88", state="failed", description="2 tests failed", url="https://jenkins.test/88")
+
+
+@pytest.mark.parametrize(("state", "expected"), [("SUCCESSFUL", "passed"), ("INPROGRESS", "running"), ("FAILED", "failed")])
+def test_ao39_ac2_bitbucket_commit_status_event_state(state: str, expected: str) -> None:
+    found = bitbucket_status_event(state)
+
+    assert found.check.state == expected

@@ -222,8 +222,8 @@ HARD_DENY_COMMANDS = {
         ("secret file", r"\.credentials\.json|id_rsa|id_ed25519|\.ssh[\\/]|\.aws[\\/]credentials|\.git-credentials"),
     )
 }
-# Programs that harm the machine: matched on the words of each command, except the arguments of a program that only
-# reads them as data (AO-86: `ls tests | grep -iE "restart|shutdown"` was denied).
+# Programs that harm the machine: matched on the whole line, unless every command of it only reads its arguments as
+# data (AO-86: `ls tests | grep -iE "restart|shutdown"` was denied).
 HARD_DENY_PROGRAMS = {
     name: re.compile(pattern, re.IGNORECASE)
     for name, pattern in (
@@ -235,13 +235,6 @@ HARD_DENY_PROGRAMS = {
     )
 }
 _DATA_PROGRAMS = shell.GREP_LIKE | {"ls", "dir", "cat", "head", "tail", "wc", "echo", "findstr", "select-string", "sls"}
-# A word naming one of these may run text as a command (`echo shutdown | sh`, `rg --pre shutdown`): judge the whole line.
-_RUNS_TEXT = {
-    "sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "powershell", "pwsh", "wsl", "iex", "invoke-expression",
-    "eval", "xargs", "py", "python", "python3", "node", "perl", "ruby", "start-process",
-}
-# Same, only as the program: `.` is mostly a path (`grep -rn shutdown .`), `echo shutdown | . /dev/stdin` runs it.
-_RUNS_TEXT_AS_PROGRAM = {"source", ".", "at", "batch", "exec"}
 
 
 def hard_deny_rule(command: str, dialect: str = "sh") -> str | None:
@@ -249,34 +242,24 @@ def hard_deny_rule(command: str, dialect: str = "sh") -> str | None:
     for name, pattern in HARD_DENY_COMMANDS.items():
         if pattern.search(command):
             return name
-    texts = _program_texts(command, dialect)
+    parts = shell.split(command, dialect)
+    if parts is not None and all(_only_reads(part) for part in parts):
+        return None
     for name, pattern in HARD_DENY_PROGRAMS.items():
-        if any(pattern.search(text) for text in texts):
+        if pattern.search(command):
             return name
     return None
 
 
-def _program_texts(command: str, dialect: str) -> list[str]:
-    """What the program rules are matched on: each command without data arguments, or the whole line when it cannot
-    be split or may run text as a command."""
-    parts = shell.split(command, dialect)
-    if parts is None or any(_runs_text(part) for part in parts):
-        return [command]
-    return [" ".join(_program_words(shell.unwrap(part).argv)) for part in parts]
-
-
-def _runs_text(part: shell.Command) -> bool:
+def _only_reads(part: shell.Command) -> bool:
+    """The command reads its arguments as data and writes nowhere but the screen: it can run nothing they name."""
     argv = shell.unwrap(part).argv
-    if argv and shell.program_name(argv[0]) in _RUNS_TEXT_AS_PROGRAM:
-        return True
-    return any(shell.program_name(word) in _RUNS_TEXT or word.startswith("--pre") for word in part.argv)
-
-
-def _program_words(argv: list[str]) -> list[str]:
-    """The words of a command a program rule looks at: only the program when it reads its arguments as data."""
-    if argv and shell.program_name(argv[0]) in _DATA_PROGRAMS:
-        return argv[:1]
-    return argv
+    if not argv or shell.program_name(argv[0]) not in _DATA_PROGRAMS:
+        return False
+    if any(word.startswith("--pre") for word in argv):  # rg --pre runs a program on every file
+        return False
+    # `echo shutdown > s.sh && ./s.sh`: what it writes may run next
+    return all(target in shell.SAFE_TARGETS or target.isdigit() for operator, target in part.redirects if ">" in operator)
 
 
 def _home_sensitive() -> list[Path]:

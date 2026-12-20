@@ -26,6 +26,7 @@ def allow_all(tmp_path) -> ToolCallContext:
         'rg "Stop-Computer" src',
         "grep -rn shutdown .",
         "timeout 10 grep -rn diskpart src",
+        "grep -rn shutdown src 2>&1 | head -20",
     ],
 )
 def test_ac1_program_name_in_search_arguments_is_not_hard_denied(engine, allow_all, command):
@@ -51,6 +52,8 @@ def test_ac1_program_name_in_powershell_search_is_not_hard_denied(engine, allow_
         "echo shutdown | source /dev/stdin",
         'echo "shutdown now" | . /dev/stdin',
         'echo "shutdown -h now" | at now',
+        'echo "shutdown -h now" > s.sh && chmod +x s.sh && ./s.sh',
+        'echo "* * * * * shutdown -h now" | crontab -',
         'cmd /c "shutdown /r"',
         "reg add HKLM\\Software\\X",
         "ls; vssadmin delete shadows",

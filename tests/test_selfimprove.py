@@ -401,6 +401,25 @@ async def test_ac1_a_persons_merge_to_src_mimions_restarts_the_office_once_runs_
     assert (await comments_of(office, ticket.id))[-1] == f"Đã merge {sha[:8]}: office khởi động lại để chạy bản mới."
 
 
+async def test_ac1_a_persons_merge_then_a_self_improvement_merge_restart_once_from_before_both(office: Office, monkeypatch) -> None:
+    repo = Path((await office.self_improve.project()).path)
+    before_both = git(repo, "rev-parse", "HEAD")
+    persons, _sha = await merge_persons_ticket(office, {"src/mimions/services/merges.py": "TIMEOUT = 60\n"})
+    await add_run(office, error="boom")
+    own = await office.self_improve.review("thử")
+    (repo / "app.py").write_text("print('v2')\n", encoding="utf-8")
+    git(repo, "commit", "-qam", "v2")
+    head = git(repo, "rev-parse", "HEAD")
+    await office.tickets.add_work_product(own.id, "merge", head[:7], {"sha": head})
+    monkeypatch.setenv(SUPERVISED_ENV, "1")
+    monkeypatch.setattr(type(office.scheduler), "running", property(lambda s: {}))
+
+    await office.self_improve.tick()
+
+    marker = json.loads((office.settings.data_dir / MARKER).read_text(encoding="utf-8"))
+    assert (marker["ticket_id"], marker["before"], marker["after"], marker["others"]) == (own.id, before_both, head, [persons.id])
+
+
 async def test_ac1_a_persons_merge_without_the_supervisor_asks_once_for_a_restart_by_hand(office: Office, monkeypatch) -> None:
     ticket, _sha = await merge_persons_ticket(office, {"src/mimions/app.py": "VERSION = 2\n"})
     monkeypatch.delenv(SUPERVISED_ENV, raising=False)
@@ -471,3 +490,19 @@ async def test_ac3_a_rolled_back_persons_merge_comments_the_error_and_reopens_no
     )
     assert reopened == []
     assert await office.self_improve.rows() == []
+
+
+async def test_ac3_a_rollback_after_two_persons_merges_is_told_on_the_first_ticket_too(office: Office) -> None:
+    project = await office.self_improve.project()
+    first = await office.tickets.create("Sửa ngưỡng tín hiệu tự cải tiến", project_id=project.id)
+    second = await office.tickets.create("Sửa thời gian chờ merge", project_id=project.id)
+    data = office.settings.data_dir
+    marker = {"ticket_id": second.id, "before": "a" * 40, "after": "b" * 40, "own": False, "others": [first.id]}
+    (data / MARKER).write_text(json.dumps(marker), encoding="utf-8")
+    (data / RESULT).write_text(json.dumps({"rolled_back": True, "reason": "ImportError: cannot import name 'TIMEOUT'"}), encoding="utf-8")
+
+    await office.self_improve.after_start()
+
+    assert (await comments_of(office, first.id))[-1] == (
+        "↩️ Bản mới không chạy được nên đã quay về aaaaaaaa.\n\n```\nImportError: cannot import name 'TIMEOUT'\n```"
+    )

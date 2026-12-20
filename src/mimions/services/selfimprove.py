@@ -446,12 +446,9 @@ class SelfImproveService:
             self._release_hold()
             return
         row = pending[0] if pending else None
-        if row is not None:
-            due = {"ticket_id": row["ticket_id"], "before": row["before_sha"], "after": row["after_sha"], "own": True}
-        else:  # one restart runs every queued merge: rolled back to before the first, on the newest
-            queue = self._restart_queue
-            due = {"ticket_id": queue[-1]["ticket_id"], "before": queue[0]["before"], "after": queue[-1]["after"], "own": False}
-        ticket = await office.tickets.get(due["ticket_id"])
+        merges = [{"ticket_id": row["ticket_id"], "before": row["before_sha"], "after": row["after_sha"]}] if row is not None else []
+        merges += self._restart_queue
+        ticket = await office.tickets.get(merges[0]["ticket_id"] if row is not None else merges[-1]["ticket_id"])
         if not supervised():
             self._release_hold()
             await self._tell_restart_by_hand(row)
@@ -459,18 +456,31 @@ class SelfImproveService:
         office.scheduler.hold = f"{HOLD_PREFIX}{ticket.key}"  # no new run: the ones in progress finish first
         if office.scheduler.running:
             return
-        marker = {"ticket_id": ticket.id, "key": ticket.key, "before": due["before"], "after": due["after"], "own": due["own"],
+        before, after = await self._span(merges)
+        others = [m["ticket_id"] for m in merges if m["ticket_id"] != ticket.id]
+        marker = {"ticket_id": ticket.id, "key": ticket.key, "before": before, "after": after, "own": row is not None, "others": others,
                   "repo": str(code_root()), "at": utcnow()}
         (office.settings.data_dir / MARKER).write_text(json.dumps(marker), encoding="utf-8")
         if row is not None:
             await self._set(ticket.id, "restarting")
-        others = [m for m in self._restart_queue if row is not None or m["ticket_id"] != ticket.id]
         self._restart_queue.clear()
-        await office.tickets.add_comment(ticket.id, f"Đã merge {due['after'][:8]}: office khởi động lại để chạy bản mới.", author_kind="system", author_id=None)
-        for merge in others:
+        for merge in merges:
             await office.tickets.add_comment(merge["ticket_id"], f"Đã merge {merge['after'][:8]}: office khởi động lại để chạy bản mới.",
                                              author_kind="system", author_id=None)
         office.request_exit(RESTART_EXIT)
+
+    async def _span(self, merges: list[dict[str, Any]]) -> tuple[str, str]:
+        """Main before the first of `merges` and after the last: one restart runs them all, so the supervisor syncs
+        the dependencies of all of them and a rollback undoes all of them."""
+        if len(merges) == 1:
+            return merges[0]["before"], merges[0]["after"]
+        repo = code_root()
+        before = merges[0]["before"]
+        for merge in merges[1:]:
+            if (await _git(repo, "merge-base", "--is-ancestor", merge["before"], before))[0] == 0:
+                before = merge["before"]
+        code, head = await _git(repo, "rev-parse", "HEAD")
+        return before, head.strip() if code == 0 else merges[-1]["after"]
 
     async def _tell_restart_by_hand(self, row: dict[str, Any] | None) -> None:
         """Without the supervisor nothing restarts: each merged ticket says so once."""
@@ -482,6 +492,19 @@ class SelfImproveService:
             if not merge["told"]:
                 merge["told"] = True
                 await self.office.tickets.add_comment(merge["ticket_id"], text, author_kind="system", author_id=None)
+
+    async def _tell_restart_result(self, ticket_id: int, marker: dict[str, Any], result: dict[str, Any]) -> None:
+        """How the restart went, on a ticket that is not a self-improvement one: a person decides what a rollback means."""
+        try:
+            ticket = await self.office.tickets.get(ticket_id)
+        except OfficeError:
+            return
+        if result.get("rolled_back"):
+            reason = str(result.get("reason") or "bản mới không khởi động được")[-3000:]
+            text = f"↩️ Bản mới không chạy được nên đã quay về {str(marker.get('before'))[:8]}.\n\n```\n{reason}\n```"
+        else:
+            text = f"✅ Office đã chạy bản mới {str(marker.get('after'))[:8]}."
+        await self.office.tickets.add_comment(ticket.id, text, author_kind="system", author_id=None)
 
     def _release_hold(self) -> None:
         """Clear the hold only when it is this service's: a restart a person asked for keeps its own (AO-41)."""
@@ -502,26 +525,24 @@ class SelfImproveService:
             marker, result = {}, {}
         marker_path.unlink(missing_ok=True)
         result_path.unlink(missing_ok=True)
+        for other in marker.get("others") or []:
+            await self._tell_restart_result(other, marker, result)
         ticket_id = marker.get("ticket_id")
         if not ticket_id:
+            return
+        own = marker.get("own", True)  # markers written before AO-74 were all self-improvement ones
+        if not own:
+            await self._tell_restart_result(ticket_id, marker, result)
             return
         try:
             ticket = await office.tickets.get(ticket_id)
         except OfficeError:
             return
-        own = marker.get("own", True)  # markers written before AO-74 were all self-improvement ones
         if not result.get("rolled_back"):
-            if own:
-                await self._set(ticket.id, "live", note="")
+            await self._set(ticket.id, "live", note="")
             await office.tickets.add_comment(ticket.id, f"✅ Office đã chạy bản mới {str(marker.get('after'))[:8]}.", author_kind="system", author_id=None)
             return
         reason = str(result.get("reason") or "bản mới không khởi động được")[-3000:]
-        if not own:  # a person's ticket: they decide what to do with the rollback
-            await office.tickets.add_comment(
-                ticket.id, f"↩️ Bản mới không chạy được nên đã quay về {str(marker.get('before'))[:8]}.\n\n```\n{reason}\n```",
-                author_kind="system", author_id=None,
-            )
-            return
         row = await office.db.fetchone("SELECT note FROM self_improve WHERE ticket_id = ?", (ticket.id,))
         tries = str(row["note"] if row else "").count("[rollback]") + 1
         await self._set(ticket.id, "rolled_back" if tries >= MAX_ROLLBACKS else "open", note=" ".join(["[rollback]"] * tries))

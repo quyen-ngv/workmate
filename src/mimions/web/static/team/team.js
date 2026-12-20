@@ -5,6 +5,7 @@ import { icon } from "./icons.js";
 import { mountIde } from "./ide.js";
 import { ciLink, ciView } from "./ci.js";
 import { addUsage, lineText, nextWaiting, nowText, restartView, waitView, waitingOf } from "./live.js";
+import { globList, ruleFiles, withFiles, withPaths } from "./rules.js";
 
 const HEADERS = { "X-Requested-With": "mimions", "Content-Type": "application/json" };
 const icons = (names) => Object.fromEntries(Object.entries(names).map(([k, name]) => [k, icon(name)]));
@@ -1493,21 +1494,25 @@ async function pageRules() {
       <label>Tiêu đề<input data-r="title" placeholder="vd. Test Java dùng JUnit 5 + AssertJ"></label>
       <label>Loại<select data-r="kind"><option>guideline</option><option>check</option><option>policy</option><option>gate</option></select></label>
       <label>Giai đoạn<input data-r="stage" value="any"></label>
+      <label>${FILES_LABEL}<input data-r="files" placeholder="vd. src/web/**, db/** (guideline, check; trống = mọi file)"></label>
     </div>
     <label>Nội dung (guideline) / spec JSON (check, policy, gate)<textarea data-r="body" rows="4" placeholder='guideline: viết thường · check: {"cmd": ["mvn","-q","verify"]} · policy: {"deny_patterns": ["--force"]} · gate: {"when": {"paths": ["db/migrations/**"]}}'></textarea></label>
     <div><button class="btn primary" data-add-rule>Thêm rule</button></div>
     <table class="list"><tr><th>Id</th><th>Loại</th><th>Phạm vi · stage</th><th>Tiêu đề</th><th>Trạng thái</th><th></th></tr>
-    ${rules.map((r) => `<tr><td>${esc(r.id)} v${r.version}</td><td>${esc(r.kind)}</td><td>${esc(scopeName(r.scope))} · ${esc(r.stage)}</td><td><a href="#" data-rule-open="${esc(r.id)}">${esc(r.title)}</a>${r.source ? ` <span class="chip">${esc(r.source)}</span>` : ""}${rulePaths(r) ? ` <span class="chip">${esc(rulePaths(r))}</span>` : ""}</td><td>${esc(r.status)}</td>
+    ${rules.map((r) => `<tr><td>${esc(r.id)} v${r.version}</td><td>${esc(r.kind)}</td><td>${esc(scopeName(r.scope))} · ${esc(r.stage)}</td><td><a href="#" data-rule-open="${esc(r.id)}">${esc(r.title)}</a>${r.source ? ` <span class="chip">${esc(r.source)}</span>` : ""}${rulePaths(r) ? ` <span class="chip">${esc(rulePaths(r))}</span>` : ""}${ruleFiles(r) ? ` <span class="chip" title="${FILES_LABEL}">${esc(ruleFiles(r))}</span>` : ""}</td><td>${esc(r.status)}</td>
       <td>${r.status !== "active" ? `<button class="btn small good" data-rule-approve="${esc(r.id)}">Duyệt</button>` : ""}${r.status !== "disabled" ? `<button class="btn small" data-rule-disable="${esc(r.id)}">Tắt</button>` : ""}</td></tr>`).join("")}</table>`);
 }
 
 const rulePaths = (r) => ((r.spec?.when || {}).paths || []).join(", ");
+const FILES_LABEL = "Chỉ nạp khi AI đụng file (glob)";
+const FILE_KINDS = ["guideline", "check"]; // the kinds that may have spec.files
 
 // One rule: its text as the AI gets it, and a form to change it (a save makes a new version).
 async function pageRule(id, edit = false) {
   const { rule: r, versions } = await api(`/api/rules/${id}`);
   const guide = r.kind === "guideline";
-  const head = `<div class="rev">${esc(r.id)} v${r.version} · ${esc(r.kind)} · ${esc(r.scope === "global" ? "Toàn bộ" : r.scope)} · bước: ${esc(r.stage)} · ${esc(r.status)}${rulePaths(r) ? ` · chỉ áp cho repo có file: ${esc(rulePaths(r))}` : ""}</div>`;
+  const head = `<div class="rev">${esc(r.id)} v${r.version} · ${esc(r.kind)} · ${esc(r.scope === "global" ? "Toàn bộ" : r.scope)} · bước: ${esc(r.stage)} · ${esc(r.status)}${rulePaths(r) ? ` · chỉ áp cho repo có file: ${esc(rulePaths(r))}` : ""}${ruleFiles(r) ? ` · chỉ nạp khi AI đụng file: ${esc(ruleFiles(r))}` : ""}</div>`;
+  const withGlob = FILE_KINDS.includes(r.kind);
   const back = `<button class="btn" data-page="rules">${icon("arrow-left")} Danh sách</button>`;
   if (!edit) {
     const spec = guide ? "" : `<pre>${esc(JSON.stringify(r.spec, null, 2))}</pre>`;
@@ -1519,9 +1524,10 @@ async function pageRule(id, edit = false) {
       <label class="grow">Tiêu đề<input data-re="title" value="${esc(r.title)}"></label>
       <label>Bước (any, hoặc understand,plan,build,pr,close)<input data-re="stage" value="${esc(r.stage)}"></label>
       ${guide ? `<label>Chỉ áp cho repo có file (vd. *.py, *.java; để trống = mọi repo)<input data-re="paths" value="${esc(rulePaths(r))}"></label>` : ""}
+      ${withGlob ? `<label>${FILES_LABEL} (vd. src/web/**; để trống = mọi file)<input data-re="files" value="${esc(ruleFiles(r))}"></label>` : ""}
     </div>
     ${guide ? `<label>Nội dung (AI đọc tối đa 2.200 ký tự đầu)<textarea data-re="body" rows="20">${esc(r.body || "")}</textarea></label>`
-      : `<label>Spec JSON<textarea data-re="spec" rows="12">${esc(JSON.stringify(r.spec, null, 2))}</textarea></label>`}
+      : `<label>Spec JSON<textarea data-re="spec" rows="12">${esc(JSON.stringify(withGlob ? withFiles(r.spec, []) : r.spec, null, 2))}</textarea></label>`}
     <div>${back} <button class="btn primary" data-rule-save="${esc(r.id)}" data-rule-kind="${esc(r.kind)}">Lưu bản mới</button></div>`);
 }
 
@@ -2372,7 +2378,9 @@ document.addEventListener("click", (e) => {
     const r = (n) => ($(`[data-r="${n}"]`).value || "").trim();
     const kind = r("kind");
     const text = r("body");
-    const body = { title: r("title"), kind, scope: "global", stage: r("stage") || "any", body: kind === "guideline" ? text : "", spec: kind === "guideline" ? {} : JSON.parse(text || "{}") };
+    const spec = kind === "guideline" ? {} : JSON.parse(text || "{}");
+    const files = FILE_KINDS.includes(kind) ? globList(r("files")) : [];
+    const body = { title: r("title"), kind, scope: "global", stage: r("stage") || "any", body: kind === "guideline" ? text : "", spec: withFiles(spec, files) };
     await api("/api/rules", { method: "POST", body });
     await pageRules();
   });
@@ -2382,10 +2390,14 @@ document.addEventListener("click", (e) => {
     const v = (n) => ($(`[data-re="${n}"]`)?.value || "").trim();
     const body = { title: v("title"), stage: v("stage") || "any" };
     if (ds.ruleKind === "guideline") {
-      const paths = v("paths").split(",").map((x) => x.trim()).filter(Boolean);
+      // the other keys of the spec are kept: the form shows only when.paths and files
+      const { rule } = await api(`/api/rules/${ds.ruleSave}`);
       body.body = v("body");
-      body.spec = paths.length ? { when: { paths } } : {};
-    } else body.spec = JSON.parse(v("spec") || "{}");
+      body.spec = withFiles(withPaths(rule.spec, globList(v("paths"))), globList(v("files")));
+    } else {
+      const spec = JSON.parse(v("spec") || "{}");
+      body.spec = FILE_KINDS.includes(ds.ruleKind) ? withFiles(spec, globList(v("files"))) : spec;
+    }
     await api(`/api/rules/${ds.ruleSave}`, { method: "PUT", body });
     await pageRule(ds.ruleSave);
   });

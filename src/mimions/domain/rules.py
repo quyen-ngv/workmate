@@ -79,6 +79,20 @@ class Rule(BaseModel):
         stages = [s.strip() for s in self.stage.split(",") if s.strip()]
         return "any" in stages or stage in stages
 
+    @property
+    def files(self) -> list[str]:
+        """The globs of `spec.files`: the rule is given or checked only for matching files; empty = every file."""
+        globs = self.spec.get("files")
+        if not isinstance(globs, list):
+            return []
+        return [str(g).strip() for g in globs if str(g).strip()]
+
+    def prompt_line(self) -> str:
+        return f"[{self.id}] {self.title}: {self.excerpt()}"
+
+    def index_line(self) -> str:
+        return f"[{self.id}] {self.title} (files {', '.join(self.files)}): given to you when you first read or edit a matching file"
+
 
 class CompiledRules(BaseModel):
     guidelines: list[Rule] = Field(default_factory=list)
@@ -86,13 +100,14 @@ class CompiledRules(BaseModel):
     policies: list[Rule] = Field(default_factory=list)
     gates: list[Rule] = Field(default_factory=list)
     overflow: list[Rule] = Field(default_factory=list)  # guidelines that did not fit in the prompt (rule_search)
+    scoped: list[Rule] = Field(default_factory=list)  # guidelines with spec.files: one index line, the body after a tool
 
     @property
     def refs(self) -> list[str]:
-        return [r.ref for r in (*self.guidelines, *self.checks, *self.policies, *self.gates)]
+        return [r.ref for r in (*self.guidelines, *self.scoped, *self.checks, *self.policies, *self.gates)]
 
     def guideline_lines(self) -> list[str]:
-        lines = [f"[{r.id}] {r.title}: {r.excerpt()}" for r in self.guidelines]
+        lines = [r.prompt_line() for r in self.guidelines] + [r.index_line() for r in self.scoped]
         if self.overflow:
             lines.append("More rules apply (read with rule_search): " + ", ".join(f"{r.id} {r.title}" for r in self.overflow))
         return lines

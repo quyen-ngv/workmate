@@ -11,7 +11,9 @@
 3. Restart: after a merge, no new run starts; when the runs in progress are over, a marker is written and the office
    exits with RESTART_EXIT. `mimions supervise` (supervise.py) starts the new code (`uv sync` when the dependencies
    changed) and rolls main back when it does not come up. On the next start the marker says which: a rollback sends
-   the ticket back to build with the reason; the work waiting in the queue goes on either way.
+   the ticket back to build with the reason; the work waiting in the queue goes on either way. A merge of any other
+   ticket that changes src/mimions of the office's project restarts it the same way (AO-74, even with
+   `self_improve.enabled` off); a rollback then only comments on that ticket, a person decides.
 
 Without `mimions supervise` the office never exits by itself: the merge stays, a person restarts.
 """
@@ -68,6 +70,9 @@ class SelfImproveService:
     def __init__(self, office: Office) -> None:
         self.office = office
         self._merge_tried: dict[int, int] = {}  # ticket → the stage run a merge was last tried for (no retry loop)
+        # other tickets' merges that changed the running code (AO-74): in memory only, the restart they wait for
+        # ends this process; the self_improve table stays for self-improvement tickets (signals and limits read it)
+        self._restart_queue: list[dict[str, Any]] = []
 
     @property
     def config(self) -> Any:
@@ -416,32 +421,90 @@ class SelfImproveService:
         await self._set(ticket.id, "merged", before_sha=before, after_sha=after)
         log.info("self-improvement %s merged %s", ticket.key, after[:8])
 
+    async def after_merge(self, ticket: Ticket, project: Project, sha: str) -> None:
+        """A ticket that is not a self-improvement one merged `sha` (AO-74): when it changed src/mimions of the
+        office's own project, the office restarts on it like after a self-improvement merge."""
+        own_project = await self.project()
+        if own_project is None or project.id != own_project.id or await self.is_own(ticket.id):
+            return
+        repo = Path(project.path or "")
+        code, before = await _git(repo, "rev-parse", f"{sha}^1")
+        if code != 0:
+            return
+        code, changed = await _git(repo, "diff", "--name-only", before.strip(), sha, "--", "src/mimions")
+        if code != 0 or not changed.strip():
+            return
+        self._restart_queue.append({"ticket_id": ticket.id, "before": before.strip(), "after": sha, "told": False})
+        log.info("%s merged %s into the office's own code: restart due", ticket.key, sha[:8])
+
     # ---- 3. restart ------------------------------------------------------------------------------------------
 
     async def _restart_if_due(self) -> None:
         office = self.office
-        pending = await self.rows("merged")
-        if not pending or not self.config.auto_restart:
+        pending = await self.rows("merged") if self.config.enabled else []
+        if (not pending and not self._restart_queue) or not self.config.auto_restart:
             self._release_hold()
             return
-        row = pending[0]
-        ticket = await office.tickets.get(row["ticket_id"])
+        row = pending[0] if pending else None
+        merges = [{"ticket_id": row["ticket_id"], "before": row["before_sha"], "after": row["after_sha"]}] if row is not None else []
+        merges += self._restart_queue
+        ticket = await office.tickets.get(merges[0]["ticket_id"] if row is not None else merges[-1]["ticket_id"])
         if not supervised():
             self._release_hold()
-            if row["note"] != "chờ restart":
-                await self._set(ticket.id, "merged", note="chờ restart")
-                await office.tickets.add_comment(ticket.id, "Đã merge. Office không chạy dưới `mimions supervise` nên không tự restart: "
-                                                 "khởi động lại office để chạy bản mới.", author_kind="system", author_id=None)
+            await self._tell_restart_by_hand(row)
             return
         office.scheduler.hold = f"{HOLD_PREFIX}{ticket.key}"  # no new run: the ones in progress finish first
         if office.scheduler.running:
             return
-        marker = {"ticket_id": ticket.id, "key": ticket.key, "before": row["before_sha"], "after": row["after_sha"],
+        before, after = await self._span(merges)
+        others = [m["ticket_id"] for m in merges if m["ticket_id"] != ticket.id]
+        marker = {"ticket_id": ticket.id, "key": ticket.key, "before": before, "after": after, "own": row is not None, "others": others,
                   "repo": str(code_root()), "at": utcnow()}
         (office.settings.data_dir / MARKER).write_text(json.dumps(marker), encoding="utf-8")
-        await self._set(ticket.id, "restarting")
-        await office.tickets.add_comment(ticket.id, f"Đã merge {row['after_sha'][:8]}: office khởi động lại để chạy bản mới.", author_kind="system", author_id=None)
+        if row is not None:
+            await self._set(ticket.id, "restarting")
+        self._restart_queue.clear()
+        for merge in merges:
+            await office.tickets.add_comment(merge["ticket_id"], f"Đã merge {merge['after'][:8]}: office khởi động lại để chạy bản mới.",
+                                             author_kind="system", author_id=None)
         office.request_exit(RESTART_EXIT)
+
+    async def _span(self, merges: list[dict[str, Any]]) -> tuple[str, str]:
+        """Main before the first of `merges` and after the last: one restart runs them all, so the supervisor syncs
+        the dependencies of all of them and a rollback undoes all of them."""
+        if len(merges) == 1:
+            return merges[0]["before"], merges[0]["after"]
+        repo = code_root()
+        before = merges[0]["before"]
+        for merge in merges[1:]:
+            if (await _git(repo, "merge-base", "--is-ancestor", merge["before"], before))[0] == 0:
+                before = merge["before"]
+        code, head = await _git(repo, "rev-parse", "HEAD")
+        return before, head.strip() if code == 0 else merges[-1]["after"]
+
+    async def _tell_restart_by_hand(self, row: dict[str, Any] | None) -> None:
+        """Without the supervisor nothing restarts: each merged ticket says so once."""
+        text = "Đã merge. Office không chạy dưới `mimions supervise` nên không tự restart: khởi động lại office để chạy bản mới."
+        if row is not None and row["note"] != "chờ restart":
+            await self._set(row["ticket_id"], "merged", note="chờ restart")
+            await self.office.tickets.add_comment(row["ticket_id"], text, author_kind="system", author_id=None)
+        for merge in self._restart_queue:
+            if not merge["told"]:
+                merge["told"] = True
+                await self.office.tickets.add_comment(merge["ticket_id"], text, author_kind="system", author_id=None)
+
+    async def _tell_restart_result(self, ticket_id: int, marker: dict[str, Any], result: dict[str, Any]) -> None:
+        """How the restart went, on a ticket that is not a self-improvement one: a person decides what a rollback means."""
+        try:
+            ticket = await self.office.tickets.get(ticket_id)
+        except OfficeError:
+            return
+        if result.get("rolled_back"):
+            reason = str(result.get("reason") or "bản mới không khởi động được")[-3000:]
+            text = f"↩️ Bản mới không chạy được nên đã quay về {str(marker.get('before'))[:8]}.\n\n```\n{reason}\n```"
+        else:
+            text = f"✅ Office đã chạy bản mới {str(marker.get('after'))[:8]}."
+        await self.office.tickets.add_comment(ticket.id, text, author_kind="system", author_id=None)
 
     def _release_hold(self) -> None:
         """Clear the hold only when it is this service's: a restart a person asked for keeps its own (AO-41)."""
@@ -462,8 +525,14 @@ class SelfImproveService:
             marker, result = {}, {}
         marker_path.unlink(missing_ok=True)
         result_path.unlink(missing_ok=True)
+        for other in marker.get("others") or []:
+            await self._tell_restart_result(other, marker, result)
         ticket_id = marker.get("ticket_id")
         if not ticket_id:
+            return
+        own = marker.get("own", True)  # markers written before AO-74 were all self-improvement ones
+        if not own:
+            await self._tell_restart_result(ticket_id, marker, result)
             return
         try:
             ticket = await office.tickets.get(ticket_id)
@@ -473,9 +542,9 @@ class SelfImproveService:
             await self._set(ticket.id, "live", note="")
             await office.tickets.add_comment(ticket.id, f"✅ Office đã chạy bản mới {str(marker.get('after'))[:8]}.", author_kind="system", author_id=None)
             return
+        reason = str(result.get("reason") or "bản mới không khởi động được")[-3000:]
         row = await office.db.fetchone("SELECT note FROM self_improve WHERE ticket_id = ?", (ticket.id,))
         tries = str(row["note"] if row else "").count("[rollback]") + 1
-        reason = str(result.get("reason") or "bản mới không khởi động được")[-3000:]
         await self._set(ticket.id, "rolled_back" if tries >= MAX_ROLLBACKS else "open", note=" ".join(["[rollback]"] * tries))
         await office.tickets.add_comment(
             ticket.id, f"↩️ Bản mới không chạy được nên đã quay về {str(marker.get('before'))[:8]} (lần {tries}).\n\n```\n{reason}\n```",
@@ -490,12 +559,11 @@ class SelfImproveService:
     # ---- the loop --------------------------------------------------------------------------------------------
 
     async def tick(self) -> None:
-        if not self.config.enabled:
-            self._release_hold()
-            return
-        await self._drive()
+        # the restart after another ticket's merge to the office's code runs even with self-improvement off (AO-74)
+        if self.config.enabled:
+            await self._drive()
         await self._restart_if_due()
-        if self.office.scheduler.hold:
+        if not self.config.enabled or self.office.scheduler.hold:
             return
         await self._review_if_due()
 

@@ -17,7 +17,7 @@ import pytest
 from mimions.app import Office
 from mimions.config import Settings
 from mimions.domain.ids import utcnow
-from mimions.domain.work import InteractionKind, ProjectAccess, TicketStatus
+from mimions.domain.work import InteractionKind, ProjectAccess, Ticket, TicketStatus, branch_name
 from mimions.services import selfimprove
 from mimions.services.selfimprove import MARKER, RESTART_EXIT, RESULT, SUPERVISED_ENV
 from mimions.supervise import Supervisor
@@ -351,3 +351,158 @@ async def test_a_merge_on_a_ticket_that_closed_at_once_still_restarts_the_office
     monkeypatch.setattr(type(office.scheduler), "running", property(lambda s: {}))
     await office.self_improve.tick()
     assert office.exit_code == RESTART_EXIT and (await office.self_improve.rows())[0]["state"] == "restarting"
+
+
+# ---- the restart after a merge of any other ticket to the office's own code (AO-74) -------------------------------
+
+
+async def merge_persons_ticket(office: Office, files: dict[str, str]) -> tuple[Ticket, str]:
+    """A person's ticket of the office's project whose branch changes `files`, merged with the merge button's code."""
+    project = await office.self_improve.project()
+    repo = Path(project.path)
+    ticket = await office.tickets.create("Sửa ngưỡng tín hiệu tự cải tiến", project_id=project.id)
+    git(repo, "checkout", "-q", "-b", branch_name(ticket))
+    for name, text in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "change")
+    git(repo, "checkout", "-q", "main")
+    result = await office.merges.merge(ticket.key, by="user")
+    return ticket, result["sha"]
+
+
+async def comments_of(office: Office, ticket_id: int) -> list[str]:
+    return [row["body"] for row in await office.db.fetchall("SELECT body FROM comments WHERE ticket_id = ? ORDER BY id", (ticket_id,))]
+
+
+async def test_ac1_a_persons_merge_to_src_mimions_holds_the_queue_while_runs_are_in_progress(office: Office, monkeypatch) -> None:
+    await merge_persons_ticket(office, {"src/mimions/services/selfimprove.py": "MIN_SIGNALS = 3\n"})
+    monkeypatch.setenv(SUPERVISED_ENV, "1")
+    monkeypatch.setattr(type(office.scheduler), "running", property(lambda s: {"run_x": "busy"}))
+
+    await office.self_improve.tick()
+
+    assert office.scheduler.hold is not None
+    assert not office.exit_requested.is_set()
+
+
+async def test_ac1_a_persons_merge_to_src_mimions_restarts_the_office_once_runs_are_over(office: Office, monkeypatch) -> None:
+    ticket, sha = await merge_persons_ticket(office, {"src/mimions/services/selfimprove.py": "MIN_SIGNALS = 3\n"})
+    office.settings.self_improve.enabled = False
+    monkeypatch.setenv(SUPERVISED_ENV, "1")
+    monkeypatch.setattr(type(office.scheduler), "running", property(lambda s: {}))
+
+    await office.self_improve.tick()
+
+    assert office.exit_code == RESTART_EXIT
+    marker = json.loads((office.settings.data_dir / MARKER).read_text(encoding="utf-8"))
+    assert (marker["ticket_id"], marker["after"], marker["own"]) == (ticket.id, sha, False)
+    assert (await comments_of(office, ticket.id))[-1] == f"Đã merge {sha[:8]}: office khởi động lại để chạy bản mới."
+
+
+async def test_ac1_a_persons_merge_then_a_self_improvement_merge_restart_once_from_before_both(office: Office, monkeypatch) -> None:
+    repo = Path((await office.self_improve.project()).path)
+    before_both = git(repo, "rev-parse", "HEAD")
+    persons, _sha = await merge_persons_ticket(office, {"src/mimions/services/merges.py": "TIMEOUT = 60\n"})
+    await add_run(office, error="boom")
+    own = await office.self_improve.review("thử")
+    (repo / "app.py").write_text("print('v2')\n", encoding="utf-8")
+    git(repo, "commit", "-qam", "v2")
+    head = git(repo, "rev-parse", "HEAD")
+    await office.tickets.add_work_product(own.id, "merge", head[:7], {"sha": head})
+    monkeypatch.setenv(SUPERVISED_ENV, "1")
+    monkeypatch.setattr(type(office.scheduler), "running", property(lambda s: {}))
+
+    await office.self_improve.tick()
+
+    marker = json.loads((office.settings.data_dir / MARKER).read_text(encoding="utf-8"))
+    assert (marker["ticket_id"], marker["before"], marker["after"], marker["others"]) == (own.id, before_both, head, [persons.id])
+
+
+async def test_ac1_a_persons_merge_without_the_supervisor_asks_once_for_a_restart_by_hand(office: Office, monkeypatch) -> None:
+    ticket, _sha = await merge_persons_ticket(office, {"src/mimions/app.py": "VERSION = 2\n"})
+    monkeypatch.delenv(SUPERVISED_ENV, raising=False)
+
+    await office.self_improve.tick()
+    await office.self_improve.tick()
+
+    assert not office.exit_requested.is_set()
+    assert office.scheduler.hold is None
+    assert [c for c in await comments_of(office, ticket.id) if "khởi động lại office" in c] == [
+        "Đã merge. Office không chạy dưới `mimions supervise` nên không tự restart: khởi động lại office để chạy bản mới."
+    ]
+
+
+@pytest.mark.parametrize("files", [{"tests/test_selfimprove.py": "def test_x():\n    pass\n"}, {"docs/restart.md": "# Restart\n"}])
+async def test_ac2_a_merge_outside_src_mimions_does_not_restart(office: Office, monkeypatch, files: dict[str, str]) -> None:
+    await merge_persons_ticket(office, files)
+    monkeypatch.setenv(SUPERVISED_ENV, "1")
+    monkeypatch.setattr(type(office.scheduler), "running", property(lambda s: {}))
+
+    await office.self_improve.tick()
+
+    assert office.scheduler.hold is None
+    assert not office.exit_requested.is_set()
+
+
+async def test_ac2_a_merge_on_another_project_does_not_restart(office: Office, tmp_path, monkeypatch) -> None:
+    repo = build_repo(tmp_path / "leave", {"src/mimions/app.py": "v1\n"})
+    other = await office.projects.create("leave", path=str(repo), access=ProjectAccess.WORKTREE)
+    ticket = await office.tickets.create("Sửa đơn nghỉ phép", project_id=other.id)
+    (repo / "src/mimions/app.py").write_text("v2\n", encoding="utf-8")
+    git(repo, "commit", "-qam", "v2")
+    monkeypatch.setenv(SUPERVISED_ENV, "1")
+    monkeypatch.setattr(type(office.scheduler), "running", property(lambda s: {}))
+
+    await office.self_improve.after_merge(ticket, other, git(repo, "rev-parse", "HEAD"))
+    await office.self_improve.tick()
+
+    assert office.scheduler.hold is None
+    assert not office.exit_requested.is_set()
+
+
+async def test_ac3_the_next_start_after_a_persons_merge_comments_and_adds_no_self_improve_row(office: Office) -> None:
+    project = await office.self_improve.project()
+    ticket = await office.tickets.create("Sửa ngưỡng tín hiệu tự cải tiến", project_id=project.id)
+    marker = {"ticket_id": ticket.id, "before": "a" * 40, "after": "b" * 40, "own": False}
+    (office.settings.data_dir / MARKER).write_text(json.dumps(marker), encoding="utf-8")
+
+    await office.self_improve.after_start()
+
+    assert (await comments_of(office, ticket.id))[-1] == "✅ Office đã chạy bản mới bbbbbbbb."
+    assert await office.self_improve.rows() == []
+
+
+async def test_ac3_a_rolled_back_persons_merge_comments_the_error_and_reopens_no_stage(office: Office, monkeypatch) -> None:
+    project = await office.self_improve.project()
+    ticket = await office.tickets.create("Sửa ngưỡng tín hiệu tự cải tiến", project_id=project.id)
+    data = office.settings.data_dir
+    (data / MARKER).write_text(json.dumps({"ticket_id": ticket.id, "before": "a" * 40, "after": "b" * 40, "own": False}), encoding="utf-8")
+    (data / RESULT).write_text(json.dumps({"rolled_back": True, "reason": "ImportError: cannot import name 'MIN_SIGNALS'"}), encoding="utf-8")
+    reopened = []
+    monkeypatch.setattr(office.stages, "reopen", lambda ref, target, reason, by: _done(reopened.append(target)))
+
+    await office.self_improve.after_start()
+
+    assert (await comments_of(office, ticket.id))[-1] == (
+        "↩️ Bản mới không chạy được nên đã quay về aaaaaaaa.\n\n```\nImportError: cannot import name 'MIN_SIGNALS'\n```"
+    )
+    assert reopened == []
+    assert await office.self_improve.rows() == []
+
+
+async def test_ac3_a_rollback_after_two_persons_merges_is_told_on_the_first_ticket_too(office: Office) -> None:
+    project = await office.self_improve.project()
+    first = await office.tickets.create("Sửa ngưỡng tín hiệu tự cải tiến", project_id=project.id)
+    second = await office.tickets.create("Sửa thời gian chờ merge", project_id=project.id)
+    data = office.settings.data_dir
+    marker = {"ticket_id": second.id, "before": "a" * 40, "after": "b" * 40, "own": False, "others": [first.id]}
+    (data / MARKER).write_text(json.dumps(marker), encoding="utf-8")
+    (data / RESULT).write_text(json.dumps({"rolled_back": True, "reason": "ImportError: cannot import name 'TIMEOUT'"}), encoding="utf-8")
+
+    await office.self_improve.after_start()
+
+    assert (await comments_of(office, first.id))[-1] == (
+        "↩️ Bản mới không chạy được nên đã quay về aaaaaaaa.\n\n```\nImportError: cannot import name 'TIMEOUT'\n```"
+    )

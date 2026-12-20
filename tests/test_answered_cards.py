@@ -187,7 +187,8 @@ async def test_ac1_bam_dap_an_the_hien_da_tra_loi_truoc_khi_tai_lai_ticket_xong(
 
     await card(page, "q1").get_by_role("button", name="Giữ AO-15").click()
 
-    await expect(card(page, "q1").locator(".card-done")).to_have_text("✓ Đã trả lời: Giữ AO-15 · Owner")
+    await expect(card(page, "q1").locator(".card-done")).to_have_text("Đã trả lời: Giữ AO-15 · Owner")
+    await expect(card(page, "q1").locator(".card-done svg")).to_have_count(1)
     await expect(card(page, "q1").locator("button:enabled")).to_have_count(0)
     office.held.set()
 
@@ -199,7 +200,7 @@ async def test_ac1_tra_loi_bang_chu_lay_chu_da_go_lam_dap_an(browser):
     await card(page, "q1").locator("textarea").fill("Giữ AO-15, thêm đóng băng")
     await card(page, "q1").locator("textarea").press("Enter")
 
-    await expect(card(page, "q1").locator(".card-done")).to_have_text("✓ Đã trả lời: Giữ AO-15, thêm đóng băng · Owner")
+    await expect(card(page, "q1").locator(".card-done")).to_have_text("Đã trả lời: Giữ AO-15, thêm đóng băng · Owner")
 
 
 async def test_ac1_o_chu_rong_bam_enter_khong_gui_va_the_van_mo(browser):
@@ -222,7 +223,8 @@ async def test_ac2_post_tra_loi_409_the_van_mo_va_bao_loi_trong_the(browser):
 
     await card(page, "q1").get_by_role("button", name="Giữ AO-15").click()
 
-    await expect(card(page, "q1").locator(".card-error")).to_have_text("⚠ already answered")
+    await expect(card(page, "q1").locator(".card-error")).to_have_text("already answered")
+    await expect(card(page, "q1").locator(".card-error svg")).to_have_count(1)
     await expect(card(page, "q1").get_by_role("button", name="Giữ AO-15")).to_be_enabled()
     await expect(page.locator("#toasts .toast.err")).to_have_count(0)
 
@@ -237,7 +239,7 @@ async def test_ac2_loi_mang_roi_bam_lai_lan_hai_thi_the_da_tra_loi(browser):
 
     await answer.click()
 
-    await expect(card(page, "q1").locator(".card-done")).to_have_text("✓ Đã trả lời: Giữ AO-15 · Owner")
+    await expect(card(page, "q1").locator(".card-done")).to_have_text("Đã trả lời: Giữ AO-15 · Owner")
 
 
 @pytest.mark.parametrize(("item", "button"), [(waive_check("w1"), "Đồng ý miễn"), (round_limit("r1"), "Cho thêm vòng")])
@@ -249,7 +251,7 @@ async def test_ac2_post_loi_ghi_chu_da_go_van_con_trong_the(browser, item, butto
 
     await card(page, item["id"]).get_by_role("button", name=button).click()
 
-    await expect(card(page, item["id"]).locator(".card-error")).to_have_text("⚠ office busy")
+    await expect(card(page, item["id"]).locator(".card-error")).to_have_text("office busy")
     await expect(card(page, item["id"]).locator("textarea")).to_have_value("Chỉ miễn lần này vì chưa có UI")
 
 
@@ -273,7 +275,7 @@ async def test_ac3_bam_nut_tra_loi_cua_moi_loai_the_hien_nhan_nut_da_bam(browser
 
     await card(page, item["id"]).get_by_role("button", name=button, exact=True).click()
 
-    await expect(card(page, item["id"]).locator(".card-done")).to_have_text(f"✓ Đã trả lời: {button} · Owner")
+    await expect(card(page, item["id"]).locator(".card-done")).to_have_text(f"Đã trả lời: {button} · Owner")
 
 
 async def test_ac3_bam_hoi_o_the_duyet_giai_doan_the_van_mo(browser):
@@ -295,7 +297,7 @@ async def test_ac3_bo_het_de_xuat_o_tro_chuyen_hien_da_tra_loi(browser):
 
     await card(page, "p1").get_by_role("button", name="Bỏ hết").click()
 
-    await expect(card(page, "p1").locator(".card-done")).to_have_text("✓ Đã trả lời: Bỏ hết · Owner")
+    await expect(card(page, "p1").locator(".card-done")).to_have_text("Đã trả lời: Bỏ hết · Owner")
 
 
 # ---- AC-4 / AC-5: the answered card stays through re-renders, until the page reloads or the tab closes ---------------
@@ -312,7 +314,7 @@ async def test_ac4_su_kien_truc_tiep_ve_lai_pane_the_van_da_tra_loi_tai_cho_cu(b
     office.push("interaction.resolved", {"interaction": {"ticket_id": 38}})
     await reloaded(page, office, loads + 1)
 
-    await expect(card(page, "q1").locator(".card-done")).to_have_text("✓ Đã trả lời: Giữ AO-15 · Owner")
+    await expect(card(page, "q1").locator(".card-done")).to_have_text("Đã trả lời: Giữ AO-15 · Owner")
     assert await top(page, "q1") == before
 
 
@@ -331,7 +333,7 @@ async def test_ac4_ticket_tai_lai_truoc_khi_post_tra_ve_the_van_da_tra_loi_tai_c
 
     office.replied.set()
 
-    await expect(card(page, "q1").locator(".card-done")).to_have_text("✓ Đã trả lời: Giữ AO-15 · Owner")
+    await expect(card(page, "q1").locator(".card-done")).to_have_text("Đã trả lời: Giữ AO-15 · Owner")
     assert (await top(page, "q1"), await top(page, "q2")) == before
 
 

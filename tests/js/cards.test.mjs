@@ -10,8 +10,8 @@ const row = (ticket, status = "idle") => ({ ticket, status, title: `Việc ${tic
 const ids = (items) => items.map((x) => x.id);
 const keys = (tickets) => tickets.map((t) => t.ticket);
 
-test("AC-1 an answered card reads '✓ Đã trả lời: <answer> · <who>'", () => {
-  assert.equal(answeredText("Giữ AO-15", "Lan"), "✓ Đã trả lời: Giữ AO-15 · Lan");
+test("AC-1 an answered card reads 'Đã trả lời: <answer> · <who>' (the page adds icon check)", () => {
+  assert.equal(answeredText("Giữ AO-15", "Lan"), "Đã trả lời: Giữ AO-15 · Lan");
 });
 
 test("AC-4 an answered card no longer pending stays at its place", () => {

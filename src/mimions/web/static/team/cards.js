@@ -2,8 +2,9 @@
 // the page reloads; the VIỆC list keeps the order it was drawn in while the mouse is on it.
 // Pure functions: the page (team.js) and its tests (tests/js, node) use the same ones.
 
+// The page puts icon("check") before it.
 export function answeredText(label, who) {
-  return `✓ Đã trả lời: ${label} · ${who}`;
+  return `Đã trả lời: ${label} · ${who}`;
 }
 
 // order: the card ids the pane showed last; pending: the open cards; answered: id → {item} answered on this page.

@@ -1106,9 +1106,13 @@ function paneCards(key, pending) {
   return items;
 }
 
+function doneLine(done) {
+  return `<div class="card-done">${icon("check")} ${esc(answeredText(done.label, done.who))}</div>`;
+}
+
 function cardHtml(item, key) {
   const done = state.answered[item.id];
-  if (done?.folded) return `<div class="card answered folded" data-card="${esc(item.id)}"><div class="card-done">${esc(answeredText(done.label, done.who))}</div></div>`;
+  if (done?.folded) return `<div class="card answered folded" data-card="${esc(item.id)}">${doneLine(done)}</div>`;
   return card(item, key);
 }
 
@@ -1121,11 +1125,11 @@ function paintCards(box) {
     if (done && !done.folded) {
       c.classList.add("answered");
       for (const el of c.querySelectorAll("button, textarea, input, select")) el.disabled = true;
-      c.insertAdjacentHTML("afterbegin", `<div class="card-done">${esc(answeredText(done.label, done.who))}</div>`);
+      c.insertAdjacentHTML("afterbegin", doneLine(done));
     } else if (state.sending[c.dataset.card]) {
       for (const button of c.querySelectorAll("button")) button.disabled = true;
     } else if (!done && error && !c.querySelector(".card-error")) {
-      c.insertAdjacentHTML("beforeend", `<div class="card-error" role="alert">⚠ ${esc(error)}</div>`);
+      c.insertAdjacentHTML("beforeend", `<div class="card-error" role="alert">${icon("exclamation-triangle")} ${esc(error)}</div>`);
     }
   }
 }

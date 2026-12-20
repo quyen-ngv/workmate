@@ -14,6 +14,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from mimions.domain.usage import cost_text, usage_text
+
 WIDTH = 220
 
 
@@ -39,7 +41,7 @@ def line(kind: str, p: dict[str, Any]) -> str | None:
         return f"↻ thử lại {p.get('attempt')}/{p.get('of')} sau {p.get('delay_s')}s: {_short(p.get('error', ''), 160)}"
     if kind == "turn":
         usage = p.get("usage") or {}
-        return f"■ kết thúc lượt ({p.get('status')}) · {usage.get('output_tokens', 0)} token ra · ${p.get('cost_usd') or 0:.2f}" + (f" · lỗi: {_short(p['error'], 160)}" if p.get("error") else "")
+        return f"■ kết thúc lượt ({p.get('status')}) · {usage_text(usage)} · {cost_text(usage, p.get('cost_usd'))}" + (f" · lỗi: {_short(p['error'], 160)}" if p.get("error") else "")
     return None
 
 

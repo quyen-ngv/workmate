@@ -9,6 +9,7 @@ import { addUsage, lineText, nextWaiting, nowText, quotaText, restartView, waitV
 import { globList, ruleFiles, withFiles, withPaths } from "./rules.js";
 import { priorityLabel, priorityOptions } from "./priority.js";
 import { reasonRows, ticketRows } from "./waits.js";
+import { formatCost, isUnmeasured, usageText } from "./usage.js";
 
 const HEADERS = { "X-Requested-With": "mimions", "Content-Type": "application/json" };
 const icons = (names) => Object.fromEntries(Object.entries(names).map(([k, name]) => [k, icon(name)]));
@@ -109,14 +110,9 @@ function ago(ts) {
   return `${Math.round(s / 86400)}d`;
 }
 
-function tokens(u) {
-  if (!u) return 0;
-  return ["input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"].reduce((n, k) => n + (u[k] || 0), 0);
-}
-
 // Runs of a model provider that reported no tokens or has no price (AO-69): their 0 is not shown as a measure.
 function unmeasuredNote(u) {
-  return u?.unmeasured_runs ? ` · ${u.unmeasured_runs} run token/chi phí không đo được` : "";
+  return u?.unmeasured_runs && !isUnmeasured(u) ? ` · ${u.unmeasured_runs} run token/chi phí không đo được` : "";
 }
 
 const fmtTime = (ts) => (ts ? new Date(ts).toLocaleString("vi-VN", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "");
@@ -1220,7 +1216,7 @@ function renderPane(key) {
       <div class="pane-meta">
         ${st.who?.length ? `<span>chờ ${esc(st.who.join(", "))}</span>` : ""}
         ${steps.length ? `<span>bước ${st.steps_done}/${steps.length}</span>` : ""}
-        <span>lần ${st.attempt || 1}</span><span title="stage: lần chạy hiện tại của giai đoạn · ticket: mọi lần chạy của ticket, kể cả review (cùng phạm vi với $)">stage ${st.usage?.unmeasured ? "không đo được" : `${(tokens(st.usage) / 1000).toFixed(1)}k`} · ticket ${(tokens(st.ticket_usage) / 1000).toFixed(1)}k tok${st.usage?.credits ? ` · ${Number(st.usage.credits).toFixed(2)} credit` : ""}${unmeasuredNote(st.ticket_usage)}</span>
+        <span>lần ${st.attempt || 1}</span><span title="stage: lần chạy hiện tại của giai đoạn · ticket: mọi lần chạy của ticket, kể cả review (cùng phạm vi với $)">stage ${usageText(st.usage)} · ticket ${usageText(st.ticket_usage)}${st.usage?.credits ? ` · ${Number(st.usage.credits).toFixed(2)} credit` : ""}${unmeasuredNote(st.ticket_usage)}</span>
         ${budgetChip(d.stage?.budget)}
         ${t.jira_url ? `<a href="${esc(t.jira_url)}" target="_blank" rel="noreferrer">${esc(t.jira_key)}</a>` : ""}
         ${t.pr_url ? `<a href="${esc(t.pr_url)}" target="_blank" rel="noreferrer">PR</a>` : ""}
@@ -1470,9 +1466,9 @@ async function pageNewTask() {
 // What the ticket spent against its cost caps (AO-24); red from 80%.
 function budgetChip(b) {
   if (!b || (!b.spent_usd && !b.cap_usd && !b.stage_cap_usd)) return "";
-  const cap = b.cap_usd ? ` / $${Number(b.cap_usd).toFixed(2)}` : "";
-  const stage = b.stage_cap_usd ? ` · lượt này $${Number(b.stage_spent_usd).toFixed(2)} / $${Number(b.stage_cap_usd).toFixed(2)}` : "";
-  return `<span title="Chi phí đã tiêu so với trần (Cài đặt › Kiểm tra, hoặc nút Kiểm tra của ticket)"${b.percent >= 80 ? ' style="color:var(--red,#c0392b)"' : ""}>$${Number(b.spent_usd).toFixed(2)}${cap}${stage}</span>`;
+  const cap = b.cap_usd ? ` / ${formatCost(Number(b.cap_usd))}` : "";
+  const stage = b.stage_cap_usd ? ` · lượt này ${formatCost(Number(b.stage_spent_usd))} / ${formatCost(Number(b.stage_cap_usd))}` : "";
+  return `<span title="Chi phí đã tiêu so với trần (Cài đặt › Kiểm tra, hoặc nút Kiểm tra của ticket)"${b.percent >= 80 ? ' style="color:var(--red,#c0392b)"' : ""}>${formatCost(Number(b.spent_usd))}${cap}${stage}</span>`;
 }
 
 // The test checks of one ticket: each choice follows the office settings unless the ticket sets its own.
@@ -1581,7 +1577,7 @@ async function pageMetrics(project = "", days = 30) {
       ${tile("Đã đóng", m.closed, `${m.done} xong · ${m.cancelled} huỷ · ${m.open} đang mở`)}
       ${tile("Tỉ lệ merge", n(m.merge_rate, "%"), `${m.merged} merge / ${m.done} ticket xong`)}
       ${tile("Bị mở lại", n(m.reopen_rate, "%"), `${m.reopened} ticket`)}
-      ${tile("Chi phí trung vị / ticket", pt.cost_usd_median === null || pt.cost_usd_median === undefined ? "—" : `$${pt.cost_usd_median}`, `tổng $${n(pt.cost_usd_total)}`)}
+      ${tile("Chi phí trung vị / ticket", pt.cost_usd_median == null ? "—" : formatCost(pt.cost_usd_median), `tổng ${pt.cost_usd_total == null ? "—" : formatCost(pt.cost_usd_total)}`)}
       ${tile("AI làm trung vị / ticket", n(pt.ai_minutes_median, " phút"), `từ lúc tạo tới lúc đóng: ${n(pt.lead_hours_median, " giờ")}`)}
       ${tile("Cổng bị từ chối", m.gates_rejected, `trên ${m.gates_answered} lần trả lời cổng`)}
       ${tile("Miễn check / ép trạng thái", `${m.waived} / ${m.forced}`)}
@@ -1590,7 +1586,7 @@ async function pageMetrics(project = "", days = 30) {
     </div>
     <h3>Theo giai đoạn</h3>
     <table class="list"><tr><th>Giai đoạn</th><th>Ticket</th><th>Lượt</th><th>Lượt / ticket</th><th>Chi phí trung vị</th><th>Thời gian trung vị</th><th>Cổng bị từ chối</th></tr>
-      ${(m.stages || []).map((s) => `<tr><td>${esc(s.stage)}</td><td>${s.tickets}</td><td>${s.attempts}</td><td>${s.attempts_per_ticket}</td><td>${s.cost_usd_median === null ? "—" : `$${s.cost_usd_median}`}</td><td>${n(s.minutes_median, " phút")}</td><td>${s.rejected}</td></tr>`).join("") || '<tr><td colspan="7">Chưa có dữ liệu</td></tr>'}</table>
+      ${(m.stages || []).map((s) => `<tr><td>${esc(s.stage)}</td><td>${s.tickets}</td><td>${s.attempts}</td><td>${s.attempts_per_ticket}</td><td>${s.cost_usd_median == null ? "—" : formatCost(s.cost_usd_median)}</td><td>${n(s.minutes_median, " phút")}</td><td>${s.rejected}</td></tr>`).join("") || '<tr><td colspan="7">Chưa có dữ liệu</td></tr>'}</table>
     <h3>Check fail nhiều nhất</h3>
     <table class="list"><tr><th>Check</th><th>Số lần fail</th><th>Số lần chạy</th><th>Tỉ lệ fail</th></tr>
       ${(m.checks || []).map((c) => `<tr><td>${esc(c.check)}</td><td>${c.failed}</td><td>${c.runs}</td><td>${n(c.fail_rate, "%")}</td></tr>`).join("") || '<tr><td colspan="4">Không có check nào fail</td></tr>'}</table>

@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 from mimions.core.activity import event_line
 from mimions.domain.automation import AutomationStatus
 from mimions.domain.errors import OfficeError
+from mimions.domain.usage import cost_text, format_cost, usage_text
 from mimions.domain.work import ProjectAccess, TicketStatus
 from mimions.services.automations import schedule_text
 
@@ -476,7 +477,7 @@ class Menus:
         for label, days in (("Hôm nay", 1), ("7 ngày", 7)):
             rows = sorted(await self.office.runs.usage_by_actor(since=_since(days)), key=lambda r: -float(r["cost_usd"] or 0))
             total = sum(float(r["cost_usd"] or 0) for r in rows)
-            lines += ["", f"<b>{label}</b> · ≈${total:.2f}"]
+            lines += ["", f"<b>{label}</b> · {format_cost(total)}"]
             lines += [f"• {fmt.esc(names.get(r['actor_id'], r['actor_id']))}: {r['runs']} lượt · {_usage(r)}" for r in rows] or ["• chưa có"]
         await self.bridge.send(thread, "\n".join(lines))
 
@@ -506,5 +507,4 @@ def _since(days: int) -> str:
 
 
 def _usage(u: dict[str, Any]) -> str:
-    total = sum(int(u.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"))
-    return f"{fmt.tokens(total)} tok · ≈${float(u.get('cost_usd') or 0):.3f}"
+    return f"{usage_text(u)} · {cost_text(u, u.get('cost_usd'))}"

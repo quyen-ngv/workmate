@@ -14,7 +14,7 @@ from mimions.domain.errors import NotFound
 from mimions.domain.work import S
 from mimions.engine.workspace import Workspace, drop_worktree, ticket_env, without_office_venv, worktree_git_dir
 
-from .checks import MUTANT_PREFIX, command_list, run_argv
+from .checks import MAIN_RERUN_PREFIX, MUTANT_PREFIX, command_list, run_argv
 
 if TYPE_CHECKING:
     from mimions.app import Office
@@ -85,12 +85,13 @@ class WorkspaceCare:
         return lines
 
     async def drop_leftovers(self) -> list[str]:
-        """Remove the scratch worktrees of mutant runs an office stopped in the middle of (AO-19). Returns the paths."""
+        """Remove the scratch worktrees of mutant runs (AO-19) and of repo:test's runs on main (AO-58) an office stopped
+        in the middle of. Returns the paths."""
         root = self.office.settings.workspaces_dir
         if not root.is_dir():
             return []
         dropped: list[str] = []
-        for path in sorted(p for p in root.iterdir() if p.is_dir() and p.name.startswith(MUTANT_PREFIX)):
+        for path in sorted(p for p in root.iterdir() if p.is_dir() and p.name.startswith((MUTANT_PREFIX, MAIN_RERUN_PREFIX))):
             git_dir = worktree_git_dir(path)
             if git_dir is not None:
                 await drop_worktree(git_dir, path)

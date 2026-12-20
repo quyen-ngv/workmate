@@ -83,6 +83,9 @@ NO_HANDOFF_LINE = "chưa ghi cách kiểm"
 # tests_catch_change builds its mutant in workspaces_dir/.mutant-<KEY> (AO-19); the office removes any left at start
 MUTANT_PREFIX = ".mutant-"
 MUTANT_TESTS_NAMED = 10  # test files named in the check's summary, the rest counted
+# repo:test runs the branch's red tests again on the tip of main in workspaces_dir/.mainred-<KEY> (AO-58)
+MAIN_RERUN_PREFIX = ".mainred-"
+RED_TESTS_NAMED = 10  # red tests named in repo:test's summary, the rest counted
 
 
 class CheckResult(BaseModel):
@@ -96,6 +99,17 @@ class CheckResult(BaseModel):
     @property
     def failed(self) -> bool:
         return self.status == "failed"
+
+
+@dataclass
+class MainRerun:
+    """What the branch's red tests do on the tip of main (AO-58): red there too, or red because of the branch."""
+
+    sha: str = ""
+    preexisting: list[str] = field(default_factory=list)
+    branch: list[str] = field(default_factory=list)
+    problem: str = ""  # why they could not be run on main: the check cannot tell, so it fails
+    output: str = ""
 
 
 @dataclass
@@ -205,7 +219,9 @@ class CheckRunner:
                 if _runs_code(check_id):  # the estimate of its next run ("lần trước ~N", AO-19)
                     result = result.model_copy(update={"data": {**result.data, "seconds": round(time.monotonic() - started, 1)}})
             not_synced = not_synced or (check_id == "main_synced" and result.failed)
-            if memo_key and result.status in ("passed", "failed") and memo_key == await self._memo_key(ctx, check_id):
+            # a verdict against main is not kept: main may be fixed while the branch's HEAD stays the same (AO-58)
+            kept_ok = result.status in ("passed", "failed") and "main" not in result.data
+            if memo_key and kept_ok and memo_key == await self._memo_key(ctx, check_id):
                 self._memo[memo_key] = result
             results.append(result)
             if run_id:
@@ -315,10 +331,12 @@ class CheckRunner:
         if ctx.workspace is None:
             return CheckResult(id=check_id, status="skipped", summary="không có workspace")
         outputs: list[str] = []
-        timeout = float(profile.get("timeouts", {}).get(key, 900)) if isinstance(profile.get("timeouts"), dict) else 900.0
+        timeout = _timeout(profile, key)
         # The commit that was tested, taken before the command runs: flaky_rerun reuses this result when it is unchanged.
         state: dict[str, Any] = {}
         note = ""
+        full = argv_list
+        preexisting: list[str] = []  # red tests that are red on the tip of main too (AO-58)
         if key == "test":
             head, clean = await git_state(ctx.workspace)
             state = {"head": head, "clean": clean} if head else {}
@@ -331,14 +349,84 @@ class CheckRunner:
             run = self.run_tests if key == "test" else run_argv
             code, out, secs = await run(argv, ctx.workspace, timeout=timeout, env=self._env(ctx))
             outputs.append(f"$ {' '.join(argv)}\n{out}\n(exit {code}, {secs:.0f}s)")
-            if code != 0:
-                ref = self._save(ctx, check_id, "\n\n".join(outputs))
-                return CheckResult(
-                    id=check_id, status="failed", summary=f"`{' '.join(argv)[:80]}` → exit {code}{note}", output_ref=ref, data={"exit": code, **state},
-                    detail=self._detail(out),
-                )  # fmt: skip
+            if code == 0:
+                continue
+            nodeids = test_scope.failed_tests(out) if key == "test" and test_scope.runs_pytest(argv) else []
+            rerun = await self._on_main(ctx, full, nodeids) if nodeids else None
+            if rerun is not None:
+                outputs.append(rerun.output)
+                preexisting += rerun.preexisting
+                state = {**state, "main": rerun.sha, "preexisting": preexisting, "branch": rerun.branch}
+                if not rerun.problem and not rerun.branch:
+                    continue  # red on main too: not the branch's doing, the next command still runs
+            ref = self._save(ctx, check_id, "\n\n".join(outputs))
+            return CheckResult(
+                id=check_id, status="failed", summary=f"`{' '.join(argv)[:80]}` → exit {code}{_against_main(rerun)}{note}", output_ref=ref,
+                data={**state, "exit": code}, detail=self._detail(out),
+            )  # fmt: skip
         ref = self._save(ctx, check_id, "\n\n".join(outputs))
-        return CheckResult(id=check_id, status="passed", summary=f"{len(argv_list)} lệnh chạy thành công{note}", output_ref=ref, data=state)
+        summary = f"{len(argv_list)} lệnh chạy thành công{note}"
+        if preexisting:
+            summary = f"⚠️ chỉ có test đỏ sẵn trên main {state['main'][:7]}: {_named(preexisting)}{note}"
+        return CheckResult(id=check_id, status="passed", summary=summary, output_ref=ref, data=state)
+
+    async def _on_main(self, ctx: CheckContext, full: list[list[str]], nodeids: list[str]) -> MainRerun:
+        """Run the branch's red tests again on the tip of main in a scratch worktree, like tests_catch_change: a test main
+        does not have is the branch's without running (AO-58 BR-2, BR-3)."""
+        ws = ctx.workspace
+        if ws is None:
+            return MainRerun(problem="không có workspace")
+        main = ctx.project.main_branch if ctx.project else "main"
+        code, out, _ = await run_argv(["git", "rev-parse", "--verify", "-q", f"{main}^{{commit}}"], ws, timeout=30)
+        if code != 0 or not out.strip():
+            return MainRerun(problem=f"không đọc được commit đỉnh của nhánh {main}")
+        rerun = MainRerun(sha=out.strip())
+        on_main = [n for n in nodeids if await _on_commit(ws, rerun.sha, n)]
+        rerun.branch = [n for n in nodeids if n not in on_main]
+        if not on_main:
+            return rerun
+        profile = ctx.project.profile if ctx.project else {}
+        commands = test_scope.gate_commands(profile, full, on_main, command_list)  # the runner commands, given node ids
+        if not commands:
+            rerun.problem = "lệnh test của project không nhận danh sách test"
+            return rerun
+        scratch = self.office.settings.workspaces_dir / f"{MAIN_RERUN_PREFIX}{ctx.ticket.key}"
+        await drop_worktree(ws, scratch)  # left over by an office that stopped mid-check
+        scratch.parent.mkdir(parents=True, exist_ok=True)
+        made, out, _ = await run_argv(["git", "worktree", "add", "--detach", str(scratch), rerun.sha], ws, timeout=120)
+        if made != 0:
+            await drop_worktree(ws, scratch)
+            rerun.problem = f"không tạo được worktree tạm: {out.strip()[-200:]}"
+            return rerun
+        try:
+            red, rerun.problem, output = await self._run_in(ctx, scratch, commands)
+        finally:
+            await drop_worktree(ws, scratch)
+        rerun.output = f"# chạy lại {len(on_main)} test đỏ trên {main} {rerun.sha[:7]}\n\n{output}"
+        rerun.preexisting = [n for n in on_main if n in red]
+        rerun.branch += [n for n in on_main if n not in red]
+        return rerun
+
+    async def _run_in(self, ctx: CheckContext, scratch: Path, commands: list[list[str]]) -> tuple[list[str], str, str]:
+        """The profile's setup then `commands` in the scratch worktree: (the node ids red there, why the commands ran
+        nothing to compare — setup failed, a time-out… — or "", their output)."""
+        profile = ctx.project.profile if ctx.project else {}
+        timeout = _timeout(profile, "test")
+        outputs: list[str] = []
+        for argv in command_list(profile, "setup"):  # a fresh worktree has no dependencies yet
+            done, out, secs = await run_argv(argv, scratch, timeout=timeout, env=self._env(ctx))
+            outputs.append(f"$ {' '.join(argv)}\n{out}\n(exit {done}, {secs:.0f}s)")
+            if done != 0:
+                return [], f"lệnh setup `{' '.join(argv)[:80]}` lỗi trong worktree tạm (exit {done})", "\n\n".join(outputs)
+        red: list[str] = []
+        for argv in commands:
+            code, out, secs = await self.run_tests(argv, scratch, timeout=timeout, env=self._env(ctx))
+            outputs.append(f"$ {' '.join(argv)}\n{out}\n(exit {code}, {secs:.0f}s)")
+            if code not in (0, 1):  # pytest: 1 = some tests red; any other exit ran nothing to compare
+                problem = "lệnh test hết giờ trên main" if code == 124 else f"lệnh test trên main thoát mã {code}"
+                return [], problem, "\n\n".join(outputs)
+            red += test_scope.failed_tests(out)
+        return red, "", "\n\n".join(outputs)
 
     async def _rule(self, check_id: str, ctx: CheckContext) -> CheckResult:
         rule = await self.office.rules.get(check_id.split(":", 1)[1])
@@ -600,6 +688,41 @@ async def git_state(workspace: Path | None) -> tuple[str | None, bool | None]:
         return None, None
     code, status, _ = await run_argv(["git", "status", "--porcelain"], workspace, timeout=30)
     return head.strip(), code == 0 and not status.strip()
+
+
+def _timeout(profile: dict[str, Any], key: str) -> float:
+    """Seconds a command of the profile may take (`timeouts.<key>`, 900 by default)."""
+    timeouts = profile.get("timeouts")
+    return float(timeouts.get(key, 900)) if isinstance(timeouts, dict) else 900.0
+
+
+async def _on_commit(workspace: Path, sha: str, nodeid: str) -> bool:
+    """Whether commit `sha` has the file and the test function of a pytest node id (a class's method counts)."""
+    path, _, rest = nodeid.partition("::")
+    name = rest.split("::")[-1].split("[")[0]
+    if not re.fullmatch(r"[A-Za-z_]\w*", name):  # not a function name: the run on main tells
+        code, _, _ = await run_argv(["git", "cat-file", "-e", f"{sha}:{path}"], workspace, timeout=30)
+        return code == 0
+    code, _, _ = await run_argv(["git", "grep", "-q", "-E", f"def[[:space:]]+{name}([^[:alnum:]_]|$)", sha, "--", path], workspace, timeout=30)
+    return code == 0
+
+
+def _named(nodeids: list[str]) -> str:
+    """Red tests for a summary: the first RED_TESTS_NAMED by name, the rest counted."""
+    more = f" và {len(nodeids) - RED_TESTS_NAMED} test khác" if len(nodeids) > RED_TESTS_NAMED else ""
+    return ", ".join(nodeids[:RED_TESTS_NAMED]) + more
+
+
+def _against_main(rerun: MainRerun | None) -> str:
+    """What repo:test's failed summary adds about the run on main (AO-58); "" when it did not run there."""
+    if rerun is None:
+        return ""
+    if rerun.problem:
+        return f" · không so được với main: {rerun.problem}"
+    text = f" · test đỏ do nhánh (qua trên main {rerun.sha[:7]} hoặc main chưa có): {_named(rerun.branch)} — gộp main hoặc sửa test"
+    if rerun.preexisting:
+        text += f" · đỏ sẵn trên main: {_named(rerun.preexisting)}"
+    return text
 
 
 def merge_failure(files: list[str], output: str) -> str:

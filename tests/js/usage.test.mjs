@@ -38,6 +38,10 @@ test("AC-8 a provider without a price reads its cost 'không đo được'", () 
   assert.equal(costText({ input_tokens: 1200, cost_unmeasured: true }, null), "không đo được");
 });
 
+test("AO-70 AC-12 a CLI's cost priced by the office reads '(ước tính)'", () => {
+  assert.equal(costText({ input_tokens: 1000, output_tokens: 200, cost_estimated: true }, 0.004), "<$0.01 (ước tính)");
+});
+
 test("AO-77 AC-12 read 967, write 23, input 10 reads 'cache 96,7%'", () => {
   assert.equal(cacheHitText({ cache_read_tokens: 967, cache_write_tokens: 23, input_tokens: 10, output_tokens: 400 }), "cache 96,7%");
 });

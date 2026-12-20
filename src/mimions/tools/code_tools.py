@@ -17,6 +17,8 @@ from mimions.services.codeintel import Repo
 from .registry import ToolCtx, ToolDef, ToolError, schema, source_ref
 
 NOT_INDEXED = "Project này chưa có nguồn code để lập chỉ mục. Gắn một thư mục cục bộ cho project, hoặc kết nối Bitbucket / GitHub trong Cài đặt › Kết nối."
+INDEX_BUSY = "Chỉ mục đang cập nhật, dùng Read/Grep để đọc code lúc này."
+INDEX_WAIT_S = 20.0  # longest a tool waits for a pass before it reads the index it has (AO-86, Owner Q1)
 
 
 async def _repos(ctx: ToolCtx, name: str | None = None) -> list[Repo]:
@@ -30,7 +32,9 @@ async def _repos(ctx: ToolCtx, name: str | None = None) -> list[Repo]:
             raise ToolError(f"Không có repo '{name}' trong phạm vi của ticket. Gọi repo_list để xem các repo.")
     if not repos:
         raise ToolError(NOT_INDEXED)
-    await office.codeintel.ensure(repos)
+    states = await office.codeintel.ensure_within(repos, INDEX_WAIT_S)
+    if all(s.indexed_commit is None and s.updating for s in states):  # a first pass still running: nothing to read yet
+        raise ToolError(INDEX_BUSY)
     return repos
 
 
@@ -48,6 +52,8 @@ def _stale(states: list[IndexState]) -> str:
     for s in states:
         if s.state == "error":
             notes.append(f"⚠ {s.repo}: chỉ mục lỗi ({s.error})")
+        elif s.updating and s.indexed_commit is None:
+            notes.append(f"⚠ {s.repo}: chưa có chỉ mục, đang lập lần đầu (dùng Read/Grep cho repo này)")
         elif s.updating:
             notes.append(f"⚠ {s.repo}: chỉ mục ở commit {str(s.indexed_commit)[:10]}, đang cập nhật")
         elif s.state == "stale":
@@ -68,7 +74,7 @@ async def repo_list(_args: dict[str, Any], ctx: ToolCtx) -> str:
     if not repos:
         return NOT_INDEXED
     lines = []
-    for s in await office.codeintel.ensure(repos):
+    for s in await office.codeintel.ensure_within(repos, INDEX_WAIT_S):
         lines.append(f"- {s.repo}: {s.state}{' (đang cập nhật)' if s.updating else ''}, mức {s.level}, {s.files} file, {s.symbols} ký hiệu, {s.edges} cạnh, "
                      f"commit {str(s.indexed_commit)[:10]}")  # fmt: skip
     return "\n".join(lines)

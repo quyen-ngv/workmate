@@ -11,6 +11,9 @@ import asyncio
 import hashlib
 import logging
 import re
+import sqlite3
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -51,6 +54,11 @@ class Repo:
     remote: RepoRef | None = None  # a repository on a code host (mirrored into <data_dir>/repos/)
 
 
+def _left(deadline: float | None) -> float | None:
+    """Seconds until `deadline` (never below 0); None: no deadline."""
+    return None if deadline is None else max(0.0, deadline - time.monotonic())
+
+
 def slug_of(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9._/-]+", "-", name.strip()).strip("-").lower() or "repo"
 
@@ -63,7 +71,8 @@ class CodeIntelService:
         self._lock = asyncio.Lock()  # one indexing pass at a time; fair: a waiting tool goes before the sweep's next repo
         self._passes = 0  # passes running or waiting for the lock (the lock alone says free while a waiter is next)
         self._pending: set[str] = set()  # repos read as they are while a background pass waits to bring them up to date
-        self._tasks: set[asyncio.Task[Any]] = set()
+        self._tasks: dict[str, asyncio.Task[IndexState | None]] = {}  # the pass of each repository, waited for or not
+        self._stop = threading.Event()  # the office shuts down: a pass in its worker thread ends before its next file
         self.options = IndexOptions()
 
     @property
@@ -90,11 +99,17 @@ class CodeIntelService:
     def busy(self) -> bool:
         return self._lock.locked() or self._passes > 0
 
+    def stop(self) -> None:
+        """The office shuts down: a running pass stops before its next file, and the statement it runs now is cut."""
+        self._stop.set()
+        if self._store is not None:
+            self._store.conn.interrupt()
+
     def close(self) -> None:
         if self._reader is not None and self._reader is not self._store:
             self._reader.close()
         self._reader = None
-        if self._store is not None:
+        if self._store is not None and not self.busy:  # a stopped pass may still be on it in its thread
             self._store.close()
             self._store = None
 
@@ -196,66 +211,96 @@ class CodeIntelService:
                     return state_of(self.store, repo.slug)
                 self.office.bus.publish("index.started", repo=repo.slug)
                 state = await asyncio.to_thread(
-                    index_repo, self.store, repo.slug, source, options or self.options, project_id=repo.project_id, team_id=repo.team_id,
-                    root=str(repo.path or ""), default_branch=repo.branch, connection_id=repo.remote.connection if repo.remote else None,
+                    index_repo, self.store, repo.slug, source, options or self.options, stop=self._stop, project_id=repo.project_id,
+                    team_id=repo.team_id, root=str(repo.path or ""), default_branch=repo.branch,
+                    connection_id=repo.remote.connection if repo.remote else None,
                 )  # fmt: skip
                 self.office.bus.publish("index.finished" if state.state != "error" else "index.failed", repo=repo.slug, state=state.model_dump())
                 return state
             finally:
-                await asyncio.to_thread(self.store.checkpoint)  # the WAL of a pass goes back to 0 bytes, done or failed
+                await self._checkpoint()
+
+    async def _checkpoint(self) -> None:
+        """The WAL of a pass goes back to 0 bytes, done or failed. Not while the office shuts down: the pass's thread
+        may still write on the same connection ("database table is locked", 20/12 10:09)."""
+        if self._stop.is_set():
+            return
+        try:
+            await asyncio.to_thread(self.store.checkpoint)
+        except sqlite3.OperationalError as exc:  # the next pass checkpoints again
+            log.warning("checkpoint of index.db failed: %s", exc)
 
     async def ensure(self, repos: list[Repo]) -> list[IndexState]:
-        """Index what is not indexed yet or is behind its source. A pass that finds nothing changed costs one
-        `git rev-parse` and `git ls-tree`."""
+        """Index what is not indexed yet or is behind its source, one repository after the other, and wait for it. A
+        pass that finds nothing changed costs one `git rev-parse` and `git ls-tree`."""
         states = []
         for repo in repos:
-            row = self.reader.repo(repo.slug)
-            indexed = row is not None and row["indexed_commit"] is not None and row["state"] in ("ready", "indexing")
-            if indexed and (repo.slug in self._pending or (row["state"] == "indexing" and self.busy)):  # type: ignore[index]
-                # its own pass is queued or running: read what was committed before it
-                states.append(self._state(repo.slug, updating=True))
-                continue
-            ready = indexed and row["state"] == "ready"  # type: ignore[index]
-            head = None
-            if ready and repo.path is not None:
-                # a plain folder walks every file for its commit: while a pass runs a tool waits for it a little only
-                wait = HEAD_WAIT_S if self.busy else None
-                try:
-                    head = await asyncio.wait_for(asyncio.to_thread(lambda r=repo: local_source(r.path, r.branch).commit()), wait)  # type: ignore[arg-type]
-                except (SyncError, TimeoutError):
-                    head = None
-            if ready and head is not None and head == row["indexed_commit"]:  # type: ignore[index]
-                states.append(self._state(repo.slug))
-            elif ready and self.busy:
-                # another pass holds the lock (a background sweep of a big repo takes minutes): an AI's code tool
-                # reads the index it has, a little behind, and the repo is brought up to date behind it (AO-13, 19/12)
-                self._refresh_later(repo)
-                states.append(self._state(repo.slug))
-            else:
-                states.append(await self.index(repo))
+            task = await self._pass_for(repo, None)
+            # shielded: a caller that is cancelled must not cut a pass whose thread goes on writing
+            states.append((await asyncio.shield(task) or self._state(repo.slug)) if task is not None else self._state(repo.slug))
         return states
 
-    def _refresh_later(self, repo: Repo) -> None:
-        """One background pass per repository, queued on the lock behind the pass that holds it."""
-        if repo.slug in self._pending:
-            return
+    async def ensure_within(self, repos: list[Repo], limit_s: float) -> list[IndexState]:
+        """`ensure` for an AI's tool: a pass is waited for `limit_s` at most, then the repository is read as it is
+        (marked as updating) while the pass goes on in the background. A tool never runs a pass itself (AO-86: 13
+        minutes of code_outline behind a repo left 'indexing' by a killed office)."""
+        deadline = time.monotonic() + limit_s
+        waited = [task for repo in repos if (task := await self._pass_for(repo, deadline)) is not None]
+        if waited:
+            await asyncio.wait(waited, timeout=_left(deadline))  # never cancels them
+        return [self._state(r.slug) for r in repos]
+
+    async def _pass_for(self, repo: Repo, deadline: float | None) -> asyncio.Task[IndexState | None] | None:
+        """The pass a repository needs before it is read, or None when its index is read as it is (a pass of its
+        own may then be queued behind)."""
+        row = self.reader.repo(repo.slug)
+        if row is None or row["indexed_commit"] is None or row["state"] not in ("ready", "indexing"):
+            return self._refresh_later(repo)  # nothing to read yet
+        if repo.slug in self._pending or row["state"] == "indexing":
+            # its own pass is queued or running, or was cut short (the office killed mid-pass): read what was
+            # committed before it, and bring it up to date behind
+            self._refresh_later(repo)
+            return None
+        head = None
+        if repo.path is not None:
+            # a plain folder walks every file for its commit: while a pass runs a tool waits for it a little only
+            wait = HEAD_WAIT_S if self.busy else _left(deadline)
+            try:
+                head = await asyncio.wait_for(asyncio.to_thread(lambda r=repo: local_source(r.path, r.branch).commit()), wait)  # type: ignore[arg-type]
+            except (SyncError, TimeoutError):
+                head = None
+        if head is not None and head == row["indexed_commit"]:
+            return None
+        # another pass holds the lock (a background sweep of a big repo takes minutes): an AI's code tool reads the
+        # index it has, a little behind, and the repo is brought up to date behind it (AO-13, 19/12)
+        busy = self.busy
+        task = self._refresh_later(repo)
+        return None if busy else task
+
+    def _refresh_later(self, repo: Repo) -> asyncio.Task[IndexState | None]:
+        """One pass per repository at a time, as a task queued on the lock behind the pass that holds it."""
+        task = self._tasks.get(repo.slug)
+        if task is not None and not task.done():
+            return task
         self._pending.add(repo.slug)
 
-        async def run() -> None:
+        async def run() -> IndexState | None:
             try:
-                await self.index(repo)
+                return await self.index(repo)
             except Exception:  # the next sweep tries again
-                log.exception("background index of %s failed", repo.slug)
+                log.exception("index of %s failed", repo.slug)
+                return None
             finally:
                 self._pending.discard(repo.slug)
 
-        task = asyncio.create_task(run())
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        task = asyncio.create_task(run(), name=f"index-{repo.slug}")
+        self._tasks[repo.slug] = task
+        task.add_done_callback(lambda done: self._tasks.pop(repo.slug) if self._tasks.get(repo.slug) is done else None)
+        return task
 
-    def _state(self, slug: str, *, updating: bool = False) -> IndexState:
+    def _state(self, slug: str) -> IndexState:
         state = state_of(self.reader, slug)
-        updating = updating or slug in self._pending or (state.state == "indexing" and state.indexed_commit is not None and self.busy)
+        updating = slug in self._pending or (state.state == "indexing" and state.indexed_commit is not None and self.busy)
         return state.model_copy(update={"updating": True}) if updating else state
 
     async def status(self, repos: list[Repo]) -> list[IndexState]:

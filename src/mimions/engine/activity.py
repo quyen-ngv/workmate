@@ -93,6 +93,10 @@ class ActivityTracker:
     def forget(self, run_id: str) -> None:
         self.calls.pop(run_id, None)
 
+    def open_calls(self, run_id: str) -> list[tuple[str, dict[str, Any]]]:
+        """The tools of a run still waiting for their result: (name without the mcp prefix, input)."""
+        return [(call.tool, call.args) for call in (self.calls.get(run_id) or {}).values()]
+
     def waiting(self, run_id: str) -> dict[str, str] | None:
         """The tool of a run that has waited longest for its result (AO-16 BR-1), or None."""
         calls = {call_id: call for call_id, call in (self.calls.get(run_id) or {}).items() if call.tool not in CHECKING_TOOLS}

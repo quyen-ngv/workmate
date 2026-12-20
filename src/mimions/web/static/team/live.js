@@ -99,6 +99,15 @@ export function quotaText(hold) {
   return `Office đang giữ ticket mới vì hạn mức AI${limit}${used}${again}`;
 }
 
+// The page's band while a merged change of the office's code waits for its restart (AO-83), from /api/board
+// restart_hold ({ticket, since, runs}); null when nothing is held.
+export function restartHoldText(hold) {
+  if (!hold) return null;
+  const runs = Number(hold.runs);
+  const left = runs > 0 ? `chờ ${runs} lượt dừng ở bước kế` : "đang khởi động lại";
+  return `Office khởi động lại sau merge ${hold.ticket}: ${left}`;
+}
+
 // The text of a timeline line: the AI's reasoning folds to one short line, a click opens it whole (AO-16 AC-13).
 export function lineText(a) {
   return a.kind === "thinking" ? "Suy nghĩ" : a.title;

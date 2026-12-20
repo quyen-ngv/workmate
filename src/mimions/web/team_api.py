@@ -300,6 +300,7 @@ def register(app: FastAPI, office: Office) -> None:
             "backlog": backlog,
             "projects": [{"id": p.id, "name": p.name} for p in await office.projects.list()],  # choices on proposal cards
             "quota_hold": office.scheduler.quota_hold(),  # the page's band while new ticket runs wait for the quota (AO-79)
+            "restart_hold": office.self_improve.hold_view(),  # the band while a merged change waits for its restart (AO-83)
         }
 
     # ---- stages ----------------------------------------------------------------------------------------------

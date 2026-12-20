@@ -25,6 +25,8 @@ class SelfImprove(BaseModel):
     auto_approve: bool = True  # pass the stage gates of its own tickets (requirement, plan, knowledge)
     auto_merge: bool = True  # merge its own ticket at stage pr (the project's tests run on the merge first)
     auto_restart: bool = True  # after a merge: finish the runs in progress, then restart on the new code
+    # the runs in progress stop at their next tool call; past this many minutes the ones still in a tool are cut (AO-83)
+    restart_yield_min: float = 5
 
 
 class Settings(BaseModel):

@@ -13,12 +13,12 @@ from typing import TYPE_CHECKING, Any
 
 from mimions import proctree
 from mimions.core.http import node_ca_file
+from mimions.domain.cli_agents import KIRO, cli_model, profile_of
 from mimions.domain.errors import Conflict, OfficeError
 from mimions.domain.run import Run, RunKind, RunStatus, TurnResult, TurnStatus, Usage, WakeRequest, WakeSource
 from mimions.domain.work import Comment, InteractionKind, InteractionStatus, Ticket, TicketStatus
 from mimions.ports.connection import Capability
 from mimions.runtimes.base import TurnSpec
-from mimions.runtimes.router import is_kiro
 from mimions.services import pricing
 from mimions.services.chat import handle
 from mimions.services.checks import command_list, run_argv
@@ -63,6 +63,7 @@ MAX_CONTINUATIONS = 3  # automatic "continue" wakes in a row after an actor sets
 PROGRESS_EVENTS = {"text", "thinking", "tool_use"}  # once one arrives, only a network/API failure is re-run
 SHELL_TOOLS = {"Bash", "PowerShell"}
 ABORT_GRACE_S = 15.0  # a stalled runtime that was stopped has this long to return before its turn is cancelled
+YIELD_NOTE = "⏸ Tạm dừng để office khởi động lại chạy bản mới sau merge; tự làm tiếp từ chỗ đang dở trên bản mới."
 
 
 class Executor:
@@ -70,6 +71,7 @@ class Executor:
         self.office = office
         self._stopped: set[str] = set()  # runs stopped by a person; checked between tries of a failed turn
         self._retry_waits: dict[str, asyncio.Event] = {}  # run_id → wakes the wait before the next try
+        self._yielding: set[str] = set()  # runs asked to stop at their next tool call for a restart after a merge (AO-83)
         # chat session key → memories (id, content) already in that session's transcript: a resumed chat is not
         # told the same memories with every message (they would pile up in its context)
         self._chat_memories: dict[str, set[tuple[int, str]]] = {}
@@ -81,9 +83,8 @@ class Executor:
         assert wake.ticket_id is not None
         await office.runs.start(Run(id=run_id, actor_id=actor.id, kind=RunKind.TICKET, ticket_id=wake.ticket_id))
 
-        change_wake = any(r.get("change") for r in wake.payload.get("reasons", []))
         try:
-            ticket = await office.tickets.checkout(wake.ticket_id, actor.id, run_id, ignore_blockers=change_wake)
+            ticket = await office.tickets.checkout(wake.ticket_id, actor.id, run_id, ignore_blockers=wake.is_change)
         except Conflict as exc:
             await office.runs.event(run_id, "skipped", {"reason": str(exc)})
             await office.runs.finish(run_id, RunStatus.CANCELLED, error=str(exc))
@@ -157,8 +158,8 @@ class Executor:
             mcp_servers: dict[str, Any] = {}
             if stage_run is not None:
                 compiled = await office.rules.compile(ticket=ticket, project=project, stage=stage_run.stage)
-                if is_kiro(model):
-                    compiled = inline_scoped(compiled)  # Kiro passes no note after a tool on: path rules stay in the prompt
+                if profile_of(model) is not None:
+                    compiled = inline_scoped(compiled)  # an ACP CLI passes no note after a tool on: path rules stay in the prompt
                 gate.policies, gate.scoped_rules = compiled.policies, compiled.scoped
                 await office.stages.set_rules(stage_run.id, compiled.refs)
                 if compiled.refs:
@@ -241,7 +242,7 @@ class Executor:
             edits = _edit_notifier(office, ws.path, f"project:{project.id}" if ws.direct and project else f"ticket:{root.key}")
             result = await self._turn(spec, gate, extra_sink=edits)
             for _ in range(office.settings.corrective_turns):
-                if not await self._needs_disposition(result, ticket.id, run_id):
+                if gate.yielded or not await self._needs_disposition(result, ticket.id, run_id):
                     break
                 reminder = prompt_pack.disposition_reminder if stage_run is not None else context.disposition_reminder
                 spec.prompt = reminder(ticket.key)
@@ -276,6 +277,7 @@ class Executor:
             await self._fallback(ticket, run_id, "Lượt chạy bị dừng đột ngột; xem nhật ký ở mục Hoạt động.")
         finally:
             office.gates.pop(run_id, None)
+            self._yielding.discard(run_id)
             if gate is not None and gate.watchdog is not None:
                 await gate.watchdog.stop()
             if guard is not None:
@@ -332,10 +334,13 @@ class Executor:
         return pick_model(chosen, ticket.stage, levels), pick_effort(chosen, ticket.stage, effort)
 
     def _runtime_suffix(self, model: str) -> str:
-        """Sessions of each runtime live apart (Kiro, each model provider): one is never resumed on another."""
+        """Sessions of each runtime live apart (each CLI, each model provider): one is never resumed on another."""
+        profile = profile_of(model)
+        if profile is not None:
+            return f":{profile.prefix}"
         if self.office.providers.is_provider(model):
             return f":{self.office.providers.runtime_name(model)}"
-        return ":kiro" if is_kiro(model) else ""
+        return ""
 
     async def _check_tools(self, model: str) -> None:
         """A provider's model declared without tool calling cannot work: the run fails before any request (AO-69 Q5)."""
@@ -734,6 +739,7 @@ class Executor:
                 mark = guard.clock.now() if guard is not None else 0.0
                 result = await self._run_once(spec, watched, sink, stall)
                 result.usage.model = result.usage.model or spec.model or ""
+                _price_cli_turn(result, spec.model)
                 if result.status == TurnStatus.ERROR and failures.rate_limited(result.error):
                     # One place for both runtimes (Kiro's throttling text too): a rate limit waits for its reset in _settle,
                     # it is not a network failure to retry at once.
@@ -814,6 +820,13 @@ class Executor:
                 with contextlib.suppress(BaseException):
                     await turn
 
+    def yield_run(self, run_id: str) -> None:
+        """Ask a ticket run to stop at its next tool call: the office restarts on merged code (AO-83)."""
+        self._yielding.add(run_id)
+
+    def yielding(self, run_id: str) -> bool:
+        return run_id in self._yielding
+
     def stop(self, run_id: str) -> None:
         """Stop a run between two tries of a failed turn (the runtime has no process to interrupt then)."""
         self._stopped.add(run_id)
@@ -883,17 +896,26 @@ class Executor:
             )
             return RunStatus.FAILED, "rate limited"
 
+        if gate.yielded and result.status in (TurnStatus.COMPLETED, TurnStatus.CANCELLED):
+            # Stopped at a tool call for the restart after a merge (AO-83): the session is kept, so the wake, held until
+            # the office runs the new code, resumes it where it stopped.
+            await self._fallback(current, run_id, YIELD_NOTE)
+            await office.wakes.enqueue(actor_id, WakeSource.MANUAL, ticket_id=ticket.id, payload={"restart_yield": True})
+            return RunStatus.CANCELLED, "dừng ở lần gọi tool kế tiếp để office khởi động lại"
+
         if result.status == TurnStatus.MAX_TURNS and await self._can_continue(run_id):
             # Out of steps for one run, not stuck: the session keeps the progress, so carry on in a fresh run.
             await self._fallback(current, run_id, "Hết số bước của một lượt; tự làm tiếp từ chỗ đang dở.", to=S.TODO)
             await self._continue_later(actor_id, ticket.id, run_id)
             return RunStatus.SUCCEEDED, "hết số bước của một lượt, đang làm tiếp"
 
-        if result.status == TurnStatus.ERROR and result.failure_kind == failures.FailureKind.NETWORK and still_mine and not current.paused:
+        # a CLI that calls whatever its own settings say (Codex, Gemini CLI…) has no address to probe: no network wait
+        api = office.providers.api_url(runtime) or failures.api_url(runtime, office.settings.network_probe_urls, os.environ)
+        network = result.failure_kind == failures.FailureKind.NETWORK and api is not None
+        if result.status == TurnStatus.ERROR and network and still_mine and not current.paused:
             # Out of retries for the network (AO-36): the ticket waits for the network and runs again by itself.
             result.error = failures.run_error(result.failure_kind, runtime, result.retries, result.error)
             not_before = datetime.now(UTC) + timedelta(seconds=office.settings.network_probe_s)
-            api = office.providers.api_url(runtime) or failures.api_url(runtime, office.settings.network_probe_urls, os.environ)
             await office.tickets.transition(
                 ticket.id, S.TODO, by="office", run_id=run_id, comment=f"⏳ Chờ mạng, thử lại lúc {not_before.astimezone():%H:%M}. {result.error}"
             )
@@ -1064,6 +1086,20 @@ def _model_for(office: Office, actor: Actor, position: Position) -> str:
     return actor.model or position.model or office.settings.default_model
 
 
+def _price_cli_turn(result: TurnResult, model: str) -> None:
+    """A turn on a CLI other than Kiro (AO-70 BR-5) that reported no cost: its tokens priced from the table, marked
+    estimated; no tokens, or a model the table does not price → the cost is not measurable, never 0."""
+    profile = profile_of(model)
+    if profile is None or profile == KIRO or result.cost_usd:
+        return
+    price = pricing.price_of(cli_model(result.usage.model))
+    if result.usage.unmeasured or price is None:
+        result.usage.cost_unmeasured = True
+        return
+    result.cost_usd = pricing.estimate(result.usage.model_copy(update={"model": cli_model(result.usage.model)}))
+    result.usage.cost_estimated = True
+
+
 def _tokens(usage: Usage) -> int:
     return usage.total()
 
@@ -1076,7 +1112,7 @@ def _with_live(usage: Usage, cost: float, live: Usage) -> tuple[Usage, float]:
         return usage, cost
     total = Usage(
         **{k: getattr(usage, k) + getattr(gap, k) for k in LIVE_KEYS}, credits=usage.credits, model=gap.model,
-        unmeasured=usage.unmeasured, cost_unmeasured=usage.cost_unmeasured,
+        unmeasured=usage.unmeasured, cost_unmeasured=usage.cost_unmeasured, cost_estimated=usage.cost_estimated,
     )  # fmt: skip
     return total, cost + pricing.estimate(gap)
 
@@ -1094,6 +1130,7 @@ def _add(usage: Usage, cost: float, result: TurnResult) -> tuple[Usage, float]:
             model=u.model or usage.model,
             unmeasured=usage.unmeasured or u.unmeasured,  # one turn not measured: the run's total is not either
             cost_unmeasured=usage.cost_unmeasured or u.cost_unmeasured,
+            cost_estimated=usage.cost_estimated or u.cost_estimated,
         ),
         cost + result.cost_usd,
     )

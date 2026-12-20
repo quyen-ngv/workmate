@@ -19,7 +19,6 @@ from mimions.domain.org import ActorStatus
 from mimions.domain.run import RunStatus, WakeRequest
 from mimions.domain.work import ProjectAccess, Ticket, TicketStatus
 from mimions.engine import overlap
-from mimions.engine.executor import runtime_name
 from mimions.services.wakes import only_comments
 
 if TYPE_CHECKING:
@@ -208,7 +207,7 @@ class Scheduler:
         ticket = await office.tickets.get(wake.ticket_id)
         actor = await office.org.get_actor(wake.actor_id)
         model, _ = await office.executor.ticket_model(ticket, actor, await office.org.get_position(actor.position_id))
-        readiness = await office.preflight.check(runtime_name(model))
+        readiness = await office.preflight.check(office.providers.runtime_name(model))
         if readiness.problem is None:
             return True
         await office.preflight.hold(wake, ticket, readiness)

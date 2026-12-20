@@ -25,6 +25,8 @@ BUILTIN = {
     "http": "mimions.adapters.generic.http:GenericHttp",
     "mcp": "mimions.adapters.generic.mcp:GenericMcp",
     "command": "mimions.adapters.generic.command:GenericCommand",
+    # a model provider over the OpenAI Chat Completions API: its id prefixes the model chain (AO-69)
+    "openai_compatible": "mimions.adapters.openai_compatible:OpenAICompatible",
 }
 ENTRY_POINT_GROUP = "mimions.adapters"
 

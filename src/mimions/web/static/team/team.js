@@ -114,6 +114,11 @@ function tokens(u) {
   return ["input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"].reduce((n, k) => n + (u[k] || 0), 0);
 }
 
+// Runs of a model provider that reported no tokens or has no price (AO-69): their 0 is not shown as a measure.
+function unmeasuredNote(u) {
+  return u?.unmeasured_runs ? ` · ${u.unmeasured_runs} run token/chi phí không đo được` : "";
+}
+
 const fmtTime = (ts) => (ts ? new Date(ts).toLocaleString("vi-VN", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "");
 const meName = () => (state.me === "user" ? "Owner" : state.me);
 // A server message for a person: no finding hashes ("[x1f0a9c2] ") in it.
@@ -1208,7 +1213,7 @@ function renderPane(key) {
       <div class="pane-meta">
         ${st.who?.length ? `<span>chờ ${esc(st.who.join(", "))}</span>` : ""}
         ${steps.length ? `<span>bước ${st.steps_done}/${steps.length}</span>` : ""}
-        <span>lần ${st.attempt || 1}</span><span title="stage: lần chạy hiện tại của giai đoạn · ticket: mọi lần chạy của ticket, kể cả review (cùng phạm vi với $)">stage ${(tokens(st.usage) / 1000).toFixed(1)}k · ticket ${(tokens(st.ticket_usage) / 1000).toFixed(1)}k tok${st.usage?.credits ? ` · ${Number(st.usage.credits).toFixed(2)} credit` : ""}</span>
+        <span>lần ${st.attempt || 1}</span><span title="stage: lần chạy hiện tại của giai đoạn · ticket: mọi lần chạy của ticket, kể cả review (cùng phạm vi với $)">stage ${st.usage?.unmeasured ? "không đo được" : `${(tokens(st.usage) / 1000).toFixed(1)}k`} · ticket ${(tokens(st.ticket_usage) / 1000).toFixed(1)}k tok${st.usage?.credits ? ` · ${Number(st.usage.credits).toFixed(2)} credit` : ""}${unmeasuredNote(st.ticket_usage)}</span>
         ${budgetChip(d.stage?.budget)}
         ${t.jira_url ? `<a href="${esc(t.jira_url)}" target="_blank" rel="noreferrer">${esc(t.jira_key)}</a>` : ""}
         ${t.pr_url ? `<a href="${esc(t.pr_url)}" target="_blank" rel="noreferrer">PR</a>` : ""}

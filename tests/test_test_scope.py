@@ -237,3 +237,91 @@ def test_a_tickets_options_keep_only_what_it_may_choose() -> None:
     given = {"test_scope": "some", "flaky_rerun": True, "tests_catch_change": None, "repo:test": False}
 
     assert clean_options(given) == {"flaky_rerun": True, "repo:test": False}
+
+
+def make_billing_central(repo: Path) -> None:
+    """On main: 8 more test files name billing.py (9 of 13), and test_mailer.py is a test pytest can run."""
+    for n in range(8):
+        (repo / f"tests/test_m{n}.py").write_text("from app import billing\n", encoding="utf-8")
+    (repo / "tests/test_mailer.py").write_text("MODULE = 'app.mailer'\n\n\ndef test_send():\n    assert MODULE\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "many tests on billing")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "t/work")
+    git(repo, "checkout", "-q", "t/work")
+
+
+def test_ac1_select_skipping_the_central_file_keeps_the_tests_of_the_others(repo) -> None:
+    make_billing_central(repo)
+    tracked = [str(p.relative_to(repo).as_posix()) for p in (repo / "tests").glob("*.py")]
+
+    chosen = test_scope.select(repo, ["src/app/billing.py", "src/app/mailer.py"], tracked, skip_central=True)
+
+    assert chosen == (["tests/test_mailer.py"], "src/app/billing.py")
+
+
+async def test_ac1_the_check_still_runs_the_whole_suite_for_a_central_file(repo) -> None:
+    make_billing_central(repo)
+    change(repo, "src/app/billing.py")
+    change(repo, "src/app/mailer.py")
+
+    p = await plan(repo)
+
+    assert p.scope == "all"
+    assert p.note == "toàn bộ test (hơn nửa số file test nhắc tới src/app/billing.py)"
+
+
+async def test_ac1_skipping_with_only_the_central_file_changed_runs_the_whole_suite(repo) -> None:
+    make_billing_central(repo)
+    change(repo, "src/app/billing.py")
+
+    p = test_scope._plan(repo, "main", {}, FULL, command_list, "changed", True)
+
+    assert p.scope == "all"
+    assert p.note == "toàn bộ test (hơn nửa số file test nhắc tới src/app/billing.py)"
+
+
+def tool_ctx(repo: Path, full: list[str]) -> object:
+    from mimions.tools.registry import ToolCtx
+
+    ticket = SimpleNamespace(id=1, key="AO-1", project_id=7)
+    project = SimpleNamespace(profile={"test": full}, main_branch="main")
+
+    async def get_ticket(_ticket_id: int) -> SimpleNamespace:
+        return ticket
+
+    async def get_project(_project_id: int) -> SimpleNamespace:
+        return project
+
+    office = SimpleNamespace(tickets=SimpleNamespace(get=get_ticket), projects=SimpleNamespace(get=get_project))
+    return ToolCtx(office, None, None, "run_1", ticket_id=1, workspace=repo)  # type: ignore[arg-type]
+
+
+async def test_ac2_test_related_with_only_a_central_file_changed_runs_nothing_and_warns_of_the_limit(repo) -> None:
+    from mimions.tools.stage_tools import test_related
+
+    make_billing_central(repo)
+    change(repo, "src/app/billing.py")
+
+    out = await test_related({}, tool_ctx(repo, ["no-such-runner", "pytest"]))
+
+    assert out.startswith("No related test file found (toàn bộ test (hơn nửa số file test nhắc tới src/app/billing.py)).")
+    assert "longer than the 900s command limit: run the one test file that covers your change yourself" in out
+
+
+async def test_ac3_test_related_runs_the_tests_of_the_other_changed_files(repo) -> None:
+    import sys
+
+    from mimions.tools.stage_tools import test_related
+
+    make_billing_central(repo)
+    change(repo, "src/app/billing.py")
+    change(repo, "src/app/mailer.py")
+
+    out = await test_related({}, tool_ctx(repo, [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]))
+
+    assert out.splitlines()[0] == (
+        "Scope: 1 file test liên quan tới 2 file đã đổi; bỏ qua src/app/billing.py (hơn nửa số file test nhắc tới), "
+        "toàn bộ test chạy ở check repo:test khi stage_complete"
+    )
+    assert "-p no:cacheprovider tests/test_mailer.py → exit 0" in out

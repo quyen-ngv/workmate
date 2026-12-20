@@ -137,8 +137,10 @@ def names_of(path: str) -> list[str]:
     return out
 
 
-def select(ws: Path, changed: list[str], tracked: list[str]) -> tuple[list[str], str | None]:
-    """(test files the change needs, as paths from the repo root; a changed file most tests name, if there is one)."""
+def select(ws: Path, changed: list[str], tracked: list[str], skip_central: bool = False) -> tuple[list[str], str | None]:
+    """(test files the change needs, as paths from the repo root; the changed files most tests name, if any).
+    A central file makes the list empty (the whole suite), unless `skip_central`: then the tests of the other
+    changed files are kept (test_related, AO-60: one comment line in config.py made the AI run the whole suite)."""
     tests = sorted({p for p in [*tracked, *changed] if runnable(p) and (ws / p).is_file()})
     chosen = {p for p in changed if p in tests}
     words = {w: p for p in changed if p not in tests for w in names_of(p)}  # word → the changed file it stands for
@@ -156,11 +158,14 @@ def select(ws: Path, changed: list[str], tracked: list[str]) -> tuple[list[str],
             continue
         for word in set(pattern.findall(text)):
             named[word].add(test)
+    # most tests name it: the change reaches the whole suite
+    central = sorted({words[w] for w, hits in named.items() if len(tests) >= MIN_TESTS_FOR_MOST and len(hits) > len(tests) * MOST})
+    if central and not skip_central:
+        return [], ", ".join(central)
     for word, hits in named.items():
-        if len(tests) >= MIN_TESTS_FOR_MOST and len(hits) > len(tests) * MOST:
-            return [], words[word]  # most tests name it: the change reaches the whole suite
-        chosen |= hits
-    return sorted(chosen), None
+        if words[word] not in central:
+            chosen |= hits
+    return sorted(chosen), ", ".join(central) or None
 
 
 def commands_for(profile: dict[str, Any], full: list[list[str]], tests: list[str], command_list: Any) -> list[list[str]] | None:
@@ -234,7 +239,9 @@ def _changed(ws: Path, main: str) -> list[str] | None:
     return sorted({*committed, *loose})
 
 
-def _plan(ws: Path, main: str, profile: dict[str, Any], full: list[list[str]], command_list: Any, scope: str = "changed") -> Plan:
+def _plan(
+    ws: Path, main: str, profile: dict[str, Any], full: list[list[str]], command_list: Any, scope: str = "changed", skip_central: bool = False
+) -> Plan:
     def whole(why: str) -> Plan:
         return Plan(full, "all", f"toàn bộ test ({why})")
 
@@ -254,8 +261,8 @@ def _plan(ws: Path, main: str, profile: dict[str, Any], full: list[list[str]], c
         return Plan(commands, "touched", f"chỉ {len(own)} file test mới hoặc đã sửa của nhánh", own)
     if name := needs_whole_suite(changed):
         return whole(f"thay đổi có {name}, file mà mọi test phụ thuộc")
-    tests, central = select(ws, changed, _git_lines(ws, "ls-files") or [])
-    if central:
+    tests, central = select(ws, changed, _git_lines(ws, "ls-files") or [], skip_central)
+    if central and not tests:
         return whole(f"hơn nửa số file test nhắc tới {central}")
     if not tests:
         return whole("không tìm thấy file test nào nhắc tới các file đã đổi")
@@ -264,7 +271,10 @@ def _plan(ws: Path, main: str, profile: dict[str, Any], full: list[list[str]], c
     commands = commands_for(profile, full, tests, command_list)
     if commands is None:
         return whole("lệnh test của project không nhận danh sách file; khai `test_changed` có {tests} trong profile để chạy theo thay đổi")
-    return Plan(commands, "changed", f"{len(tests)} file test liên quan tới {len(changed)} file đã đổi", tests)
+    note = f"{len(tests)} file test liên quan tới {len(changed)} file đã đổi"
+    if central:
+        note += f"; bỏ qua {central} (hơn nửa số file test nhắc tới), toàn bộ test chạy ở check repo:test khi stage_complete"
+    return Plan(commands, "changed", note, tests)
 
 
 async def plan(settings: Any, ws: Path, main: str, profile: dict[str, Any], full: list[list[str]], command_list: Any, ticket: Any = None) -> Plan:

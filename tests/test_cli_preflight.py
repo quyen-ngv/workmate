@@ -107,6 +107,16 @@ async def test_ac6_an_installed_cli_that_is_signed_in_starts_the_run(office: Off
     assert len(await office.runs.for_ticket(ticket.id)) == 1
 
 
+async def test_ac6_a_cli_without_a_fixed_api_starts_even_when_no_address_answers(office: Office, bin_dir: Path) -> None:
+    install(bin_dir, "opencode")
+    office.preflight.transport = httpx.MockTransport(Road())  # type: ignore[union-attr]  # every address is down
+
+    ticket = await start(office, model="opencode:anthropic/claude-sonnet-5-5")
+
+    assert len(await office.runs.for_ticket(ticket.id)) == 1
+    assert await office.wakes.network_waits() == []
+
+
 # ---- AC-7: the CLI installed meanwhile → the ticket runs by itself ------------------------------------------------------
 
 

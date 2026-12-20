@@ -147,6 +147,8 @@ class Preflight:
         if await self._signed_in(runtime) is False:
             return Readiness(runtime, SIGN_IN, detail="not signed in")
         api = runtime_api.api_url(runtime, self.office.settings.network_probe_urls, os.environ)
+        if api is None:
+            return Readiness(runtime)  # a CLI that calls whatever its settings say: no address to probe
         state, detail = await doctor.tls_probe(api, transport=self.transport)
         if state != "ok":
             return Readiness(runtime, NETWORK, api, detail)

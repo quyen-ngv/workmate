@@ -64,6 +64,13 @@ async def test_ac11_another_cli_error_does_not_wait_for_a_sign_in(office: Office
     assert await office.wakes.sign_in_waits() == []
 
 
+async def test_ac11_a_cli_network_error_without_a_fixed_api_fails_without_a_network_wait(office: Office) -> None:
+    run = await only_run(office, "Sửa CLI_NETWORK_FAIL", "gemini-cli:m1")
+
+    assert run.error_kind == "network"
+    assert await office.wakes.network_waits() == []
+
+
 # ---- AC-12: reported tokens → a cost estimated from the price table ---------------------------------------------------
 
 

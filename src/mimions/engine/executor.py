@@ -892,11 +892,13 @@ class Executor:
             await self._continue_later(actor_id, ticket.id, run_id)
             return RunStatus.SUCCEEDED, "hết số bước của một lượt, đang làm tiếp"
 
-        if result.status == TurnStatus.ERROR and result.failure_kind == failures.FailureKind.NETWORK and still_mine and not current.paused:
+        # a CLI that calls whatever its own settings say (Codex, Gemini CLI…) has no address to probe: no network wait
+        api = office.providers.api_url(runtime) or failures.api_url(runtime, office.settings.network_probe_urls, os.environ)
+        network = result.failure_kind == failures.FailureKind.NETWORK and api is not None
+        if result.status == TurnStatus.ERROR and network and still_mine and not current.paused:
             # Out of retries for the network (AO-36): the ticket waits for the network and runs again by itself.
             result.error = failures.run_error(result.failure_kind, runtime, result.retries, result.error)
             not_before = datetime.now(UTC) + timedelta(seconds=office.settings.network_probe_s)
-            api = office.providers.api_url(runtime) or failures.api_url(runtime, office.settings.network_probe_urls, os.environ)
             await office.tickets.transition(
                 ticket.id, S.TODO, by="office", run_id=run_id, comment=f"⏳ Chờ mạng, thử lại lúc {not_before.astimezone():%H:%M}. {result.error}"
             )

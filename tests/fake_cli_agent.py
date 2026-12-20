@@ -6,7 +6,8 @@ was asked for, what the client answered. A word in the prompt picks what the tur
 - WRITE_OUTSIDE / WRITE_INSIDE: writes ../ngoai.txt / src/app.py through the client (fs/write_text_file);
 - OFFICE_TOOL: calls the office tool ticket_comment over the MCP server the client passed in session/new;
 - LONG: says one line, then waits until the client cancels the turn;
-- CLI_AUTH_FAIL / CLI_INTERNAL_FAIL: the prompt fails with "Authentication required" / "Internal error";
+- CLI_AUTH_FAIL / CLI_INTERNAL_FAIL / CLI_NETWORK_FAIL: the prompt fails with "Authentication required" / "Internal
+  error" / "TypeError: fetch failed";
 - CLI_NO_USAGE / CLI_ZERO_USAGE: reports no usage / 0 tokens (else 1000 in, 200 out).
 
 FAKE_ACP_EXIT=1: exits before answering anything, with a line on stderr. FAKE_ACP_LOAD=0: no session/load;
@@ -75,8 +76,9 @@ def prompt(msg_id: object, params: dict, sessions: dict) -> None:
     text = params["prompt"][0]["text"]
     LOG["first_prompt"] = text[:200]
     sep = "\\" if "\\" in state["cwd"] else "/"
-    if "CLI_AUTH_FAIL" in text or "CLI_INTERNAL_FAIL" in text:
-        message = "Authentication required" if "CLI_AUTH_FAIL" in text else "Internal error"
+    failures = {"CLI_AUTH_FAIL": "Authentication required", "CLI_INTERNAL_FAIL": "Internal error", "CLI_NETWORK_FAIL": "TypeError: fetch failed"}
+    message = next((m for word, m in failures.items() if word in text), None)
+    if message is not None:
         send({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32000, "message": message}})
         return
     if "LONG" in text:

@@ -17,6 +17,7 @@ from mimions.domain.cli_agents import CODEX, GEMINI_CLI, OPENCODE, PROFILES, QWE
 from mimions.domain.run import TurnStatus
 from mimions.runtimes.acp import AcpRuntime
 from mimions.runtimes.base import GateDecision, GateResult, TurnSpec
+from mimions.runtimes.kiro_acp import KiroAcpRuntime
 from mimions.runtimes.router import RuntimeRouter
 from mimions.tools.registry import BoundTool, ToolDef, schema
 
@@ -189,8 +190,8 @@ def gone_within(pid: int, timeout: float) -> bool:
 
 
 def long_started(workspace: Path) -> bool:
-    path = workspace / "agent_log.json"
-    return path.exists() and agent_log(workspace).get("long_started") is True
+    path = workspace / "agent_log.json"  # read while the fake CLI may be writing it: never parsed half-written
+    return path.exists() and '"long_started": true' in path.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("profile", CLIS, ids=IDS)
@@ -311,6 +312,17 @@ async def test_ac15_a_prefix_that_only_looks_like_a_cli_runs_on_claude(model: st
     picked = await router().run_turn(spec, None, None)  # type: ignore[arg-type]
 
     assert picked == "claude"
+
+
+async def test_ac16_kiro_through_the_router_runs_on_the_shared_runtime_as_before(workspace: Path) -> None:
+    (workspace / "notes.md").write_text("ghi chú", encoding="utf-8")
+    kiro = KiroAcpRuntime(command=[sys.executable, str(Path(__file__).parent / "fake_acp_agent.py")])
+    spec = spec_for(workspace, "Làm AO-7", "kiro:claude-sonnet-4.6")
+
+    result = await RuntimeRouter(Probe("claude"), kiro).run_turn(spec, Gate(workspace), Sink())  # type: ignore[arg-type]
+
+    assert result.status == TurnStatus.COMPLETED
+    assert (result.usage.model, result.usage.credits, result.usage.unmeasured) == ("kiro:claude-sonnet-4.6", 0.42, False)
 
 
 def test_ac15_the_reserved_prefixes_are_the_five_clis() -> None:

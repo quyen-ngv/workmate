@@ -26,7 +26,9 @@ class CliProfile:
     acp_args: tuple[str, ...]
     install: str
     sign_in: str
-    api: str  # the address the CLI calls, probed before a run and while its tickets wait for the network (AO-36)
+    # the address the CLI always calls, probed before a run and while its tickets wait for the network (AO-36); None
+    # when the CLI calls whatever its own settings say (a provider, a local model): nothing to probe
+    api: str | None = None
     sign_in_check: tuple[str, ...] = ()
     model_args: tuple[str, ...] = ()
     gates_tools: bool = True
@@ -57,7 +59,6 @@ CODEX = CliProfile(
     acp_args=(),
     install="npm install -g @openai/codex @zed-industries/codex-acp",
     sign_in="codex login",
-    api="https://chatgpt.com",
     sign_in_check=("codex", "login", "status"),
     model_args=("-c", 'model="{model}"'),
     # Codex applies its own patches inside its sandbox: no permission request reaches the office for them
@@ -71,7 +72,6 @@ GEMINI_CLI = CliProfile(
     acp_args=("--acp",),
     install="npm install -g @google/gemini-cli",
     sign_in="gemini rồi chọn Login with Google",
-    api="https://cloudcode-pa.googleapis.com",
     model_args=("--model", "{model}"),
 )
 OPENCODE = CliProfile(
@@ -81,7 +81,6 @@ OPENCODE = CliProfile(
     acp_args=("acp",),
     install="npm install -g opencode-ai",
     sign_in="opencode auth login",
-    api="https://opencode.ai",
     sign_in_check=("opencode", "auth", "list"),
     # opencode edits and runs commands without asking unless told to: every such tool asks, so the office's gate decides
     env=(("OPENCODE_PERMISSION", '{"edit":"ask","bash":"ask","webfetch":"ask"}'),),
@@ -93,7 +92,6 @@ QWEN_CODE = CliProfile(
     acp_args=("--acp",),
     install="npm install -g @qwen-code/qwen-code",
     sign_in="qwen rồi chọn Qwen OAuth",
-    api="https://chat.qwen.ai",
     model_args=("--model", "{model}"),
 )
 

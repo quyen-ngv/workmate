@@ -12,4 +12,5 @@ Actor có model `<tiền tố>` hoặc `<tiền tố>:<model>` chạy qua CLI c�
 
 - Máy chưa cài CLI: không khởi run; ticket chờ như chờ đăng nhập (comment có lệnh cài + lệnh đăng nhập), kiểm lại mỗi `network_probe_s` giây, quá 24 giờ → in_review.
 - Usage không báo token → token và cost hiện "không đo được", không hiện 0.
+- Mạng: chỉ Kiro có địa chỉ API cố định để thăm dò trước run và khi chờ mạng. 4 CLI còn lại gọi nơi do cấu hình của chúng quyết định (nhà cung cấp, model local) nên không thăm dò, và lỗi mạng giữa run không vào chờ mạng; muốn có thì đặt địa chỉ ở `network_probe_urls` (khoá là tên CLI, vd `Codex`).
 - Lệnh lấy từ agentclientprotocol.com và docs Qwen Code (20/12/2026); chưa chạy thử với 4 CLI thật (Codex, Gemini CLI, opencode, Qwen Code), test dùng CLI giả `tests/fake_cli_agent.py`.

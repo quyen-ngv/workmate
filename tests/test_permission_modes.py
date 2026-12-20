@@ -732,6 +732,8 @@ def test_ac12_powershell_unchanged(engine, ws):
         "uv run --frozen python -m pytest -q -p no:cacheprovider",
         "timeout 900 pytest tests -q",
         "git status && python3 -m pytest --maxfail=1",
+        "uv run pytest tests/ -q",
+        "pytest ./",
     ],
 )
 def test_ac1_whole_suite_is_denied_with_guidance(engine, ws, command):
@@ -767,6 +769,7 @@ def test_ac1_powershell_whole_suite_is_denied(engine, ws):
         "py -m pytest test_policy.py",
         r"pytest tests\test_policy.py -n0",
         "uv run pytest -m live -n0 tests/test_kiro_live.py",
+        "pytest tests/js/ -q",
     ],
 )
 def test_ac2_pytest_with_a_test_path_or_k_runs(engine, ws, command):

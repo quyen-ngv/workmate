@@ -179,7 +179,8 @@ def _pytest_args(argv: list[str]) -> list[str] | None:
 
 
 def whole_suite(command: str, dialect: str = "sh") -> bool:
-    """True when a command of the line runs pytest without a test path (`/`, `\\`, `::`, `.py`) and without -k."""
+    """True when a command of the line runs pytest without a test path and without -k. A test path is a `.py` file,
+    a `::` node or a sub-folder (`tests/unit`); a top folder alone (`tests/`, `./`) is the whole suite."""
     if "test" not in command.lower():
         return False
     parts = shell.split(command, dialect)
@@ -187,8 +188,8 @@ def whole_suite(command: str, dialect: str = "sh") -> bool:
         args = _pytest_args(shell.unwrap(part).argv)
         if args is None or any(arg.startswith("-k") for arg in args):
             continue
-        paths = [arg for arg in args if not arg.startswith("-")]
-        if not any(re.search(r"[/\\]|::|\.py$", arg) for arg in paths):
+        paths = [arg.rstrip("/\\") for arg in args if not arg.startswith("-")]
+        if not any(re.search(r"\w[/\\]\w|::|\.py$", arg) for arg in paths):
             return True
     return False
 

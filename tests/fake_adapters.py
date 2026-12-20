@@ -17,7 +17,7 @@ from pydantic import BaseModel
 
 from mimions.adapters import registry
 from mimions.app import Office
-from mimions.ports.code import CiCheck, PrComment, PullRequest, RepoRef
+from mimions.ports.code import CiCheck, PrComment, PullRequest, RepoRef, WebhookEvent
 from mimions.ports.connection import Capability, ConnectionSpec, ConnectorError, Health
 from mimions.ports.docs import Issue, Page, PageRef
 
@@ -54,7 +54,8 @@ class FakeCodeHost(_Base):
     state: ClassVar[str] = "open"
     comments: ClassVar[list[PrComment]] = []
     replies: ClassVar[list[tuple[int | None, str]]] = []
-    head: ClassVar[str] = ""  # the pull request's head commit
+    pr_head: ClassVar[str] = ""  # the pull request's head commit
+    branch_heads: ClassVar[dict[str, str]] = {}  # branch → its head commit (`head`)
     checks: ClassVar[dict[str, list[CiCheck]]] = {}  # commit → its CI checks
     errors: ClassVar[dict[str, str]] = {}  # check name → what `ci_errors` tells
     ci_failure: ClassVar[ConnectorError | None] = None  # raised by `ci_checks` when set
@@ -70,7 +71,16 @@ class FakeCodeHost(_Base):
         return PullRequest(id=7, title=title, state="open", url=f"https://git.test/{repo.slug}/pull/7", source=source, destination=destination)
 
     async def pr_get(self, repo: RepoRef, pr_id: int) -> PullRequest:
-        return PullRequest(id=pr_id, title="x", state=FakeCodeHost.state, merged=FakeCodeHost.state == "merged", head_commit=FakeCodeHost.head)
+        return PullRequest(id=pr_id, title="x", state=FakeCodeHost.state, merged=FakeCodeHost.state == "merged", head_commit=FakeCodeHost.pr_head)
+
+    async def head(self, repo: RepoRef, branch: str | None = None) -> str:
+        return FakeCodeHost.branch_heads.get(branch or "main", "")
+
+    def verify_webhook(self, headers: dict[str, str], body: bytes) -> WebhookEvent | None:
+        """The event itself as JSON (WebhookEvent fields), signed by the header `X-Fake-Signature: ok`."""
+        if headers.get("X-Fake-Signature") != "ok":
+            return None
+        return WebhookEvent.model_validate_json(body)
 
     async def ci_checks(self, repo: RepoRef, commit: str) -> list[CiCheck]:
         if FakeCodeHost.ci_failure is not None:
@@ -146,7 +156,8 @@ def install() -> None:
     for name, cls in FAKES.items():
         registry.register(name, cls)
     FakeCodeHost.created, FakeCodeHost.state, FakeCodeHost.comments, FakeCodeHost.replies = [], "open", [], []
-    FakeCodeHost.head, FakeCodeHost.checks, FakeCodeHost.errors, FakeCodeHost.ci_failure, FakeCodeHost.on_ci = "", {}, {}, None, None
+    FakeCodeHost.pr_head, FakeCodeHost.checks, FakeCodeHost.errors, FakeCodeHost.ci_failure, FakeCodeHost.on_ci = "", {}, {}, None, None
+    FakeCodeHost.branch_heads = {}
     FakeTracker.issues, FakeTracker.searches, FakeTracker.comments = {}, [], []
     FakeWiki.published = []
 

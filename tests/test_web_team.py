@@ -794,3 +794,37 @@ def test_ao15_pane_front_button_condition() -> None:
     """AC-5 (TC-17/18): the "Đưa lên đầu hàng" button only for a ticket at #2 or further back."""
     pane = _fn(_js(), "renderPane")
     assert '${st.queue_position >= 2 ? `<button class="btn small" data-cmd="front"' in pane and "Đưa lên đầu hàng" in pane
+
+
+def _ticket_without_stages(office: Office, c: TestClient, *, ask: bool) -> str:
+    """A ticket that never started a workflow (stage NULL), in review, with a pending question when `ask`."""
+    from mimions.domain.work import InteractionKind, TicketStatus
+
+    async def prepare() -> str:
+        ticket = await office.tickets.create("Kích job CI rồi chờ", status=TicketStatus.IN_REVIEW)
+        if ask:
+            await office.interactions.create(InteractionKind.QUESTION, {"question": "Chờ tối đa bao lâu?", "asked_by": "Mimions"}, ticket_id=ticket.id)
+        return ticket.key
+
+    return c.portal.call(prepare)
+
+
+def test_ao52_ac1_ticket_without_stages_with_a_question_needs_the_viewer(office_client) -> None:
+    office, c = office_client
+    login(c)
+    key = _ticket_without_stages(office, c, ask=True)
+
+    board = c.get("/api/board", headers=HEADERS).json()
+
+    row = next(t for t in board["tickets"] if t["ticket"] == key)
+    assert (row["stage"], row["status"], row["needs_viewer"], board["needs_you"]) == (None, "needs_you", True, 1)
+
+
+def test_ao52_ac1_ticket_without_stages_and_no_card_stays_off_the_board(office_client) -> None:
+    office, c = office_client
+    login(c)
+    key = _ticket_without_stages(office, c, ask=False)
+
+    board = c.get("/api/board", headers=HEADERS).json()
+
+    assert (key in [t["ticket"] for t in board["tickets"]], board["needs_you"]) == (False, 0)

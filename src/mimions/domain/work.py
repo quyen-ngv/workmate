@@ -52,6 +52,8 @@ class Project(BaseModel):
     allow_rules: list[str] = Field(default_factory=list)  # "always allow" rules chosen on approval cards
     # "Chạy từng ticket một" (SI-31): None = the default, on for code projects people work in (worktree/direct).
     one_at_a_time: bool | None = None
+    # "Tạo ticket khi CI nhánh chính đỏ" (AO-39): a red check on `main_branch` becomes a quick ticket. Off by default.
+    ci_tickets: bool = False
 
     @model_validator(mode="after")
     def _test_command_is_the_profile_test(self) -> Project:

@@ -1,6 +1,7 @@
 // Team copilot UI: teams and tickets on the left (herdr-like), tabs on top, one or two ticket panes, and a side
 // panel with Files / Changes / Dossier / Nguồn / Rules / Access. Everything is live through the office's WebSocket.
 
+import { answeredText, cardList, inboxTickets, sideOrder, systemLine } from "./cards.js";
 import { icon } from "./icons.js";
 import { mountIde } from "./ide.js";
 import { ciLink, ciView } from "./ci.js";
@@ -45,6 +46,14 @@ const state = {
   details: {}, // key → {ticket, stage, detail}
   drafts: {}, // proposal card id → the person's choices per proposed ticket (kept across re-renders)
   cardDrafts: {}, // any other card id → what the person entered on it (note, reasons, tasks, remarks, open parts)
+  // Cards answered on this page (AO-38): id → {key, item, label, who, folded}. Kept until the page reloads or the
+  // ticket's tab closes; never sent to the server.
+  answered: {},
+  sending: {}, // card id → {key, item} while its answer is on the way: it keeps its place and nothing on it is pressed
+  cardOrder: {}, // pane key → the card ids it showed last: cards keep their places, new ones go last
+  overCards: null, // pane key whose cards the mouse is on: their box keeps its height, an answered card stays unfolded
+  sideShown: [], // ticket keys of the VIỆC list in the order last drawn
+  overSide: false, // the mouse is on the sidebar: the VIỆC list keeps that order
   steer: {}, // ticket key → text being typed in the composer
   bypass: {}, // ticket key → the open inline form: {waive: check id, text} or {force: true, status, text}
   tl: {}, // ticket key → "all" | "history" (what the timeline shows)
@@ -376,7 +385,12 @@ function restartLine() {
 }
 
 function renderSidebar() {
-  const { tickets, needs_you, closed_count } = state.board;
+  const { closed_count } = state.board;
+  const needsYou = inboxTickets(state.board.tickets).length;  // the number "Cần tôi" lists (AO-52)
+  // the mouse is on the list: rows keep their places (a click lands on the ticket aimed at), their dots still change
+  const tickets = sideOrder(state.overSide ? state.sideShown : null, state.board.tickets);
+  state.sideShown = tickets.map((t) => t.ticket);
+  const scroll = $(".side-scroll", $("#sidebar"))?.scrollTop || 0;
   const closedSections = closedSection("done", state.board.done_count) + closedSection("cancelled", state.board.cancelled_count);
   // tickets waiting in the backlog (e.g. created from a proposal card): "Bắt đầu" runs their suggested workflow
   const backlog = state.board.backlog || [];
@@ -390,7 +404,7 @@ function renderSidebar() {
         </div>`).join("")}` : "";
   $("#sidebar").innerHTML = `
     <div class="brand"><img class="logo" src="/static/team/logo.svg" alt=""> Mimions
-      ${needs_you ? `<span class="badge" title="Việc đang chờ bạn">${needs_you} cần bạn</span>` : ""}</div>
+      ${needsYou ? `<span class="badge" title="Việc đang chờ bạn">${needsYou} cần bạn</span>` : ""}</div>
     ${restartLine()}
     <div class="side-scroll">
       <button class="space chat-home ${state.focus ? "" : "on"}" data-chat-home><span class="ico">${icon("chat-bubble-left-right")}</span><span class="name">Trò chuyện với ${esc(state.chat.ai?.name || "Mimions")}</span>${state.chat.pending.length ? `<span class="badge">${state.chat.pending.length}</span>` : ""}</button>
@@ -407,9 +421,10 @@ function renderSidebar() {
     </div>
     <div class="side-foot">
       <button class="me" data-me title="Tên ghi vào lịch sử cho thao tác trên trình duyệt này. Bấm để đổi (để trống = Owner, chủ máy).">${icon("user-circle")} ${esc(meName())}${state.me === "user" ? " (chủ máy)" : ""}</button>
-      <button data-page="inbox">Cần tôi ${needs_you ? `(${needs_you})` : ""}</button>
+      <button data-page="inbox">Cần tôi ${needsYou ? `(${needsYou})` : ""}</button>
       <button data-page="metrics">Số đo</button><button data-page="rules">Rules</button><button data-page="kb">Kiến thức</button><button data-page="connections">Kết nối</button><button data-page="standard">Chuẩn tài liệu</button><button data-page="setup">Cài đặt</button>
     </div>`;
+  $(".side-scroll", $("#sidebar")).scrollTop = scroll;
 }
 
 // ---- the start chat: the office AI turns what people want into tickets -----------------------------------------
@@ -440,7 +455,7 @@ function chatMessage(m) {
   if (m.author_kind === "user") {
     return `<div class="ev comment mine"><div class="bubble"><div class="when">Bạn · ${esc(fmtTime(m.created_at))}</div>${esc(m.body)}</div></div>`;
   }
-  if (m.author_kind === "system") return `<div class="chat-sys">${esc(m.body)}</div>`;
+  if (m.author_kind === "system") return systemLine(m, esc);
   const actions = (m.meta?.actions || []).map((a) => chatAction(a.page, a.label)).join("");
   return `<div class="chat-ai"><div class="when">${icon("sparkles")} ${esc(state.chat.ai?.name || "AI")} · ${esc(fmtTime(m.created_at))}</div>
     <div class="doc">${md(m.body)}</div>${actions ? `<div class="opts">${actions}</div>` : ""}</div>`;
@@ -475,7 +490,11 @@ function renderChat() {
 Tôi sẽ hỏi lại những điểm còn thiếu, rồi đề xuất ticket với quy trình phù hợp để bạn duyệt.</div>
     <div class="opts">${CHAT_STARTERS.map((starter) => chatAction(...starter)).join("")}</div></div>`;
   log.innerHTML = intro + (c.messages || []).map(chatMessage).join("") + (c.thinking ? `<div class="chat-ai thinking" data-chat-draft>${draftHtml()}</div>` : "");
-  $("[data-chat-cards]", pane).innerHTML = (c.pending || []).map((item) => card(item, CHAT)).join("");
+  const cards = $("[data-chat-cards]", pane);
+  const height = state.overCards === CHAT ? cards.getBoundingClientRect().height : 0;
+  cards.innerHTML = paneCards(CHAT, c.pending).map((item) => cardHtml(item, CHAT)).join("");
+  paintCards(cards);
+  pinCards(cards, height);
   const box = $(".chat-log", pane);
   box.scrollTop = box.scrollHeight;
 }
@@ -1006,7 +1025,7 @@ function card(item, key) {
     const failed = (p.failed || []).map((c) => `<li>${icon("x-circle", "bad")} ${esc(c.id)}: ${esc(c.summary)}</li>`).join("");
     return `<div class="card" data-card="${esc(item.id)}"><div class="who">${icon("exclamation-triangle", "warn")} AI xin miễn check <b>${esc(p.check)}</b> (${esc(p.stage_title)}) — ai cũng duyệt được</div>
       <div class="q">${esc(p.reason)}</div>${failed ? `<ul>${failed}</ul>` : ""}
-      <div class="composer inline"><textarea placeholder="Ghi chú khi đồng ý / không đồng ý…" data-text></textarea></div>
+      <div class="composer inline"><textarea placeholder="Ghi chú khi đồng ý / không đồng ý…" data-text data-d="note">${esc(cardDraft(item.id, key).note)}</textarea></div>
       <div class="opts"><button class="btn good" data-approve="1">Đồng ý miễn</button><button class="btn bad" data-approve="0">Không, sửa đi</button></div></div>`;
   }
   if (item.kind === "round_limit") {
@@ -1014,7 +1033,7 @@ function card(item, key) {
       ${r.summary ? `<div class="reply">AI ghi: ${esc(r.summary)}</div>` : ""}</li>`).join("");
     return `<div class="card" data-card="${esc(item.id)}"><div class="who">${icon("no-symbol", "bad")} AI đã sửa check hết ${esc(p.limit)} vòng ở ${esc(p.stage_title)} mà vẫn fail — ai cũng trả lời được</div>
       <ul>${rounds}</ul>
-      <div class="composer inline"><textarea placeholder="Ghi chú cho AI khi cho thêm vòng (không bắt buộc)…" data-text></textarea></div>
+      <div class="composer inline"><textarea placeholder="Ghi chú cho AI khi cho thêm vòng (không bắt buộc)…" data-text data-d="note">${esc(cardDraft(item.id, key).note)}</textarea></div>
       <div class="opts"><button class="btn good" data-approve="1" title="Số vòng về 0, AI chạy tiếp và đọc ghi chú">Cho thêm vòng</button>
         <button class="btn bad" data-approve="0" title="Đóng thẻ, ticket ở lại chờ người, AI không chạy lại">Tôi tự xử lý</button></div></div>`;
   }
@@ -1080,6 +1099,49 @@ function proposalCard(item) {
     <div class="opts"><button class="btn good" data-propose-create ${chosen.size ? "" : "disabled"}>Tạo ${chosen.size} ticket</button><button class="btn bad" data-propose-drop>Bỏ hết</button></div></div>`;
 }
 
+// The cards a pane shows (AO-38): those it showed keep their places, an answered one stays, new ones go last.
+function paneCards(key, pending) {
+  // a reload can land after the office stored an answer but before its reply: the card is no longer pending then
+  const items = cardList(state.cardOrder[key], pending, { ...state.sending, ...state.answered });
+  state.cardOrder[key] = items.map((item) => item.id);
+  return items;
+}
+
+function doneLine(done) {
+  return `<div class="card-done">${icon("check")} ${esc(answeredText(done.label, done.who))}</div>`;
+}
+
+function cardHtml(item, key) {
+  const done = state.answered[item.id];
+  if (done?.folded) return `<div class="card answered folded" data-card="${esc(item.id)}">${doneLine(done)}</div>`;
+  return card(item, key);
+}
+
+// After the cards are drawn: an answered card not yet folded gets its line and nothing on it can be pressed; a failed
+// answer shows its error inside the card (a gate card draws its own).
+function paintCards(box) {
+  for (const c of box.querySelectorAll("[data-card]")) {
+    const done = state.answered[c.dataset.card];
+    const error = state.cardDrafts[c.dataset.card]?.error;
+    if (done && !done.folded) {
+      c.classList.add("answered");
+      for (const el of c.querySelectorAll("button, textarea, input, select")) el.disabled = true;
+      c.insertAdjacentHTML("afterbegin", doneLine(done));
+    } else if (state.sending[c.dataset.card]) {
+      for (const button of c.querySelectorAll("button")) button.disabled = true;
+    } else if (!done && error && !c.querySelector(".card-error")) {
+      c.insertAdjacentHTML("beforeend", `<div class="card-error" role="alert">${icon("exclamation-triangle")} ${esc(error)}</div>`);
+    }
+  }
+}
+
+// The mouse is on a pane's cards: their box keeps the height it had, so a card answered or added moves no other.
+// height 0: the box takes its own height again.
+function pinCards(box, height) {
+  box.classList.toggle("pinned", height > 0);
+  box.style.height = height ? `${height}px` : "";
+}
+
 // An edit on a proposal card: kept in the draft; a checkbox re-renders the pane (count, warnings).
 function proposalInput(e) {
   const el = e.target;
@@ -1106,6 +1168,7 @@ function mergeButton(m) {
 
 function renderPane(key) {
   if (key === CHAT) return renderChat();
+  renderInboxCards(key);
   const el = $(`.pane[data-pane="${CSS.escape(key)}"]`);
   if (el && isIde(key)) return renderIde(key, el);
   const d = state.details[key];
@@ -1122,7 +1185,9 @@ function renderPane(key) {
   const closed = ["done", "cancelled"].includes(t.status);
   const history = state.tl[key] === "history";
   const gateOpen = pending.some((x) => x.kind === "approve_stage");
-  const keep = { focus: focusOf(el), cards: $(".cards", el)?.scrollTop || 0 };
+  const shown = paneCards(key, pending);
+  const box = $(".cards", el);
+  const keep = { focus: focusOf(el), cards: box?.scrollTop || 0, height: state.overCards === key ? box?.getBoundingClientRect().height || 0 : 0 };
   el.innerHTML = `
     <div class="pane-head">
       <div class="pane-title"><span class="key">${esc(t.key)}</span><span class="title">${esc(t.title)}</span>
@@ -1133,7 +1198,7 @@ function renderPane(key) {
       <div class="pane-meta">
         ${st.who?.length ? `<span>chờ ${esc(st.who.join(", "))}</span>` : ""}
         ${steps.length ? `<span>bước ${st.steps_done}/${steps.length}</span>` : ""}
-        <span>lần ${st.attempt || 1}</span><span>${(tokens(st.usage) / 1000).toFixed(1)}k tok${st.usage?.credits ? ` · ${Number(st.usage.credits).toFixed(2)} credit` : ""}</span>
+        <span>lần ${st.attempt || 1}</span><span title="stage: lần chạy hiện tại của giai đoạn · ticket: mọi lần chạy của ticket, kể cả review (cùng phạm vi với $)">stage ${(tokens(st.usage) / 1000).toFixed(1)}k · ticket ${(tokens(st.ticket_usage) / 1000).toFixed(1)}k tok${st.usage?.credits ? ` · ${Number(st.usage.credits).toFixed(2)} credit` : ""}</span>
         ${budgetChip(d.stage?.budget)}
         ${t.jira_url ? `<a href="${esc(t.jira_url)}" target="_blank" rel="noreferrer">${esc(t.jira_key)}</a>` : ""}
         ${t.pr_url ? `<a href="${esc(t.pr_url)}" target="_blank" rel="noreferrer">PR</a>` : ""}
@@ -1164,12 +1229,16 @@ function renderPane(key) {
     ${closed ? "" : runError(d.detail.runs)}
     <div class="tl-head"><button class="toggle ${history ? "" : "on"}" data-tl="all">Hoạt động + lịch sử</button><button class="toggle ${history ? "on" : ""}" data-tl="history" title="Ai duyệt, ai gửi, ai trả lại, điểm lệch được chấp nhận, thông báo của hệ thống, lời mọi người viết">Lịch sử (${(d.detail.comments || []).length})</button></div>
     <div class="timeline">${renderTimeline(timeline(key)) || `<div class="empty">${history ? "Chưa có lịch sử." : "Chưa có hoạt động."}</div>`}${history || closed ? "" : nowLine(key)}</div>
-    ${pending.length ? `<div class="cards">${pending.map((item) => card(item, key)).join("")}</div>` : ""}
+    ${shown.length ? `<div class="cards">${shown.map((item) => cardHtml(item, key)).join("")}</div>` : ""}
     ${closed ? "" : `<div class="composer"><textarea placeholder="${gateOpen ? "Hỏi hoặc chỉ dẫn cho AI… (đang có thẻ duyệt: AI đọc sau khi thẻ được trả lời)" : "Chỉ dẫn cho AI… Enter để gửi, Shift+Enter xuống dòng"}" data-steer>${esc(state.steer[key] || "")}</textarea><button class="btn primary" data-send>Gửi</button></div>`}`;
   const tl = $(".timeline", el);
   tl.scrollTop = tl.scrollHeight;
   const cards = $(".cards", el);
-  if (cards) cards.scrollTop = keep.cards;
+  if (cards) {
+    paintCards(cards);
+    pinCards(cards, keep.height);
+    cards.scrollTop = keep.cards;
+  }
   refocus(el, keep.focus);
 }
 
@@ -1451,9 +1520,25 @@ function pageReopen(key) {
   body.dataset.page = "reopen";
 }
 
+// "Cần tôi" (AO-52): each ticket waiting for the viewer with its cards, answered right here. A box is a [data-pane]
+// of its ticket, so the cards' buttons work as on the ticket's pane; renderPane(key) draws it again.
 async function pageInbox() {
-  const mine = state.board.tickets.filter((t) => t.needs_viewer || t.status === "needs_you");
-  sheet("Cần tôi", mine.length ? `<table class="list"><tr><th>Việc</th><th>Giai đoạn</th><th>Đang chờ</th></tr>${mine.map((t) => `<tr><td><a href="#" data-open="${esc(t.ticket)}">${esc(t.ticket)} · ${esc(t.title)}</a></td><td>${esc(t.stage_title)}</td><td>${esc((t.who || []).join(", "))}</td></tr>`).join("")}</table>` : `<div class="empty">Không có gì đang chờ bạn.</div>`);
+  const mine = inboxTickets(state.board.tickets);
+  await Promise.all(mine.map((t) => loadTicket(t.ticket)));
+  const body = sheet("Cần tôi", mine.map((t) => `<div class="inbox-item">
+      <div><a href="#" data-open="${esc(t.ticket)}">${esc(t.ticket)} · ${esc(t.title)}</a> <span class="hint">${esc(t.stage_title || t.status_label)}</span></div>
+      <div class="cards" data-pane="${esc(t.ticket)}" data-inbox="${esc(t.ticket)}"></div></div>`).join("") || `<div class="empty">Không có gì đang chờ bạn.</div>`);
+  body.dataset.page = "inbox";
+  for (const t of mine) renderInboxCards(t.ticket);
+}
+
+function renderInboxCards(key) {
+  const box = $(`#overlay [data-inbox="${CSS.escape(key)}"]`);
+  if (!box) return;
+  const cards = paneCards(key, state.details[key]?.detail.pending || []);
+  // the AI stopped for a person without a card: its last comment, on the ticket, says what for
+  box.innerHTML = cards.map((item) => cardHtml(item, key)).join("") || `<div class="hint">AI đang chờ người: mở ticket để xem.</div>`;
+  paintCards(box);
 }
 
 // Outcome numbers (AO-31): computed by the office from what it already stores; one project or all, a number of days.
@@ -1991,6 +2076,7 @@ function projectForm(p, projectOpts) {
       <label>Kết nối code<select data-pf="code_connection" title="Code host chứa repo này: push, pull request và webhook đi qua kết nối này">${projectOpts.conn ? projectOpts.conn(p.code_connection || "") : ""}</select></label>
       <label>Repo trên code host<input data-pf="repo_url" value="${esc(p.repo_url || "")}" placeholder="ICONNECT/tcbs-bond-trading hoặc dán link"></label>
       <label>Nhánh chính<input data-pf="main_branch" value="${esc(p.main_branch || "")}" placeholder="vd. master, develop"></label>
+      <label class="check" title="Webhook CI của GitHub hoặc Bitbucket Cloud báo check đỏ trên nhánh chính: office tạo ticket quick kèm log đã lọc; lỗi lặp lại thì thêm comment vào ticket đang mở"><input type="checkbox" data-pf-ci-tickets ${p.ci_tickets ? "checked" : ""}> Tạo ticket khi CI nhánh chính đỏ</label>
       <label>Lệnh test<textarea data-pf="test" rows="1" placeholder="vd. mvn -q test" title="Nhiều lệnh: mỗi dòng một lệnh">${esc(p.test)}</textarea></label>
       <label>Lệnh build<textarea data-pf="build" rows="1" placeholder="vd. mvn -q package -DskipTests" title="Nhiều lệnh: mỗi dòng một lệnh">${esc(p.build)}</textarea></label>
       <label>Lệnh lint<textarea data-pf="lint" rows="1" title="Nhiều lệnh: mỗi dòng một lệnh">${esc(p.lint)}</textarea></label>
@@ -2060,7 +2146,14 @@ document.addEventListener("click", (e) => {
     await reloadClosed();
     await refresh(ds.reopenSend);
   });
-  if (ds.close) { e.stopPropagation(); state.open = state.open.filter((k) => k !== ds.close); if (state.focus === ds.close) state.focus = state.open[0] || null; save(); renderTabs(); renderPanes(); return; }
+  if (ds.close) {
+    e.stopPropagation();
+    state.open = state.open.filter((k) => k !== ds.close);
+    if (state.focus === ds.close) state.focus = state.open[0] || null;
+    forgetAnswered(ds.close);
+    save(); renderTabs(); renderPanes();
+    return;
+  }
   if (ds.tab) { state.focus = ds.tab; save(); renderTabs(); renderSidebar(); renderPanes(); return; }
   if (ds.split !== undefined) { state.split = !state.split; save(); renderTabs(); renderPanes(); return; }
   if (ds.chatHome !== undefined) { if (!$("#overlay").hidden) closeSheet(); state.focus = null; save(); renderTabs(); renderSidebar(); renderPanes(); return; }
@@ -2130,7 +2223,8 @@ document.addEventListener("click", (e) => {
     const timeouts = Object.fromEntries(Object.entries(kvParse(v("timeouts"))).map(([name, s]) => [name, Number(s)]));
     if (Object.values(timeouts).some((s) => !Number.isInteger(s) || s <= 0)) throw new Error("Timeout: mỗi dòng LỆNH=SỐ GIÂY, vd. test=1800");
     const build = { setup: v("setup"), timeouts, env: kvParse(v("env")), on_edit: v("on_edit"), on_edit_files: v("on_edit_files").split(/[\s,]+/).filter(Boolean) };
-    const r = await api("/api/setup/project", { method: "POST", body: { id: ds.saveProject === "new" ? null : ds.saveProject, name: v("name"), path: v("path"), repo_url: v("repo_url") || null, code_connection: v("code_connection"), main_branch: v("main_branch"), test: v("test"), build: v("build"), lint: v("lint"), ui_seed: v("ui_seed"), ui_start: v("ui_start"), ui_url: v("ui_url"), ui_paths: v("ui_paths"), ...build } });
+    const ciTickets = Boolean($("[data-pf-ci-tickets]", box)?.checked);
+    const r = await api("/api/setup/project", { method: "POST", body: { id: ds.saveProject === "new" ? null : ds.saveProject, name: v("name"), path: v("path"), repo_url: v("repo_url") || null, code_connection: v("code_connection"), main_branch: v("main_branch"), ci_tickets: ciTickets, test: v("test"), build: v("build"), lint: v("lint"), ui_seed: v("ui_seed"), ui_start: v("ui_start"), ui_url: v("ui_url"), ui_paths: v("ui_paths"), ...build } });
     toast(r.imported_rules.length ? `Đã lưu · nhập ${r.imported_rules.length} quy ước từ repo` : "Đã lưu");
     await pageSetup();
     for (const w of r.warnings || []) toast(`Lưu ý: ${w}`, true);
@@ -2316,6 +2410,7 @@ document.addEventListener("click", (e) => {
     const id = c.dataset.card;
     const note = ($("[data-text]", c)?.value || "").trim();
     const item = pendingItem(key, id);
+    const label = t.closest("button")?.textContent.trim() || "";
     if (item?.kind === "approve_stage") {
       const p = item.payload || {};
       const draft = cardDraft(id, key);
@@ -2338,36 +2433,36 @@ document.addEventListener("click", (e) => {
         toast(r.held ? "Đã ghi câu hỏi lên ticket, thẻ vẫn mở. AI đọc sau khi thẻ được trả lời; mọi người thấy ngay ở Lịch sử." : "Đã ghi câu hỏi lên ticket, thẻ vẫn mở.");
         await refresh(key);
       });
-      if (ds.approve !== undefined) return tryIt(async () => {
+      if (ds.approve !== undefined) {
         const ok = ds.approve === "1";
         const comments = gateRemarks(draft);
-        if (!ok && p.gate !== "knowledge" && !note && !comments.length) throw new Error("Cần ghi chú, hoặc ít nhất một góp ý ở từng mục, khi trả lại.");
-        const why = ok ? gateBlock(p, draft) : "";
-        if (why) throw new Error(why);
+        const why = !ok && p.gate !== "knowledge" && !note && !comments.length ? "Cần ghi chú, hoặc ít nhất một góp ý ở từng mục, khi trả lại."
+          : ok ? gateBlock(p, draft) : "";
+        if (why) { draft.error = why; renderPane(key); return; }
         const extra = ok && p.doc_core ? gateAnswer(p, draft) : {};
-        await api(`/api/interactions/${id}/answer`, { method: "POST", body: { approved: ok, note: note || undefined, ...(comments.length ? { comments } : {}), ...extra } });
-        delete state.cardDrafts[id];
-        await refresh(key);
+        return answerCard(key, id, { approved: ok, note: note || undefined, ...(comments.length ? { comments } : {}), ...extra }, label);
+      }
+    }
+    if (ds.answer !== undefined) return answerCard(key, id, { answer: ds.answer }, ds.answer);
+    if (ds.answerText !== undefined && note) return answerCard(key, id, { answer: note }, note);
+    if (ds.remember) return answerCard(key, id, { approved: true, remember: ds.remember }, label).then((r) => r && toast("Đã ghi nhớ: lần sau không hỏi lại"));
+    if (ds.approve !== undefined) return answerCard(key, id, { approved: ds.approve === "1", note: note || undefined }, label);
+    if (ds.proposeCreate !== undefined) {
+      const items = (state.drafts[id] || []).map((d) => ({ ...d, title: d.title.trim(), project_id: d.project_id || null }));
+      return answerCard(key, id, { approved: true, items }, label).then((r) => {
+        if (!r) return;
+        delete state.drafts[id];
+        toast(`Đã tạo ${(r.response?.created || []).join(", ")}`);
+        for (const e of r.response?.errors || []) toast(e, true);
       });
     }
-    if (ds.answer !== undefined) return act(async () => { await api(`/api/interactions/${id}/answer`, { method: "POST", body: { answer: ds.answer } }); await refresh(key); });
-    if (ds.answerText !== undefined && note) return act(async () => { await api(`/api/interactions/${id}/answer`, { method: "POST", body: { answer: note } }); await refresh(key); });
-    if (ds.remember) return act(async () => { await api(`/api/interactions/${id}/answer`, { method: "POST", body: { approved: true, remember: ds.remember } }); toast("Đã ghi nhớ: lần sau không hỏi lại"); await refresh(key); });
-    if (ds.approve !== undefined) return act(async () => {
-      await api(`/api/interactions/${id}/answer`, { method: "POST", body: { approved: ds.approve === "1", note: note || undefined } });
-      await refresh(key);
-    });
-    if (ds.proposeCreate !== undefined) return act(async () => {
-      const items = (state.drafts[id] || []).map((d) => ({ ...d, title: d.title.trim(), project_id: d.project_id || null }));
-      const r = await api(`/api/interactions/${id}/answer`, { method: "POST", body: { approved: true, items } });
-      delete state.drafts[id];
-      toast(`Đã tạo ${(r.response?.created || []).join(", ")}`);
-      for (const e of r.response?.errors || []) toast(e, true);
-      await refresh(key);
-    });
     if (ds.proposeDrop !== undefined) {
       if (!confirm("Bỏ hết các ticket được đề xuất?")) return;
-      return act(async () => { await api(`/api/interactions/${id}/answer`, { method: "POST", body: { approved: false } }); delete state.drafts[id]; toast("Đã bỏ đề xuất"); await refresh(key); });
+      return answerCard(key, id, { approved: false }, label).then((r) => {
+        if (!r) return;
+        delete state.drafts[id];
+        toast("Đã bỏ đề xuất");
+      });
     }
   }
   if (ds.revoke) return act(async () => { await api(`/api/grants/${ds.revoke}/revoke`, { method: "POST" }); renderSide(); });
@@ -2505,6 +2600,35 @@ document.addEventListener("change", (e) => {
   });
 });
 
+// A closed tab forgets the cards answered on it and their places (AO-38).
+function forgetAnswered(key) {
+  for (const [id, done] of Object.entries(state.answered)) if (done.key === key) delete state.answered[id];
+  delete state.cardOrder[key];
+}
+
+// The pane whose cards the mouse is on (AO-38). Leaving them folds the cards answered there and lets their box take
+// its own height again. Cards are drawn anew on every render, so this listens on the document.
+function cardsUnder(el) {
+  return el?.closest?.(".cards")?.closest("[data-pane]")?.dataset.pane || null;
+}
+
+function trackCards(e) {
+  const now = cardsUnder(e.type === "mouseout" ? e.relatedTarget : e.target);
+  const was = state.overCards;
+  if (now === was) return;
+  state.overCards = now;
+  if (!was) return;
+  for (const done of Object.values(state.answered)) if (done.key === was) done.folded = true;
+  renderPane(was);
+}
+
+document.addEventListener("mouseover", trackCards);
+document.addEventListener("mouseout", trackCards);
+
+// The VIỆC list keeps its order while the mouse is on the sidebar; leaving it puts the board's order back (AO-38).
+$("#sidebar").addEventListener("mouseenter", () => { state.overSide = true; });
+$("#sidebar").addEventListener("mouseleave", () => { state.overSide = false; renderSidebar(); });
+
 document.addEventListener("keydown", (e) => {
   // chat boxes: Enter sends, Shift+Enter is a new line (never while an input method is composing a word)
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.target.matches("[data-steer], [data-text], [data-chat-input]")) {
@@ -2513,6 +2637,34 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.key === "Escape" && !$("#overlay").hidden) closeSheet();
 });
+
+// Every answer of a card goes through here (AO-38): the card turns "answered" as soon as the office has the answer and
+// the ticket reloads behind it; a failed answer leaves the card open with the error inside. Returns the office's
+// reply, null when it failed.
+async function answerCard(key, id, body, label) {
+  const item = pendingItem(key, id);
+  const draft = cardDraft(id, key);
+  draft.error = "";
+  const pane = $(`.pane[data-pane="${CSS.escape(key)}"]`);
+  // no second click while the answer is on its way
+  for (const button of pane?.querySelectorAll(`[data-card="${CSS.escape(id)}"] button`) || []) button.disabled = true;
+  if (item) state.sending[id] = { key, item };
+  let reply;
+  try {
+    reply = await api(`/api/interactions/${id}/answer`, { method: "POST", body });
+  } catch (err) {
+    delete state.sending[id];
+    draft.error = plainError(err.message);
+    renderPane(key);
+    return null;
+  }
+  delete state.sending[id];
+  if (item) state.answered[id] = { key, item, label, who: meName(), folded: state.overCards !== key };
+  delete state.cardDrafts[id];
+  renderPane(key);
+  act(() => refresh(key));
+  return reply;
+}
 
 async function refresh(key) {
   if (key === CHAT) { await loadChat(); renderChat(); renderSidebar(); return; }
@@ -2587,8 +2739,12 @@ function connect() {
     }
     if (kind === "run.usage") {
       const key = state.runTicket[data.run_id] || keyOfTicketId(data.ticket_id);
-      const st = key && !data.purpose ? state.details[key]?.stage?.status : null;
-      if (st) { st.usage = addUsage(st.usage, data.delta); if (paneKeys().includes(key)) renderPane(key); }
+      const st = key ? state.details[key]?.stage?.status : null;
+      if (st) {
+        st.ticket_usage = addUsage(st.ticket_usage, data.delta);  // review runs count for the ticket, not the stage (AO-46)
+        if (!data.purpose) st.usage = addUsage(st.usage, data.delta);
+        if (paneKeys().includes(key)) renderPane(key);
+      }
       return;
     }
     if (kind === "run.event" && data.activity) {

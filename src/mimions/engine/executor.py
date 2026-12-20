@@ -22,6 +22,7 @@ from mimions.runtimes.router import is_kiro
 from mimions.services.chat import handle
 from mimions.services.checks import command_list, run_argv
 from mimions.services.models import pick_effort, pick_model, ticket_models
+from mimions.services.rules import inline_scoped
 from mimions.services.runs import ticket_session_key
 from mimions.tools import groups as tool_groups
 from mimions.tools.atlassian_tools import ATLASSIAN_TOOLS
@@ -159,10 +160,12 @@ class Executor:
             mcp_servers: dict[str, Any] = {}
             if stage_run is not None:
                 compiled = await office.rules.compile(ticket=ticket, project=project, stage=stage_run.stage)
-                gate.policies = compiled.policies
+                if is_kiro(model):
+                    compiled = inline_scoped(compiled)  # Kiro passes no note after a tool on: path rules stay in the prompt
+                gate.policies, gate.scoped_rules = compiled.policies, compiled.scoped
                 await office.stages.set_rules(stage_run.id, compiled.refs)
                 if compiled.refs:
-                    await office.runs.event(run_id, "rules", {"refs": compiled.refs, "titles": [r.title for r in compiled.guidelines + compiled.policies]})
+                    await office.runs.event(run_id, "rules", {"refs": compiled.refs, "titles": [r.title for r in compiled.guidelines + compiled.scoped + compiled.policies]})
                 pack = await self._stage_prompt(
                     ticket, stage_run, actor, project, str(ws.path), wake, resume is not None, answered, new_comments, changes,
                     guidelines=compiled.guideline_lines(),

@@ -179,6 +179,6 @@ def test_a_long_rule_is_never_cut_silently() -> None:
     team = Rule(id="R-2", title="Viết test", kind=RuleKind.GUIDELINE, body="y" * 3000)
     short = Rule(id="R-3", title="Ngắn", kind=RuleKind.GUIDELINE, body="  dùng pytest  ")
     lines = CompiledRules(guidelines=[repo, team, short]).guideline_lines()
-    assert lines[0].endswith("(cut at 1200 of 3000 characters: read CLAUDE.md in the project folder for the rest)")
-    assert lines[1].endswith("(cut at 1200 of 3000 characters: rule_search R-2 for the rest)")
+    assert lines[0].endswith("(cut at 2200 of 3000 characters: read CLAUDE.md in the project folder for the rest)")
+    assert lines[1].endswith("(cut at 2200 of 3000 characters: rule_search R-2 for the rest)")
     assert lines[2] == "[R-3] Ngắn: dùng pytest"

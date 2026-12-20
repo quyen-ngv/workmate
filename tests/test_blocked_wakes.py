@@ -63,6 +63,17 @@ async def test_ac1_comment_wake_of_ticket_blocked_by_open_ticket_stays_pending(o
     assert await _wakes_of(office, blocked) == [{"status": "pending", "reasons": [{"source": "comment", "comment_id": 7}]}]
 
 
+async def test_ac1_held_wake_is_counted_as_waiting_for_its_blocker_after_another_wait(office: Office) -> None:
+    blocker, blocked = await _blocked_pair(office)
+    await office.wakes.enqueue(blocked.assignee_actor_id, WakeSource.COMMENT, ticket_id=blocked.id, payload={"comment_id": 7})
+    await office.waits.track(blocked.id, "capacity")  # an earlier tick found every slot busy
+
+    await office.scheduler.tick()
+
+    rows = await office.db.fetchall("SELECT reason, cause_key FROM ticket_waits WHERE ticket_id = ? AND ended_at IS NULL", (blocked.id,))
+    assert rows == [{"reason": "blocker", "cause_key": blocker.key}]
+
+
 async def test_ac2_change_wake_of_blocked_ticket_still_runs(office: Office, runtime: FakeRuntime) -> None:
     runtime.hold = asyncio.Event()
     _, blocked = await _blocked_pair(office)

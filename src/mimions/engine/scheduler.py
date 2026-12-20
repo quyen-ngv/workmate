@@ -19,6 +19,7 @@ from mimions.domain.org import ActorStatus
 from mimions.domain.run import RunStatus, WakeRequest
 from mimions.domain.work import ProjectAccess, Ticket, TicketStatus
 from mimions.engine import overlap
+from mimions.engine.executor import runtime_name
 from mimions.services.wakes import only_comments
 
 if TYPE_CHECKING:
@@ -29,6 +30,15 @@ FINISH_SLOTS = 2  # runs of finishing stages allowed beyond max_concurrent_runs
 log = logging.getLogger(__name__)
 CLOSED = {TicketStatus.DONE, TicketStatus.CANCELLED}
 FOOTPRINT_TTL_S = 30.0
+QUOTA_HOLD = 0.95  # share of the quota used from which no new ticket run starts until the reset (AO-49 BR-4)
+
+
+def _quota_hold(info: dict[str, Any]) -> float:
+    """Until when a quota report holds new ticket runs: its reset when it says QUOTA_HOLD or more is used, else 0."""
+    utilization, resets = info.get("utilization"), info.get("resets_at")
+    if utilization is None or not resets or float(utilization) < QUOTA_HOLD:
+        return 0.0
+    return float(resets)
 
 
 def _slot(wake: WakeRequest) -> str:
@@ -47,6 +57,7 @@ class Scheduler:
         self.waiting: dict[int, tuple[str, str]] = {}  # ticket_id → (ticket key it waits for, why): same files
         self._prints: dict[int, tuple[float, tuple[dict[str, overlap.Ranges], dict[str, int]]]] = {}  # ticket_id → (read at, (parts of files it touches, their sizes))
         self._paused_until = 0.0
+        self._tickets_held_until = 0.0  # the quota is almost used up: no new ticket run before this (AO-49 BR-4)
         self.hold: str | None = None  # why no new ticket run starts now (a restart waits for the runs in progress)
         self._quota_file = office.settings.data_dir / "quota.json"
         self.last_rate_limit: dict[str, Any] | None = self._load_quota()
@@ -66,6 +77,9 @@ class Scheduler:
         if status == "rejected" and info.get("resets_at"):
             self._paused_until = float(info["resets_at"])
             log.warning("usage limit reached; pausing new runs until %s", info["resets_at"])
+        self._tickets_held_until = _quota_hold(info)
+        if self._tickets_held_until > time.time():
+            log.warning("usage at %s of the limit; no new ticket run until %s", info.get("utilization"), info.get("resets_at"))
         self._throttled = status in ("allowed_warning", "rejected")
 
     def _load_quota(self) -> dict[str, Any] | None:
@@ -76,6 +90,7 @@ class Scheduler:
         resets = info.get("resets_at")
         if info.get("status") == "rejected" and resets and float(resets) > time.time():
             self._paused_until = float(resets)  # still over the limit: do not start runs that would fail
+        self._tickets_held_until = _quota_hold(info)
         return info
 
     @property
@@ -130,6 +145,8 @@ class Scheduler:
             kind = "chat" if wake.ticket_id is None else "ticket"
             if self.hold and kind == "ticket":
                 continue  # stays in the store: it runs after the restart; a chat is still answered (AO-41)
+            if kind == "ticket" and time.time() < self._tickets_held_until:
+                continue  # a run started now would be rejected midway; runs in progress and chats go on (AO-49 BR-4)
             # One extra slot is reserved for chat so the user always gets an answer.
             limit = self.capacity + (1 if kind == "chat" and self.capacity > 0 else 0)
             if len(self._running) >= limit and not (self.capacity > 0 and len(self._running) < self.capacity + FINISH_SLOTS and await self._finishing(wake)):
@@ -141,6 +158,8 @@ class Scheduler:
             direct_project = await self._direct_project(wake)
             if direct_project and direct_project in self._direct_busy.values():
                 continue  # someone is already editing that folder directly
+            if kind == "ticket" and not await self._ready(wake):
+                continue  # held until the runtime is signed in / its API answers (AO-49)
             run_id = new_id("run")
             async with self.office.db.tx() as tx:
                 if not await self.office.wakes.claim(wake.id, run_id, tx):
@@ -160,6 +179,21 @@ class Scheduler:
             return None
         project = await self.office.projects.get(ticket.project_id)
         return project.id if project.access == ProjectAccess.DIRECT and project.path else None
+
+    async def _ready(self, wake: WakeRequest) -> bool:
+        """The check before a ticket run (AO-49): a runtime that is not signed in or cannot reach its API starts no
+        run, the wake is held instead. No check when the office runs without one (a runtime given by a test)."""
+        office = self.office
+        if office.preflight is None or wake.ticket_id is None:
+            return True
+        ticket = await office.tickets.get(wake.ticket_id)
+        actor = await office.org.get_actor(wake.actor_id)
+        model, _ = await office.executor.ticket_model(ticket, actor, await office.org.get_position(actor.position_id))
+        readiness = await office.preflight.check(runtime_name(model))
+        if readiness.problem is None:
+            return True
+        await office.preflight.hold(wake, ticket, readiness)
+        return False
 
     async def _eligible(self, wake: WakeRequest) -> bool:
         office = self.office

@@ -60,13 +60,18 @@ def with_choice(models: dict[str, Any], stage: str | None, choice: dict[str, str
     return updated
 
 
+def is_claude(model: str | None) -> bool:
+    """A Claude model (or none): neither a CLI agent's nor a model provider's."""
+    return profile_of(model) is None and not split_model(model)[0]
+
+
 def with_stage_model(stage_model: str | None, fallbacks: list[str | None]) -> list[str | None]:
-    """`fallbacks` (team > Settings › AI > …) with the office's model of the stage in front (AO-77 BR-1). It counts only
-    when the level it overrides is a Claude model: a stage never moves an office on a CLI agent or a model provider to
-    Claude."""
+    """`fallbacks` (team > Settings › AI > …) with the office's model of the stage in front (AO-77 BR-1). A Claude stage
+    model counts only when the level it overrides is Claude too, so the default Sonnet never moves an office on a CLI
+    agent or a model provider to Claude; any other stage model was set on purpose and always counts (AO-101 R-3)."""
     following = next((m for m in fallbacks if m), "")
-    on_claude = profile_of(following) is None and not split_model(following)[0]
-    return [stage_model if on_claude else None, *fallbacks]
+    counts = not is_claude(stage_model) or is_claude(following)
+    return [stage_model if counts else None, *fallbacks]
 
 
 def pick_model(models: dict[str, Any], stage: str, fallbacks: list[str | None]) -> str:

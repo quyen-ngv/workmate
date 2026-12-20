@@ -61,7 +61,7 @@ async def self_improve_skip(args: dict[str, Any], ctx: ToolCtx) -> str:
     if not reason:
         raise ToolError("Cần `reason`: vì sao không có gì đáng sửa.")
     try:
-        ticket = await ctx.office.self_improve.skip(ctx.ticket_id or 0, reason)
+        ticket = await ctx.office.self_improve.skip(ctx.ticket_id or 0, reason, ctx.run_id)
     except OfficeError as exc:
         raise ToolError(str(exc)) from exc
     return f"{ticket.key} đã kết thúc, không merge gì. End your turn."

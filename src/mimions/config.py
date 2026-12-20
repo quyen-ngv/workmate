@@ -19,6 +19,7 @@ class SelfImprove(BaseModel):
     review_every_h: float = 24  # a review on a clock (0 = off)
     on_failure: bool = True  # a review when runs went wrong since the last one (failed, looping, stalled, tool errors)
     min_gap_s: float = 900  # at least this long between two reviews started by failures
+    min_signals: int = 3  # a review on its own opens a ticket from this many signals, not all of them light ones
     max_open: int = 1  # self-improvement tickets open at once
     max_per_day: int = 5  # self-improvement tickets started in 24 hours
     auto_approve: bool = True  # pass the stage gates of its own tickets (requirement, plan, knowledge)

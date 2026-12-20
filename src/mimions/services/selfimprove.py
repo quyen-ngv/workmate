@@ -146,9 +146,10 @@ class SelfImproveService:
         row = await self.office.db.fetchone("SELECT MAX(created_at) AS at FROM self_improve")
         return row["at"] if row and row["at"] else None
 
-    async def digest(self, since: str) -> tuple[str, int]:
-        """What went wrong in runs finished since `since` (runs of self-improvement tickets left out), and how many
-        signals were found. Shaped and capped: grouped, newest first, never raw logs."""
+    async def digest(self, since: str) -> tuple[str, int, int]:
+        """What went wrong in runs finished since `since` (runs of self-improvement tickets left out), how many
+        signals were found and how many of them are light ones (see `corrections`; here: minor deviations).
+        Shaped and capped: grouped, newest first, never raw logs."""
         db = self.office.db
         own = "AND (r.ticket_id IS NULL OR r.ticket_id NOT IN (SELECT ticket_id FROM self_improve))"
         runs = await db.fetchall(
@@ -157,9 +158,9 @@ class SelfImproveService:
             (since,),
         )
         names = {r["id"]: f"{r['key'] or r['kind']}{'/' + r['stage'] if r['stage'] else ''} ({r['id']})" for r in runs}
-        people, corrections = await self.corrections(since)
+        people, corrections, light = await self.corrections(since)
         if not names:
-            return people[:DIGEST_LIMIT], corrections
+            return people[:DIGEST_LIMIT], corrections, light
         marks = ",".join("?" * len(names))
         events = await db.fetchall(
             f"SELECT run_id, kind, payload_json FROM run_events WHERE run_id IN ({marks}) "
@@ -185,6 +186,8 @@ class SelfImproveService:
                 checks.append(f"- {p.get('id')} — {where}: {str(p.get('summary') or '')[:300]}")
             elif e["kind"] == "deviation":
                 deviations.append(f"- {where}: {str(p.get('what') or '')[:300]} (vì: {str(p.get('why') or '')[:200]})")
+                if not p.get("major"):
+                    light += 1
         by_tool: dict[str, list[str]] = {}
         for call_id, lines in tool_errors.items():
             by_tool.setdefault(tool_of.get(call_id, "?"), []).extend(lines)
@@ -205,12 +208,13 @@ class SelfImproveService:
         count = len(failed) + sum(len(v) for v in by_tool.values()) + len(health) + len(checks) + len(deviations) + corrections
         # what people had to correct comes first: it says most plainly where the AI went wrong (AO-33)
         text = f"{len(runs)} run kết thúc từ {since}.\n\n" + "\n\n".join(([people] if people else []) + parts)
-        return (text[:DIGEST_LIMIT] + ("\n…(đã cắt)" if len(text) > DIGEST_LIMIT else "")), count
+        return (text[:DIGEST_LIMIT] + ("\n…(đã cắt)" if len(text) > DIGEST_LIMIT else "")), count, light
 
-    async def corrections(self, since: str) -> tuple[str, int]:
+    async def corrections(self, since: str) -> tuple[str, int, int]:
         """What people had to correct since `since` (AO-33): gates sent back and the notes left at a gate, checks waived,
         statuses forced, directions given mid-work, stages reopened, and runs that cost or lasted far more than usual.
-        Each line names its ticket. Self-improvement tickets are left out."""
+        Each line names its ticket. Self-improvement tickets are left out. Also returns how many lines are light
+        signals (a command waiting for a person, a direction given mid-work): alone they open no ticket (AO-68)."""
         db = self.office.db
         own = "ticket_id NOT IN (SELECT ticket_id FROM self_improve)"
         keys = {r["id"]: r["key"] for r in await db.fetchall("SELECT id, key FROM tickets")}
@@ -299,7 +303,7 @@ class SelfImproveService:
             ("Stage bị mở lại", reopened, 8), ("Check được miễn", waived, 8), ("Trạng thái bị ép", forced, 8), ("Run tốn hoặc lâu bất thường", heavy, 6),
         ]  # fmt: skip
         parts = [f"## {title}\n" + "\n".join(lines[:limit]) for title, lines, limit in groups if lines]
-        return "\n\n".join(parts), sum(len(lines) for _title, lines, _limit in groups)
+        return "\n\n".join(parts), sum(len(lines) for _title, lines, _limit in groups), len(tool_asks) + len(steers)
 
     async def review(self, reason: str, *, manual: bool = False) -> Ticket | None:
         """Open one self-improvement ticket from what went wrong since the last review. None when a limit or a
@@ -319,7 +323,7 @@ class SelfImproveService:
                 raise OfficeError(f"Đã mở {self.config.max_per_day} ticket tự cải tiến trong 24 giờ qua")
             return None
         since = await self._last_review() or "2000-01-01"  # the first review reads the whole history
-        digest, signals = await self.digest(since)
+        digest, signals, _light = await self.digest(since)
         if not signals and not manual:
             return None
         project = await self.project()
@@ -341,15 +345,17 @@ class SelfImproveService:
         await office.stages.start(ticket.id, template="code", by=BY)
         return await office.tickets.leave_queue(ticket.id)
 
-    async def skip(self, ticket_id: int, reason: str) -> Ticket:
-        """The AI found nothing worth changing: the ticket ends, nothing is merged."""
+    async def skip(self, ticket_id: int, reason: str, run_id: str | None = None) -> Ticket:
+        """The AI found nothing worth changing: the ticket ends, nothing is merged. `run_id`: the run calling it, kept
+        running so the ticket is cancelled before its turn ends (a cancelled run would put the ticket back to todo, AO-68)."""
         root = await self.office.tickets.root_of(ticket_id)
         if not await self.is_own(root.id):
             raise OfficeError("Chỉ dùng được trên ticket tự cải tiến")
         await self._set(root.id, "skipped", note=reason[:1000])
         await self.office.tickets.add_comment(root.id, f"Không có gì đáng sửa: {reason}", author_kind="system", author_id=None)
-        await self.office.stages.stop(root.id, by=BY, reason="không có gì đáng sửa")
-        return await self.office.tickets.transition(root.id, TicketStatus.CANCELLED, by=BY, comment="Tự cải tiến: bỏ qua")
+        ticket = await self.office.tickets.transition(root.id, TicketStatus.CANCELLED, by=BY, comment="Tự cải tiến: bỏ qua")
+        await self.office.stages.stop(root.id, by=BY, reason="không có gì đáng sửa", keep_run=run_id)
+        return ticket
 
     # ---- 2. drive its own tickets ------------------------------------------------------------------------------
 
@@ -497,13 +503,19 @@ class SelfImproveService:
         last = await self._last_review()
         now = datetime.now(UTC)
         every = self.config.review_every_h
+        # too few signals, or only light ones, open nothing: the last review stays where it was, so they add up
         if every > 0 and (last is None or datetime.fromisoformat(last) <= now - timedelta(hours=every)):
-            await self.review("soi lại theo lịch")
+            _, signals, light = await self.digest(last or "2000-01-01")
+            if self._worth_a_ticket(signals, light):
+                await self.review("soi lại theo lịch")
             return
         if self.config.on_failure and (last is None or datetime.fromisoformat(last) <= now - timedelta(seconds=self.config.min_gap_s)):
-            _, signals = await self.digest(last or (now - timedelta(days=1)).isoformat())
-            if signals:
+            _, signals, light = await self.digest(last or (now - timedelta(days=1)).isoformat())
+            if self._worth_a_ticket(signals, light):
                 await self.review(f"{signals} tín hiệu lỗi từ các run gần đây")
+
+    def _worth_a_ticket(self, signals: int, light: int) -> bool:
+        return signals >= self.config.min_signals and signals > light
 
 
 def _sha(merge: dict[str, Any]) -> str:

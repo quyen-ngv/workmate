@@ -51,8 +51,9 @@ class Plan:
 
 # test checks the office settings or one ticket can turn off. repo:test off = the owner takes the merge's test run
 # (the whole suite on the merge result) as the only one for that ticket
-# merge_test is not a stage check: the test run on the merge result, before main moves (services/merges.py)
-OPTIONAL = ("repo:test", "tests_catch_change", "flaky_rerun", "merge_test")
+# merge_test is not a stage check: the test run on the merge result, before main moves (services/merges.py);
+# merge_gate neither: the short run on the merge result when merge_test is off (AO-50)
+OPTIONAL = ("repo:test", "tests_catch_change", "flaky_rerun", "merge_test", "merge_gate")
 DEFAULT_ROUND_LIMIT = 3
 
 
@@ -136,8 +137,10 @@ def names_of(path: str) -> list[str]:
     return out
 
 
-def select(ws: Path, changed: list[str], tracked: list[str]) -> tuple[list[str], str | None]:
-    """(test files the change needs, as paths from the repo root; a changed file most tests name, if there is one)."""
+def select(ws: Path, changed: list[str], tracked: list[str], skip_central: bool = False) -> tuple[list[str], str | None]:
+    """(test files the change needs, as paths from the repo root; the changed files most tests name, if any).
+    A central file makes the list empty (the whole suite), unless `skip_central`: then the tests of the other
+    changed files are kept (test_related, AO-60: one comment line in config.py made the AI run the whole suite)."""
     tests = sorted({p for p in [*tracked, *changed] if runnable(p) and (ws / p).is_file()})
     chosen = {p for p in changed if p in tests}
     words = {w: p for p in changed if p not in tests for w in names_of(p)}  # word → the changed file it stands for
@@ -155,11 +158,14 @@ def select(ws: Path, changed: list[str], tracked: list[str]) -> tuple[list[str],
             continue
         for word in set(pattern.findall(text)):
             named[word].add(test)
+    # most tests name it: the change reaches the whole suite
+    central = sorted({words[w] for w, hits in named.items() if len(tests) >= MIN_TESTS_FOR_MOST and len(hits) > len(tests) * MOST})
+    if central and not skip_central:
+        return [], ", ".join(central)
     for word, hits in named.items():
-        if len(tests) >= MIN_TESTS_FOR_MOST and len(hits) > len(tests) * MOST:
-            return [], words[word]  # most tests name it: the change reaches the whole suite
-        chosen |= hits
-    return sorted(chosen), None
+        if words[word] not in central:
+            chosen |= hits
+    return sorted(chosen), ", ".join(central) or None
 
 
 def commands_for(profile: dict[str, Any], full: list[list[str]], tests: list[str], command_list: Any) -> list[list[str]] | None:
@@ -190,6 +196,31 @@ def commands_for(profile: dict[str, Any], full: list[list[str]], tests: list[str
     return out or None
 
 
+def takes_files(argv: list[str]) -> bool:
+    """A known runner, that takes test files as trailing arguments."""
+    return any(tool in arg for arg in argv for tool in TAKES_FILES)
+
+
+def gate_tests(ws: Path, main: str, listed: list[str]) -> list[str] | None:
+    """The files of the merge gate: the listed ones the repo has, then the test files the branch added or changed;
+    None when git cannot tell what the branch changed."""
+    changed = _changed(ws, main)
+    if changed is None:
+        return None
+    own = [p for p in listed if (ws / p).is_file()]
+    return own + [p for p in changed if p not in own and runnable(p) and (ws / p).is_file()]
+
+
+def gate_commands(profile: dict[str, Any], full: list[list[str]], tests: list[str], command_list: Any) -> list[list[str]] | None:
+    """The project's test commands narrowed to the merge gate's files, without the commands that take no files (a
+    linter before the runner); None when no command takes a list of files."""
+    if command_list(profile, "test_changed"):
+        return commands_for(profile, full, tests, command_list)
+    if not any(takes_files(argv) for argv in full):
+        return None
+    return [argv for argv in commands_for(profile, full, tests, command_list) or [] if takes_files(argv)]
+
+
 def _git_lines(ws: Path, *args: str) -> list[str] | None:
     try:
         res = subprocess.run(["git", "-C", str(ws), "-c", "core.quotepath=off", *args], capture_output=True, text=True, encoding="utf-8", timeout=60, check=False)
@@ -208,7 +239,9 @@ def _changed(ws: Path, main: str) -> list[str] | None:
     return sorted({*committed, *loose})
 
 
-def _plan(ws: Path, main: str, profile: dict[str, Any], full: list[list[str]], command_list: Any, scope: str = "changed") -> Plan:
+def _plan(
+    ws: Path, main: str, profile: dict[str, Any], full: list[list[str]], command_list: Any, scope: str = "changed", skip_central: bool = False
+) -> Plan:
     def whole(why: str) -> Plan:
         return Plan(full, "all", f"toàn bộ test ({why})")
 
@@ -228,8 +261,8 @@ def _plan(ws: Path, main: str, profile: dict[str, Any], full: list[list[str]], c
         return Plan(commands, "touched", f"chỉ {len(own)} file test mới hoặc đã sửa của nhánh", own)
     if name := needs_whole_suite(changed):
         return whole(f"thay đổi có {name}, file mà mọi test phụ thuộc")
-    tests, central = select(ws, changed, _git_lines(ws, "ls-files") or [])
-    if central:
+    tests, central = select(ws, changed, _git_lines(ws, "ls-files") or [], skip_central)
+    if central and not tests:
         return whole(f"hơn nửa số file test nhắc tới {central}")
     if not tests:
         return whole("không tìm thấy file test nào nhắc tới các file đã đổi")
@@ -238,7 +271,10 @@ def _plan(ws: Path, main: str, profile: dict[str, Any], full: list[list[str]], c
     commands = commands_for(profile, full, tests, command_list)
     if commands is None:
         return whole("lệnh test của project không nhận danh sách file; khai `test_changed` có {tests} trong profile để chạy theo thay đổi")
-    return Plan(commands, "changed", f"{len(tests)} file test liên quan tới {len(changed)} file đã đổi", tests)
+    note = f"{len(tests)} file test liên quan tới {len(changed)} file đã đổi"
+    if central:
+        note += f"; bỏ qua {central} (hơn nửa số file test nhắc tới), toàn bộ test chạy ở check repo:test khi stage_complete"
+    return Plan(commands, "changed", note, tests)
 
 
 async def plan(settings: Any, ws: Path, main: str, profile: dict[str, Any], full: list[list[str]], command_list: Any, ticket: Any = None) -> Plan:

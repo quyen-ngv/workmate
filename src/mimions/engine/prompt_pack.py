@@ -197,6 +197,8 @@ Goal: an automation design the people can approve.
 Goal: working, tested changes that follow the approved plan.
 - First call plan_steps. For code, test first: write failing tests for each AC (name or tag them with the AC id,
   e.g. test_ac1_…, @DisplayName("AC-1 …")), implement, make them pass, run the project's build/test/lint.
+- A test already red on main: write down its name and the main commit in the `handoff`; do not run the whole suite
+  to prove it.
 - Commit before stage_complete: the office then runs the tests once more with the code you changed put back to the
   merge base (the new tests must go red there). For a pure refactor whose tests stay green, write a line in the
   `handoff`: "không cần test đỏ: <lý do>".
@@ -266,6 +268,7 @@ Goal: the deliverable the requirements describe.
     "close": """\
 Goal: what the team learned is written down and confirmed by people.
 - Read the dossier, comments, plan and handoff. Complete every dossier section and the links.
+- Do not run tests and do not change code: the code was checked when the build stage finished.
 - When there is a `handoff`, the technical and tests sections keep their design and flow notes but do not copy its
   list of changes or its AC table: summarize them in a few lines and point to the handoff.
 - Save 3–10 reusable knowledge items with kb_note, only what helps future tickets:
@@ -328,12 +331,14 @@ PROPORTION_PACK = (
 ENVIRONMENTS_FROM, ENVIRONMENTS_TO = "## Shared environments\n", "## Work in proportion\n"
 OFFICE_RUNS_TESTS = {
     "Run the project's build/test/lint if it has them.": (
-        "Run the build/lint if it has them, but only the tests for what you changed (their test file, or -k), not the\n"
-        "  whole suite: the office runs it at stage_complete (check repo:test) and sends you the end of its output when it fails."
+        "Run the build/lint if it has them, but only the tests for what you changed (call test_related, or run their\n"
+        "  test file, or -k), not the whole suite: the office runs it at stage_complete (check repo:test) and sends you\n"
+        "  the end of its output when it fails."
     ),
     "run the project's build/test/lint.": (
-        "run only the tests for\n  what you changed (their test file, or -k), not the whole suite: the office runs it at stage_complete (check\n"
-        "  repo:test) and sends you the end of its output when it fails. Run the build/lint if the project has them."
+        "run only the tests for\n  what you changed (call test_related, or run their test file, or -k), not the whole suite:\n"
+        "  the office runs it at stage_complete (check repo:test) and sends you the end of its output when it fails.\n"
+        "  Run the build/lint if the project has them."
     ),
 }
 

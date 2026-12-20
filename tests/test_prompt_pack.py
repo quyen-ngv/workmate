@@ -232,6 +232,24 @@ def test_ao18_ac9_no_approved_requirements_no_line() -> None:
     assert "source of truth" not in _ao18(requirements_rev=None).turn  # TC-18, TC-19
 
 
+@pytest.mark.parametrize("template_name", ["code", "quick"])
+def test_ao59_ac3_build_guides_point_to_test_related(template_name: str) -> None:
+    build = _stage(template_name, "build")
+    assert "call test_related, or run their test file, or -k), not the whole suite" in build
+    assert OLD not in build.lower()
+
+
+def test_ao59_ac3_build_guide_records_a_test_red_on_main() -> None:
+    build = _stage("code", "build")
+    assert "A test already red on main: write down its name and the main commit in the `handoff`" in build
+
+
+@pytest.mark.parametrize("template_name", ["code", "automation", "research", "doc"])
+def test_ao59_ac3_close_guide_runs_no_tests(template_name: str) -> None:
+    close = _stage(template_name, "close")
+    assert "Do not run tests and do not change code" in close
+
+
 def test_self2_ac9_understand_guide_warns_against_unmeasurable_words() -> None:
     understand = _stage("code", "understand")
     assert "Do not use words that cannot be measured in an AC" in understand

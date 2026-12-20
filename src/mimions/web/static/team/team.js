@@ -1479,6 +1479,7 @@ async function pageTicketChecks(key) {
       ${flagSel("tests_catch_change", "Check mutant (tests_catch_change)")}
       ${flagSel("flaky_rerun", "Check flaky (flaky_rerun, bước PR)")}
       ${flagSel("merge_test", "Chạy test lúc merge")}
+      ${flagSel("merge_gate", "Chốt nhanh lúc merge (khi không chạy toàn bộ test)")}
       <label>Số vòng sửa check tối đa trước khi gọi người<input type="number" min="0" step="1" data-tc="round_limit" value="${esc(own.round_limit ?? "")}"
         placeholder="Theo cài đặt chung (đang ${esc(roundLimitText(office.round_limit))})"></label>
       <label>Trần chi phí của ticket này (USD; để trống = theo cài đặt chung, 0 = không giới hạn)<input type="number" min="0" step="0.5" data-tc="cost_cap_usd" value="${own.cost_cap_usd ?? ""}"></label>
@@ -1994,6 +1995,9 @@ async function pageSetup() {
       <label class="check"><input type="checkbox" data-test-check="tests_catch_change" ${s.tests?.tests_catch_change ? "checked" : ""}> Check mutant (tests_catch_change): đặt code đã sửa về bản gốc rồi chạy lại test, test phải đỏ</label>
       <label class="check"><input type="checkbox" data-test-check="flaky_rerun" ${s.tests?.flaky_rerun ? "checked" : ""}> Check flaky (flaky_rerun): chạy lại test ở bước PR để xem kết quả có ổn định không</label>
       <label class="check"><input type="checkbox" data-test-check="merge_test" ${s.tests?.merge_test ? "checked" : ""}> Chạy toàn bộ test trên kết quả merge trước khi đưa vào nhánh chính (tắt: merge xong ngay, không test lại)</label>
+      <label class="check"><input type="checkbox" data-test-check="merge_gate" ${s.tests?.merge_gate ? "checked" : ""}> Chốt nhanh khi không chạy toàn bộ test lúc merge: chạy các file test dưới đây và file test nhánh thêm/sửa trên kết quả merge; đỏ thì không merge, AI được gọi sửa</label>
+      <label>File test của chốt nhanh (mỗi dòng một file, tính từ gốc repo; file repo không có thì bỏ qua)<textarea rows="3" data-gate-tests>${esc((s.tests?.merge_gate_tests || []).join("\n"))}</textarea></label>
+      <label>Trần thời gian của chốt nhanh (giây; quá trần chỉ cảnh báo, 0 = không cảnh báo)<input type="number" min="0" step="1" data-gate-cap value="${esc(s.tests?.merge_gate_cap_s ?? 30)}"></label>
       <label>Số vòng sửa check tối đa trước khi gọi người (0 = không giới hạn)<input type="number" min="0" step="1" data-round-limit value="${esc(s.tests?.round_limit ?? 3)}"></label>
       <label>Trần chi phí mỗi ticket (USD, 0 = không giới hạn)<input type="number" min="0" step="0.5" data-budget="ticket_usd" value="${Number(s.budget?.ticket_usd || 0)}"></label>
       <label>Trần chi phí mỗi lượt stage (USD, 0 = không giới hạn)<input type="number" min="0" step="0.5" data-budget="stage_usd" value="${Number(s.budget?.stage_usd || 0)}"></label>
@@ -2253,7 +2257,7 @@ document.addEventListener("click", (e) => {
     const pick = (n) => $(`[data-tc="${n}"]`).value;
     const flag = (n) => (pick(n) === "" ? null : pick(n) === "on");
     const roundLimit = pick("round_limit").trim() === "" ? null : Number(pick("round_limit"));
-    await api(`/api/tickets/${ds.saveTicketChecks}/checks`, { method: "POST", body: { test_scope: pick("test_scope") || null, repo_test: flag("repo:test"), tests_catch_change: flag("tests_catch_change"), flaky_rerun: flag("flaky_rerun"), merge_test: flag("merge_test"), round_limit: roundLimit, cost_cap_usd: pick("cost_cap_usd") === "" ? null : Math.max(0, Number(pick("cost_cap_usd")) || 0) } });
+    await api(`/api/tickets/${ds.saveTicketChecks}/checks`, { method: "POST", body: { test_scope: pick("test_scope") || null, repo_test: flag("repo:test"), tests_catch_change: flag("tests_catch_change"), flaky_rerun: flag("flaky_rerun"), merge_test: flag("merge_test"), merge_gate: flag("merge_gate"), round_limit: roundLimit, cost_cap_usd: pick("cost_cap_usd") === "" ? null : Math.max(0, Number(pick("cost_cap_usd")) || 0) } });
     $("#overlay").hidden = true;
     toast("Đã lưu; áp dụng từ vòng kiểm tra kế tiếp của ticket");
     await refresh(ds.saveTicketChecks);
@@ -2573,6 +2577,17 @@ document.addEventListener("change", (e) => {
     const scope = e.target.value;
     await api("/api/setup/tests", { method: "POST", body: { scope } });
     toast(`Test mỗi vòng: ${e.target.selectedOptions[0].textContent}`);
+  });
+  if (e.target.dataset?.gateTests !== undefined) act(async () => {
+    const files = e.target.value.split("\n").map((line) => line.trim()).filter(Boolean);
+    await api("/api/setup/tests", { method: "POST", body: { merge_gate_tests: files } });
+    toast(`Chốt nhanh: ${files.length} file test (mặc định chung)`);
+  });
+  if (e.target.dataset?.gateCap !== undefined) act(async () => {
+    const seconds = Number(e.target.value);
+    if (e.target.value.trim() === "" || !(seconds >= 0)) { toast("Nhập số giây ≥ 0; chưa lưu gì"); return pageSetup(); }
+    await api("/api/setup/tests", { method: "POST", body: { merge_gate_cap_s: seconds } });
+    toast(seconds ? `Trần chốt nhanh: ${seconds} s` : "Chốt nhanh: không cảnh báo theo thời gian");
   });
   if (e.target.dataset?.roundLimit !== undefined) act(async () => {
     const limit = Number(e.target.value);

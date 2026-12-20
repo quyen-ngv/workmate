@@ -61,6 +61,7 @@ from mimions.services.merges import MergeService
 from mimions.services.network_wait import NetworkWaitService
 from mimions.services.notices import ChatNotifier
 from mimions.services.org import OrgService
+from mimions.services.preflight import Preflight
 from mimions.services.projects import ProjectService
 from mimions.services.proposals import ProposalService
 from mimions.services.prwatch import PullRequestWatcher
@@ -160,6 +161,8 @@ class Office:
             ClaudeSdkRuntime(cli_path=settings.claude_cli_path, session_store=DbSessionStore(self.db)),
             KiroAcpRuntime(cli_path=settings.kiro_cli_path, engine=settings.kiro_engine),
         )
+        # sign-in and API checked before each ticket run (AO-49); a runtime given by a test has no CLI to ask
+        self.preflight: Preflight | None = Preflight(self) if runtime is None and settings.preflight_enabled else None
         self.executor = Executor(self)
         self.scheduler = Scheduler(self, settings.max_concurrent_runs)
         self.restart = RestartService(self)  # "Khởi động lại khi rảnh" asked by a person (AO-41)

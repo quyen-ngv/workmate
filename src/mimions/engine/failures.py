@@ -12,8 +12,11 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
 from enum import StrEnum
+
+from mimions.domain.runtime_api import DEFAULT_API_URLS, SIGN_IN, api_url, sign_in_command
+
+__all__ = ["DEFAULT_API_URLS", "SIGN_IN", "api_url", "sign_in_command"]
 
 
 class FailureKind(StrEnum):
@@ -25,9 +28,6 @@ class FailureKind(StrEnum):
 
 
 RETRIED = {FailureKind.NETWORK, FailureKind.RUNTIME_START}
-
-# The API each runtime calls; settings.network_probe_urls replaces one runtime's address without losing the others.
-DEFAULT_API_URLS = {"Claude": "https://api.anthropic.com", "Kiro": "https://q.us-east-1.amazonaws.com"}
 
 # TLS failures by their own words (Node/OpenSSL), never the bare word "certificate": a test or tool error naming a
 # certificate file is the AI's work, not the network.
@@ -49,7 +49,6 @@ AUTH = re.compile(
     r"|invalid api key|authentication_error|oauth token (?:has )?expired",
     re.IGNORECASE,
 )
-SIGN_IN = {"kiro": "kiro-cli login", "claude": "claude rồi gõ /login"}
 # Windows refused the CLI's command line (too long): the SDK reports it as "Claude Code not found".
 COMMAND_LINE_TOO_LONG = re.compile(r"WinError 206|filename or extension is too long", re.IGNORECASE)
 # A rate limit or quota, in Claude's words ("rate_limit", "API Error: 429") and Kiro's ("ThrottlingException", "Too many
@@ -120,8 +119,7 @@ def hint(kind: str | None, runtime: str, retries: int, error: str | None = None)
             return f"{tried}dòng lệnh khởi động {runtime} quá dài (WinError 206), không phải thiếu {runtime}; cần Dev xem"
         return f"{tried}kiểm tra {runtime} trên máy (cài đặt, đăng nhập) rồi bấm Thử lại"
     if kind == FailureKind.AUTH:
-        command = SIGN_IN.get(runtime.lower().split(":")[0], f"lệnh đăng nhập của {runtime}")
-        return f"{runtime} trên máy chạy office chưa đăng nhập hoặc phiên đăng nhập đã hết hạn. Mở terminal trên máy đó, chạy `{command}`, rồi bấm Thử lại"
+        return f"{runtime} trên máy chạy office chưa đăng nhập hoặc phiên đăng nhập đã hết hạn. Mở terminal trên máy đó, chạy `{sign_in_command(runtime)}`, rồi bấm Thử lại"
     if kind == FailureKind.COMMAND_TIMEOUT:
         return "cần bạn xem: lệnh của AI chạy quá giới hạn; tăng command_timeout_s trong profile hoặc nhắn AI chạy hẹp hơn"
     return "cần bạn xem tiến độ rồi nhắn hướng đi tiếp hoặc bấm Thử lại"
@@ -135,14 +133,6 @@ def run_error(kind: str | None, runtime: str, retries: int, error: str | None) -
 def retry_title(kind: str | None, runtime: str, attempt: int, of: int, delay_s: float) -> str:
     """The activity line of an automatic retry."""
     return f"{runtime} · {label(kind)}: tự thử lại lần {attempt}/{of} sau {_duration(delay_s)}, không cần làm gì"
-
-
-def api_url(runtime: str, urls: Mapping[str, str], env: Mapping[str, str]) -> str:
-    """The API address a runtime calls, probed while its tickets wait for the network (AO-36). Claude follows
-    ANTHROPIC_BASE_URL when the machine sets one (a company proxy)."""
-    if runtime == "Claude" and env.get("ANTHROPIC_BASE_URL"):
-        return env["ANTHROPIC_BASE_URL"]
-    return urls.get(runtime) or DEFAULT_API_URLS[runtime]
 
 
 def resume_prompt(command: str | None) -> str:

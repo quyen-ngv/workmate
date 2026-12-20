@@ -12,6 +12,7 @@ from typing import Any
 from mimions.core.schedule import from_iso
 from mimions.domain.automation import AutomationStatus
 from mimions.domain.errors import OfficeError
+from mimions.security.policy import OFFICE_DATA_HINT
 from mimions.services.automations import schedule_text
 
 from .registry import ToolCtx, ToolDef, ToolError, schema
@@ -230,6 +231,8 @@ async def _db_path(args: dict[str, Any], ctx: ToolCtx) -> Path:
         roots.append(ctx.workspace.resolve())
     for root in roots:
         candidate = (root / raw).resolve()
+        if office.policy.is_office_data(candidate):
+            raise ToolError(f"'{raw}' is a protected location. {OFFICE_DATA_HINT}")
         if candidate.is_file() and (candidate == root or root in candidate.parents):
             for bad in office.policy.protected:
                 if candidate == bad or bad in candidate.parents:

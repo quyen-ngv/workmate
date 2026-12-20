@@ -6,8 +6,10 @@ from pathlib import Path
 import pytest
 
 from mimions.domain.org import Position, PositionPolicy
-from mimions.security.policy import Decision, PolicyEngine, ToolCallContext
+from mimions.security.policy import OFFICE_DATA_HINT, Decision, PolicyEngine, ToolCallContext
 from mimions.security.redact import MASK, Redactor
+
+OFFICE_DATA_DENY = f"command touches a protected location. {OFFICE_DATA_HINT}"
 
 
 @pytest.fixture
@@ -76,7 +78,7 @@ def test_ac1_shell_naming_protected_db_with_forward_slashes_is_denied(engine, ws
 
     verdict = engine.decide("Bash", {"command": command}, allow_all(ws))
 
-    assert (verdict.decision, verdict.reason) == (Decision.DENY, "command touches a protected location")
+    assert (verdict.decision, verdict.reason) == (Decision.DENY, OFFICE_DATA_DENY)
 
 
 def test_ac1_shell_naming_protected_db_with_doubled_separators_is_denied(engine, ws, tmp_path):
@@ -85,7 +87,7 @@ def test_ac1_shell_naming_protected_db_with_doubled_separators_is_denied(engine,
 
     verdict = engine.decide("Bash", {"command": command}, allow_all(ws))
 
-    assert (verdict.decision, verdict.reason) == (Decision.DENY, "command touches a protected location")
+    assert (verdict.decision, verdict.reason) == (Decision.DENY, OFFICE_DATA_DENY)
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Git Bash drive paths exist only on Windows")
@@ -95,7 +97,7 @@ def test_ac1_shell_naming_protected_db_as_git_bash_path_is_denied(engine, ws, tm
 
     verdict = engine.decide("Bash", {"command": f"cat {git_bash_path}"}, allow_all(ws))
 
-    assert (verdict.decision, verdict.reason) == (Decision.DENY, "command touches a protected location")
+    assert (verdict.decision, verdict.reason) == (Decision.DENY, OFFICE_DATA_DENY)
 
 
 @pytest.mark.parametrize(
@@ -113,7 +115,27 @@ def test_ac2_shell_naming_protected_db_from_home_is_denied(ws, command):
 
     verdict = engine.decide("Bash", {"command": command}, allow_all(ws))
 
+    assert (verdict.decision, verdict.reason) == (Decision.DENY, OFFICE_DATA_DENY)
+
+
+def test_ao80_ac3_shell_reading_other_protected_location_has_no_hint(engine, ws):
+    verdict = engine.decide("Bash", {"command": "ls ~/.kiro/settings"}, allow_all(ws))
+
     assert (verdict.decision, verdict.reason) == (Decision.DENY, "command touches a protected location")
+
+
+def test_ao80_ac3_chained_command_into_office_dir_is_denied_with_hint(engine, ws):
+    verdict = engine.decide("Bash", {"command": "git status && ls ../appdata"}, allow_all(ws))
+
+    assert (verdict.decision, verdict.reason) == (Decision.DENY, f"../appdata is a protected location. {OFFICE_DATA_HINT}")
+
+
+def test_ao80_ac3_reading_office_db_file_is_denied_with_hint(engine, ws, tmp_path):
+    db = tmp_path / "appdata" / "office.db"
+
+    verdict = engine.decide("Read", {"file_path": str(db)}, ctx(ws))
+
+    assert (verdict.decision, verdict.reason) == (Decision.DENY, f"{db} is a protected location. {OFFICE_DATA_HINT}")
 
 
 @pytest.mark.parametrize("command", ["git status", "py -c \"print(1)\"", "cat src/app.py", "cat ~/.mimions-ao53/notes.md"])

@@ -77,6 +77,11 @@ GIT_PUSH_REASON = (
     "Do not push. The office pushes the branch itself: call pr_create when a code host is connected; when none is, "
     "the branch is reviewed and merged on this machine, so write the pr-description and call stage_complete."
 )
+# AO-13, AO-48, AO-49, AO-50, AO-71, AO-76 kept trying office.db for run figures: say it is blocked on purpose
+OFFICE_DATA_HINT = (
+    "This is the office's own data (its database, config, secrets), blocked on purpose for every ticket. "
+    "Run figures: run_events (self-improvement tickets only). Anything else: ask_human."
+)
 GIT_WORKTREE_ADD = re.compile(r"(?:^|[;&|(\s])git(?:\s+-[cC]\s+\S+)*\s+worktree\s+add\b")
 GIT_WORKTREE_ADD_REASON = (
     "Do not build a worktree (git worktree add): the office cannot remove it for you and it stays in your working "
@@ -249,8 +254,10 @@ def _protected_forms(prot: Path) -> list[str]:
 class PolicyEngine:
     def __init__(self, *, protected_dirs: list[Path] | None = None) -> None:
         # protected_dirs: our own data dir (db, config, secrets) — never reachable by actors.
-        self.protected = [p.resolve() for p in [*_home_sensitive(), *(protected_dirs or [])]]
+        self.office_dirs = [p.resolve() for p in protected_dirs or []]
+        self.protected = [*(p.resolve() for p in _home_sensitive()), *self.office_dirs]
         self._protected_spellings = [form for prot in self.protected for form in _protected_forms(prot)]
+        self._office_spellings = [form for prot in self.office_dirs for form in _protected_forms(prot)]
 
     def decide(self, tool: str, args: dict[str, Any], ctx: ToolCallContext, *, external: bool = False) -> Verdict:
         """external: one of our own tools that acts outside the machine (Jira comment, pull request…)."""
@@ -303,7 +310,7 @@ class PolicyEngine:
             return Verdict(Decision.ALLOW if ctx.workspace else Decision.ASK, risk)
         target = self._resolve(str(raw), ctx.workspace)
         if self._is_protected(target):
-            return Verdict(Decision.DENY, risk, f"{raw} is a protected location")
+            return Verdict(Decision.DENY, risk, _with_hint(f"{raw} is a protected location", self.is_office_data(target)))
         if ctx.workspace and _within(target, ctx.workspace):
             if write and ctx.mode == "read_only":
                 return Verdict(Decision.ASK, risk, "the project is in read-only mode: changes need approval")
@@ -327,6 +334,10 @@ class PolicyEngine:
     def _is_protected(self, target: Path) -> bool:
         return any(_within(target, p) for p in self.protected)
 
+    def is_office_data(self, target: Path) -> bool:
+        """Whether a resolved path lies in the office's own data dir (its database, config, secrets)."""
+        return any(_within(target, p) for p in self.office_dirs)
+
     @staticmethod
     def _resolve(raw: str, workspace: Path | None) -> Path:
         p = Path(os.path.expandvars(os.path.expanduser(raw)))
@@ -344,7 +355,8 @@ class PolicyEngine:
         # `C:\\Users\\…` (escaped in a Python string) and `C://Users//…` open the same file: collapse repeated slashes
         normalized = re.sub(r"/+", "/", cmd.replace("\\", "/")).lower()
         if any(form in normalized for form in self._protected_spellings):
-            return Verdict(Decision.DENY, Risk.DESTRUCTIVE, "command touches a protected location")
+            office = any(form in normalized for form in self._office_spellings)
+            return Verdict(Decision.DENY, Risk.DESTRUCTIVE, _with_hint("command touches a protected location", office))
         if GIT_PUSH.search(cmd):
             # AO-23 pushed its branch to GitHub by itself at stage pr: the office pushes (pr_create, merge), never the AI
             return Verdict(Decision.DENY, Risk.EXTERNAL, GIT_PUSH_REASON)
@@ -399,7 +411,9 @@ class PolicyEngine:
         for part in parts:
             hit = shell.touches_protected(part, place, cwd)
             if hit:
-                return Verdict(Decision.DENY, Risk.DESTRUCTIVE, f"{hit} is a protected location")
+                target = shell.resolve(hit, place, cwd)
+                reason = _with_hint(f"{hit} is a protected location", target is not None and self.is_office_data(target))
+                return Verdict(Decision.DENY, Risk.DESTRUCTIVE, reason)
         for part in parts:
             text = shell.unwrap(part).text or part.text
             if any(rule_matches(rule, "Bash", text) for rule in ctx.allow_rules):
@@ -549,6 +563,10 @@ def _decision(rule: Rule, *, allow_means_ask: bool = False) -> Decision:
 def _is_check_log(target: Path, run_dirs: list[Path]) -> bool:
     """`target` (resolved) is the log of a check right in one of the run folders, not in a subfolder of it."""
     return fnmatch.fnmatchcase(target.name, CHECK_LOG) and any(target.parent == d.resolve() for d in run_dirs)
+
+
+def _with_hint(reason: str, office_data: bool) -> str:
+    return f"{reason}. {OFFICE_DATA_HINT}" if office_data else reason
 
 
 def _within(target: Path, root: Path) -> bool:

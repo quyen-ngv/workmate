@@ -107,17 +107,20 @@ class RestartService:
                 log.exception("restart tick failed")
             await asyncio.sleep(every_s)
 
-    async def _cut(self) -> None:
-        """Before the exit: each ticket whose run is cut is told so and woken again with the recovery note."""
+    async def cut_runs(self) -> None:
+        """Before an exit: each ticket whose run is cut is told so and woken again with the recovery note."""
         office = self.office
-        office.scheduler.hold = HOLD
         for item in office.scheduler.busy():
             if item["ticket_id"] is None:
                 continue
             await office.tickets.add_comment(item["ticket_id"], CUT_NOTE, author_kind="system", author_id=None)
             await office.wakes.enqueue(item["actor_id"], WakeSource.MANUAL, ticket_id=item["ticket_id"], payload={"recovery": True})
-        log.info("restart now: cutting %d run(s)", len(office.scheduler.busy()))
-        office.request_exit(RESTART_EXIT)
+        log.info("restart: cutting %d run(s)", len(office.scheduler.busy()))
+
+    async def _cut(self) -> None:
+        self.office.scheduler.hold = HOLD
+        await self.cut_runs()
+        self.office.request_exit(RESTART_EXIT)
 
     def _wait_s(self) -> float:
         return self.office.settings.restart_wait_min * 60

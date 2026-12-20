@@ -1297,7 +1297,7 @@ class StageService:
             place = where[1] if where else None
         if ticket.status == S.DONE:
             status = StageStatus.DONE
-        elif not ticket.stage:
+        elif not ticket.stage and not pending:  # a card on a ticket without stages still waits for a person (AO-52)
             status = StageStatus.NOT_STARTED
         elif ticket.paused:
             status = StageStatus.PAUSED

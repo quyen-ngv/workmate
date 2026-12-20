@@ -166,15 +166,16 @@ class ChatNotifier:
         payload = item["payload"]
         origin = payload.get("conversation_id")
         project_id = None
-        if item.get("ticket_id") and not origin:
-            ticket = await self.office.tickets.get(item["ticket_id"])
+        ticket = await self.office.tickets.get(item["ticket_id"]) if item.get("ticket_id") else None
+        if ticket is not None and not origin:
             conv_id = await self._ticket_conv(ticket.model_dump())
         else:
             conv_id = await self._target(origin, item.get("actor_id"), project_id)
+        meta = {"interaction_id": item["id"]}
+        if ticket is not None:  # the chat line links to the ticket, where the card is answered (AO-52)
+            meta["ticket_key"] = ticket.key
         if conv_id:
-            await self.office.chat.post_system(
-                conv_id, _summary(item), kind=MessageKind.INTERACTION, meta={"interaction_id": item["id"]}
-            )
+            await self.office.chat.post_system(conv_id, _summary(item), kind=MessageKind.INTERACTION, meta=meta)
 
     async def _colleague_answer(self, message: dict[str, Any]) -> None:
         """A reply in a meeting group answers the questions asked there (by that colleague, or by the user)."""

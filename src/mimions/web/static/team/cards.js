@@ -21,6 +21,18 @@ export function cardList(order, pending, answered) {
   return shown;
 }
 
+// "Cần tôi" (AO-52): the board's tickets waiting for the viewer. Its button counts this same list.
+export function inboxTickets(tickets) {
+  return tickets.filter((t) => t.needs_viewer);
+}
+
+// A line the office posts in a chat; one about a ticket ends with a link that opens it (AO-52).
+export function systemLine(message, esc) {
+  const key = message.meta?.ticket_key;
+  const link = key ? ` <a href="#${esc(key)}" data-open="${esc(key)}">#${esc(key)}</a>` : "";
+  return `<div class="chat-sys">${esc(message.body)}${link}</div>`;
+}
+
 // frozen: the ticket keys in the order the list was drawn (null: not frozen). Rows take the board's latest data.
 export function sideOrder(frozen, tickets) {
   if (!frozen) return tickets;

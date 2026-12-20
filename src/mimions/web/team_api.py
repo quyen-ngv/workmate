@@ -26,7 +26,7 @@ from mimions.runtimes import kiro_acp
 from mimions.runtimes.kiro_acp import KiroAcpRuntime
 from mimions.services.docflow import pack_templates
 from mimions.services.models import EFFORTS, clean_choice, ticket_models, with_choice
-from mimions.services.stages import stage_title
+from mimions.services.stages import WAITING_KINDS, stage_title
 
 
 class LinkBody(BaseModel):
@@ -265,9 +265,12 @@ def register(app: FastAPI, office: Office) -> None:
                 "cancelled_count": cancelled_count,
             }
         statuses = [s for s in TicketStatus if s not in CLOSED]
+        # a ticket without stages is listed too while a card waits on it, or nobody sees its question (AO-52)
         rows = await office.db.fetchall(
-            f"SELECT id FROM tickets WHERE stage IS NOT NULL AND status IN ({','.join('?' * len(statuses))}) ORDER BY updated_at DESC LIMIT 300",
-            [s.value for s in statuses],
+            f"SELECT id FROM tickets t WHERE status IN ({','.join('?' * len(statuses))}) AND (stage IS NOT NULL OR EXISTS ("
+            "SELECT 1 FROM interactions i WHERE i.ticket_id = t.id AND i.status = 'pending'"
+            f" AND i.kind IN ({','.join('?' * len(WAITING_KINDS))}))) ORDER BY updated_at DESC LIMIT 300",
+            [*(s.value for s in statuses), *WAITING_KINDS],
         )
         queue = await office.tickets.queue_positions()
         items = []

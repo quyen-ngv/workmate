@@ -34,6 +34,10 @@ class Settings(BaseModel):
     test_scope: str = "changed"  # office test checks: "changed" = tests the change needs, "all" = the whole suite every time
     # optional test checks the office does not run unless a ticket turns them on (services/test_scope.py OPTIONAL)
     checks_off: list[str] = ["flaky_rerun"]
+    # The merge gate (check merge_gate): when merge_test is off, these test files (those the repo has) and the test
+    # files the branch added or changed run on the merge result; past the cap it only warns (AO-50).
+    merge_gate_tests: list[str] = ["tests/test_layers.py", "tests/test_static_js.py"]
+    merge_gate_cap_s: float = 30
     # failed stage_complete rounds in one stage run before a person is called (a ticket may set its own); 0 = no limit
     check_round_limit: int = 3
     approval_wait_s: float = 90  # live wait before a tool call is parked for later

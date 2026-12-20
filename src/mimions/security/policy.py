@@ -205,23 +205,61 @@ def whole_suite(command: str, dialect: str = "sh") -> bool:
             return True
     return False
 
-HARD_DENY_COMMANDS = [
-    re.compile(p, re.IGNORECASE)
-    for p in (
-        r"\brm\s+-[a-z]*r[a-z]*\s+(/|~|\*|[a-z]:[\\/]?\s*$)",
-        r"\bdel\s+/[sq]",
-        r"\bformat(\.com)?\s+[a-z]:",
-        r"\bRemove-Item\b.*-Recurse.*\b[a-z]:\\\s*$",
-        r"(curl|wget|iwr|Invoke-WebRequest|irm|Invoke-RestMethod)\b[^|]*\|\s*(sh|bash|iex|Invoke-Expression|py|python)\b",
-        r"\breg(\.exe)?\s+(add|delete)\b",
-        r"\bSet-MpPreference\b",
-        r"\b(shutdown|Stop-Computer|Restart-Computer)\b",
-        r"\bgit\s+push\b.*(--force|-f\b)",
-        r"\bcipher\s+/w",
-        r"\.credentials\.json|id_rsa|id_ed25519|\.ssh[\\/]|\.aws[\\/]credentials|\.git-credentials",
-        r"\bvssadmin\b|\bbcdedit\b|\bdiskpart\b",
+HARD_DENY_REASON = "command matches a hard safety rule"
+# Matched on the whole line.
+HARD_DENY_COMMANDS = {
+    name: re.compile(pattern, re.IGNORECASE)
+    for name, pattern in (
+        ("rm -r /", r"\brm\s+-[a-z]*r[a-z]*\s+(/|~|\*|[a-z]:[\\/]?\s*$)"),
+        ("del /s", r"\bdel\s+/[sq]"),
+        ("format", r"\bformat(\.com)?\s+[a-z]:"),
+        ("Remove-Item -Recurse", r"\bRemove-Item\b.*-Recurse.*\b[a-z]:\\\s*$"),
+        (
+            "download piped to a shell",
+            r"(curl|wget|iwr|Invoke-WebRequest|irm|Invoke-RestMethod)\b[^|]*\|\s*(sh|bash|iex|Invoke-Expression|py|python)\b",
+        ),
+        ("git push --force", r"\bgit\s+push\b.*(--force|-f\b)"),
+        ("secret file", r"\.credentials\.json|id_rsa|id_ed25519|\.ssh[\\/]|\.aws[\\/]credentials|\.git-credentials"),
     )
-]
+}
+# Programs that harm the machine: matched on the whole line, unless every command of it only reads its arguments as
+# data (AO-86: `ls tests | grep -iE "restart|shutdown"` was denied).
+HARD_DENY_PROGRAMS = {
+    name: re.compile(pattern, re.IGNORECASE)
+    for name, pattern in (
+        ("reg add/delete", r"\breg(\.exe)?\s+(add|delete)\b"),
+        ("Set-MpPreference", r"\bSet-MpPreference\b"),
+        ("shutdown", r"\b(shutdown|Stop-Computer|Restart-Computer)\b"),
+        ("cipher /w", r"\bcipher\s+/w"),
+        ("vssadmin/bcdedit/diskpart", r"\bvssadmin\b|\bbcdedit\b|\bdiskpart\b"),
+    )
+}
+_DATA_PROGRAMS = shell.GREP_LIKE | {"ls", "dir", "cat", "head", "tail", "wc", "echo", "findstr", "select-string", "sls"}
+
+
+def hard_deny_rule(command: str, dialect: str = "sh") -> str | None:
+    """The name of the hard safety rule the command matches, or None."""
+    for name, pattern in HARD_DENY_COMMANDS.items():
+        if pattern.search(command):
+            return name
+    parts = shell.split(command, dialect)
+    if parts is not None and all(_only_reads(part) for part in parts):
+        return None
+    for name, pattern in HARD_DENY_PROGRAMS.items():
+        if pattern.search(command):
+            return name
+    return None
+
+
+def _only_reads(part: shell.Command) -> bool:
+    """The command reads its arguments as data and writes nowhere but the screen: it can run nothing they name."""
+    argv = shell.unwrap(part).argv
+    if not argv or shell.program_name(argv[0]) not in _DATA_PROGRAMS:
+        return False
+    if any(word.startswith("--pre") for word in argv):  # rg --pre runs a program on every file
+        return False
+    # `echo shutdown > s.sh && ./s.sh`: what it writes may run next
+    return all(target in shell.SAFE_TARGETS or target.isdigit() for operator, target in part.redirects if ">" in operator)
 
 
 def _home_sensitive() -> list[Path]:
@@ -369,9 +407,9 @@ class PolicyEngine:
 
     def _shell(self, command: str, ctx: ToolCallContext, dialect: str = "sh") -> Verdict:
         cmd = command.strip()
-        for pattern in HARD_DENY_COMMANDS:
-            if pattern.search(cmd):
-                return Verdict(Decision.DENY, Risk.DESTRUCTIVE, "command matches a hard safety rule")
+        rule = hard_deny_rule(cmd, dialect)
+        if rule is not None:
+            return Verdict(Decision.DENY, Risk.DESTRUCTIVE, f"{HARD_DENY_REASON}: {rule}")
         # `C:\\Users\\…` (escaped in a Python string) and `C://Users//…` open the same file: collapse repeated slashes
         normalized = re.sub(r"/+", "/", cmd.replace("\\", "/")).lower()
         if any(form in normalized for form in self._protected_spellings):

@@ -25,6 +25,8 @@ class SelfImprove(BaseModel):
     auto_approve: bool = True  # pass the stage gates of its own tickets (requirement, plan, knowledge)
     auto_merge: bool = True  # merge its own ticket at stage pr (the project's tests run on the merge first)
     auto_restart: bool = True  # after a merge: finish the runs in progress, then restart on the new code
+    # the runs in progress stop at their next tool call; past this many minutes the ones still in a tool are cut (AO-83)
+    restart_yield_min: float = 5
 
 
 class Settings(BaseModel):
@@ -78,6 +80,9 @@ class Settings(BaseModel):
     ai_model: str | None = None  # None = default_model; "kiro" / "kiro:<id>" runs it on Kiro CLI
     ai_effort: str | None = None  # low | medium | high | xhigh | max (how hard the model thinks); None = its default
     learn_model: str = "haiku"  # the run after a ticket is done that proposes skills, memories and KB items (AO-78)
+    # The model of a stage ("reviewer" for review and cross-check runs) over the team and ai_model, under the ticket's
+    # choice; "" = follow the next level (AO-77 BR-1, BR-2). Settings › AI › Model theo stage.
+    stage_models: dict[str, str] = {"reviewer": "claude-sonnet-5-5", "close": "claude-sonnet-5-5", "pr": "claude-sonnet-5-5"}
     jira_poll_s: float = 60  # Jira mirror interval in seconds (0 = off)
     stall_after_s: float = 900  # watchdog: a run with no event for this long is stalled (stages not listed below)
     stall_after_s_by_stage: dict[str, float] = {"understand": 600, "build": 900}

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { addUsage, lineText, nextWaiting, nowText, quotaText, waitView, waitingOf } from "../../src/mimions/web/static/team/live.js";
+import { addUsage, dueText, lineText, nextWaiting, nowText, quotaText, restartHoldText, slotsText, waitView, waitingOf } from "../../src/mimions/web/static/team/live.js";
 
 const START = "2026-12-19T09:00:00Z";
 const at = (seconds) => Date.parse(START) + seconds * 1000;
@@ -111,4 +111,36 @@ test("AO-82 AC-3 the quota band names the seven-day limit", () => {
 
 test("AO-79 AC-3 nothing held shows no band", () => {
   assert.equal(quotaText(null), null);
+});
+
+test("AO-83 AC-3 the restart band names the merged ticket and the runs still to stop", () => {
+  assert.equal(restartHoldText({ ticket: "AO-75", since: 1_800_000_000, runs: 2 }), "Office khởi động lại sau merge AO-75: chờ 2 lượt dừng ở bước kế");
+});
+
+test("AO-83 AC-3 with no run left the restart band says it is restarting", () => {
+  assert.equal(restartHoldText({ ticket: "AO-75", since: 1_800_000_000, runs: 0 }), "Office khởi động lại sau merge AO-75: đang khởi động lại");
+});
+
+test("AO-83 AC-3 no restart held shows no restart band", () => {
+  assert.equal(restartHoldText(null), null);
+});
+
+test("AO-92 AC-5 a due date reads hẹn day/month", () => {
+  assert.equal(dueText("2027-01-03"), "hẹn 03/01");
+});
+
+test("AO-92 AC-5 a due time reads the day/month of its date", () => {
+  assert.equal(dueText("2027-12-31T09:00:00Z"), "hẹn 31/12");
+});
+
+test("AO-92 AC-6 three ticket runs of four slots read Đang chạy 3/4", () => {
+  assert.equal(slotsText({ running: 3, capacity: 4, runs: [] }), "Đang chạy 3/4");
+});
+
+test("AO-92 AC-6 no run reads Đang chạy 0/4", () => {
+  assert.equal(slotsText({ running: 0, capacity: 4, runs: [] }), "Đang chạy 0/4");
+});
+
+test("AO-92 AC-6 no slots from an older office reads Đang chạy 0/0", () => {
+  assert.equal(slotsText(undefined), "Đang chạy 0/0");
 });

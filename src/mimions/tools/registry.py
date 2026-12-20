@@ -6,7 +6,9 @@ the bound tools to its own transport (in-process MCP for Claude, HTTP MCP later)
 
 from __future__ import annotations
 
+import asyncio
 import importlib
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import cache
@@ -18,6 +20,11 @@ from mimions.ports.connection import Capability
 if TYPE_CHECKING:
     from mimions.app import Office
     from mimions.domain.org import Actor, Position
+
+log = logging.getLogger(__name__)
+
+CALL_LIMIT_S = 900.0  # an office tool that has not answered in 15 minutes is cancelled (Owner, AO-86 Q2)
+UNLIMITED_TOOLS = frozenset({"stage_complete"})  # the office's checks have their own limit (3600 s)
 
 
 class ToolError(Exception):
@@ -140,7 +147,19 @@ class BoundTool:
         return self.definition.name
 
     async def call(self, args: dict[str, Any]) -> str:
-        return await self.definition.handler(args, self.ctx)
+        """Run the tool. One that has not answered within CALL_LIMIT_S is cancelled and the model gets an error, so a
+        run never waits for a person to press Stop (AO-86)."""
+        if self.name in UNLIMITED_TOOLS:
+            return await self.definition.handler(args, self.ctx)
+        try:
+            return await asyncio.wait_for(self.definition.handler(args, self.ctx), CALL_LIMIT_S)
+        except TimeoutError as exc:
+            log.warning("office tool %s cancelled after %ss", self.name, CALL_LIMIT_S)
+            raise ToolError(f"{self.name} không trả lời sau {_duration(CALL_LIMIT_S)}: lời gọi đã bị huỷ. Làm cách khác hoặc thử lại sau.") from exc
+
+
+def _duration(seconds: float) -> str:
+    return f"{seconds / 60:g} phút" if seconds >= 60 else f"{seconds:g} s"
 
 
 def schema(properties: dict[str, dict[str, Any]], required: list[str] | None = None) -> dict[str, Any]:

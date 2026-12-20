@@ -18,6 +18,8 @@ from mimions.domain.errors import OfficeError
 
 Command = Callable[[Office, argparse.Namespace], Awaitable[None]]
 
+HARD_EXIT_S = 30.0  # closing the office takes this long at most, then the process exits anyway (Owner, AO-86 Q3)
+
 
 def out(text: str = "") -> None:
     print(text, flush=True)
@@ -371,7 +373,7 @@ async def _main(args: argparse.Namespace) -> int:
         out(f"error: {exc}")
         return 1
     finally:
-        await office.close()
+        await office.close(hard_exit_s=HARD_EXIT_S)
 
 
 def main() -> None:

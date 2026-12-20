@@ -1585,3 +1585,22 @@ def test_ac14_code_plan_stage_has_test_design_and_prompt_names_five_kinds() -> N
     assert all("test_design" not in s.checks for s in code["quick"].stages)
     for kind in ("hợp lệ", "biên", "lỗi", "bảng", "trạng thái"):
         assert f"`{kind}`" in STAGE_INSTRUCTIONS["plan"]
+
+
+async def test_ao77_ac8_review_clean_run_uses_the_reviewer_stage_model(office: Office, runtime: FakeRuntime, tmp_path: Path) -> None:
+    office.settings.ai_model = "claude-opus-5-5"
+    ticket_id = await review_ticket(office, tmp_path)
+    reviewer_models: list[str] = []
+
+    async def work(ctx: TurnCtx) -> TurnResult:
+        change(ctx)
+        await ctx.office("stage_complete", {"summary": "x"})
+        return ok(ctx)
+
+    async def review(ctx: TurnCtx) -> TurnResult:
+        reviewer_models.append(ctx.spec.model)
+        return ok(ctx, findings())
+
+    await run_review(office, runtime, ticket_id, work, review)
+
+    assert reviewer_models == ["claude-sonnet-5-5"]  # TC-18

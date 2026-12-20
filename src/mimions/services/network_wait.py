@@ -82,15 +82,16 @@ class NetworkWaitService:
                 continue  # no check due for this runtime yet
             # no check to ask (preflight_enabled false, or a runtime given by a test): the next run tells
             readiness = await office.preflight.check(runtime, now.timestamp()) if office.preflight is not None else None
-            if readiness is None or readiness.problem != preflight.SIGN_IN:
+            if readiness is None or readiness.problem not in preflight.WAITS_LIKE_SIGN_IN:
                 await office.wakes.release_sign_in([w.id for w in wakes])
                 office.scheduler.kick()
                 events.append(f"{runtime} signed in: {len(wakes)} ticket(s)")
                 continue
-            events += await self._still_signed_out(runtime, wakes, now)
+            events += await self._still_signed_out(runtime, wakes, now, missing=readiness.problem == preflight.NO_CLI)
         return events
 
-    async def _still_signed_out(self, runtime: str, wakes: list[WakeRequest], now: datetime) -> list[str]:
+    async def _still_signed_out(self, runtime: str, wakes: list[WakeRequest], now: datetime, *, missing: bool) -> list[str]:
+        """`missing`: the runtime's CLI is not installed (AO-70), else it is not signed in."""
         office = self.office
         limit = timedelta(seconds=office.settings.network_wait_max_s)
         late = [w for w in wakes if now - datetime.fromisoformat(w.payload["sign_in"]["since"]) >= limit]
@@ -100,11 +101,15 @@ class NetworkWaitService:
             hours = int(limit.total_seconds() // 3600)
             command = runtime_api.sign_in_command(runtime)
             reason = f"đã chờ đăng nhập {runtime} quá {hours} giờ mà vẫn chưa đăng nhập; bạn chạy `{command}` trên máy chạy office rồi bấm Thử lại"
+            if missing:
+                install = runtime_api.install_command(runtime)
+                reason = f"đã chờ cài {runtime} quá {hours} giờ mà máy chạy office vẫn chưa có; bạn cài bằng `{install}`, đăng nhập bằng `{command}` rồi bấm Thử lại"
             await office.tickets.force_status(ticket_id, TicketStatus.IN_REVIEW, by_name="Office", reason=reason)
         waiting = [w.id for w in wakes if w not in late]
         next_check = (now + timedelta(seconds=office.settings.network_probe_s)).isoformat()
         await office.wakes.delay_network(waiting, next_check)
-        return [f"{runtime} not signed in: {len(waiting)} waiting, {len(late)} to a person"]
+        state = "not installed" if missing else "not signed in"
+        return [f"{runtime} {state}: {len(waiting)} waiting, {len(late)} to a person"]
 
     async def _still_down(self, api: str, detail: str, wakes: list[WakeRequest], now: datetime) -> list[str]:
         office = self.office

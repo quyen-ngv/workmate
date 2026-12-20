@@ -22,6 +22,7 @@ from mimions.domain.errors import OfficeError
 from mimions.domain.ids import new_id
 from mimions.domain.run import Run, RunKind, RunStatus, TurnStatus
 from mimions.runtimes.base import GateDecision, GateResult, TurnSpec
+from mimions.services.models import reviewer_model
 
 if TYPE_CHECKING:
     from mimions.app import Office
@@ -193,7 +194,7 @@ class ReviewService:
             prompt="\n\n".join(sections),
             cwd=ctx.workspace,
             system_prompt=REVIEWER + f"\nWrite claims and notes in {office.settings.language}.",
-            model=office.settings.ai_model or office.settings.default_model,
+            model=reviewer_model(ctx.ticket.models_json, office.settings.stage_models, [office.settings.ai_model, office.settings.default_model]),
             effort=office.settings.ai_effort,
             tools=sorted(READ_ONLY),
             max_turns=20,

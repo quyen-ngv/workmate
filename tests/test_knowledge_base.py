@@ -80,7 +80,7 @@ async def test_code_notes_go_stale_after_a_merge_and_the_team_publishes_to_confl
         return TurnResult(status=TurnStatus.COMPLETED, session_id=f"s-{ctx.spec.run_id}")
 
     async def close(ctx: TurnCtx) -> TurnResult:
-        assert "có thể đã cũ" in ctx.spec.system_prompt or "stale" in ctx.spec.system_prompt
+        assert "có thể đã cũ" in ctx.spec.prompt or "stale" in ctx.spec.prompt  # the context block is in the first message (AO-77)
         await ctx.office("dossier_update", {"section": "decisions", "body": "Làm tròn HALF_UP theo Lan"})
         await ctx.office("kb_note", {"kind": "code_note", "title": "Làm tròn tiền", "content": "rounding.py dùng Decimal ROUND_HALF_UP", "anchor": {"path": "rounding.py"}})
         await ctx.office("stage_complete", {"summary": "xong"})

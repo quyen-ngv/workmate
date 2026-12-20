@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
+import os
+import sys
+import threading
+import time
+from datetime import UTC, datetime
 from importlib import resources
 from typing import Any
 
@@ -15,6 +21,7 @@ from mimions.config import Settings
 from mimions.core import http as core_http
 from mimions.core.events import EventBus
 from mimions.domain.chat import MessageKind
+from mimions.domain.cli_agents import KIRO, PROFILES
 from mimions.domain.errors import NotFound, PolicyDenied
 from mimions.domain.ids import new_id
 from mimions.domain.knowledge import SkillRef, SkillScope
@@ -26,6 +33,7 @@ from mimions.engine.reaper import reap_orphans
 from mimions.engine.scheduler import Scheduler
 from mimions.engine.timers import run_skill_curator, run_timers
 from mimions.engine.workspace import WorkspaceManager
+from mimions.runtimes.acp import AcpRuntime
 from mimions.runtimes.base import AgentRuntime
 from mimions.runtimes.claude_sdk import ClaudeSdkRuntime
 from mimions.runtimes.kiro_acp import KiroAcpRuntime
@@ -72,7 +80,7 @@ from mimions.services.restart import RestartService
 from mimions.services.review import ReviewService
 from mimions.services.rules import RuleService
 from mimions.services.runs import RunService
-from mimions.services.selfimprove import SelfImproveService
+from mimions.services.selfimprove import EXIT_REQUESTED, SelfImproveService
 from mimions.services.skills import SkillService, split_front_matter
 from mimions.services.sourcehub import SourceHub
 from mimions.services.sources import SourceService
@@ -86,6 +94,9 @@ from mimions.services.workspace_care import WorkspaceCare
 from mimions.store import Database
 
 log = logging.getLogger(__name__)
+
+HARD_EXIT_DB_S = 5.0  # what the hard exit gives office.db to close before the process goes
+MERGE_POLL_S = 0.5  # how often the hard exit looks whether the merge it waits for has ended
 
 
 class Office:
@@ -168,6 +179,7 @@ class Office:
             KiroAcpRuntime(cli_path=settings.kiro_cli_path, engine=settings.kiro_engine),
             OpenAICompatRuntime(self.providers.resolve, DbSessionStore(self.db)),
             is_provider=self.providers.is_provider,
+            clis={p.prefix: AcpRuntime(p) for p in PROFILES.values() if p != KIRO},  # Codex, Gemini CLI… over ACP (AO-70)
         )
         # sign-in and API checked before each ticket run (AO-49); a runtime given by a test has no CLI to ask
         self.preflight: Preflight | None = Preflight(self) if runtime is None and settings.preflight_enabled else None
@@ -233,6 +245,12 @@ class Office:
     def request_exit(self, code: int) -> None:
         self.exit_code = code
         self.exit_requested.set()
+        # from this file on `mimions supervise` gives the process a minute to exit, then kills its tree (AO-86)
+        signal = {"code": code, "pid": os.getpid(), "at": datetime.now(UTC).isoformat()}
+        try:
+            (self.settings.data_dir / EXIT_REQUESTED).write_text(json.dumps(signal), encoding="utf-8")
+        except OSError as exc:
+            log.warning("could not write %s: %s", EXIT_REQUESTED, exc)
 
     async def _self_improve_loop(self, every_s: float = 20.0) -> None:
         try:
@@ -286,7 +304,12 @@ class Office:
             await self.telegram.api.close()
             self.telegram = None
 
-    async def close(self) -> None:
+    async def close(self, *, hard_exit_s: float | None = None) -> None:
+        """Stop everything. `hard_exit_s` (`mimions serve`): the process exits with `exit_code` that many seconds after
+        closing began even if it hangs, never while a merge writes to git (AO-86: an index thread kept it alive 10 min)."""
+        if hard_exit_s is not None:
+            self._exit_after(hard_exit_s)
+        self.codeintel.stop()
         await self.scheduler.shutdown()
         await self.automations.shutdown()
         await self.merges.close()
@@ -305,6 +328,26 @@ class Office:
         self.codeintel.close()
         await self.access.close()
         await self.db.close()
+
+    def _exit_after(self, seconds: float) -> None:
+        loop = asyncio.get_running_loop()
+
+        def hard_exit() -> None:
+            while self.merges.merging():  # a merge cut halfway leaves main half written (Owner, AO-86 CD-2)
+                time.sleep(MERGE_POLL_S)
+            log.warning("the office did not stop within %ss: exiting with code %s", seconds, self.exit_code)
+            # office.db closed cleanly when the loop still turns; a write left half done is rolled back at the next open
+            with contextlib.suppress(Exception):
+                asyncio.run_coroutine_threadsafe(self.db.close(), loop).result(timeout=HARD_EXIT_DB_S)
+            for handler in logging.getLogger().handlers:
+                handler.flush()
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os._exit(self.exit_code)
+
+        timer = threading.Timer(seconds, hard_exit)
+        timer.daemon = True  # a process that exits by itself does not wait for it
+        timer.start()
 
     async def _project_of(self, ticket_id: int | None) -> Any:
         if ticket_id is None:

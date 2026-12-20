@@ -25,8 +25,9 @@ from typing import TYPE_CHECKING
 import claude_agent_sdk
 import httpx
 
-from mimions.core.kiro_cli import find_kiro_cli
+from mimions.core.agent_cli import find_cli
 from mimions.domain import runtime_api
+from mimions.domain.cli_agents import KIRO, CliProfile, profile_named
 from mimions.domain.errors import OfficeError
 from mimions.domain.run import WakeRequest
 from mimions.domain.work import Ticket, TicketStatus
@@ -40,14 +41,16 @@ log = logging.getLogger(__name__)
 CACHE_S = 60.0  # one answer serves every ticket run of the runtime this long (AO-49 BR-2)
 CHECK_TIMEOUT_S = doctor.CLI_TIMEOUT_S
 SIGN_IN = "sign_in"
+NO_CLI = "no_cli"  # the runtime's CLI is not installed on this machine (AO-70 BR-2)
 NETWORK = "network"
+WAITS_LIKE_SIGN_IN = frozenset({SIGN_IN, NO_CLI})
 
 RunCommand = Callable[[list[str]], tuple[int, str]]
 
 
 @dataclass(frozen=True)
 class Readiness:
-    """What stops a run of `runtime` now: `problem` is None when nothing does, else "sign_in" or "network"."""
+    """What stops a run of `runtime` now: `problem` is None when nothing does, else "sign_in", "no_cli" or "network"."""
 
     runtime: str
     problem: str | None = None
@@ -78,7 +81,7 @@ class Preflight:
         self._locks: dict[str, asyncio.Lock] = {}
 
     async def check(self, runtime: str, now: float | None = None) -> Readiness:
-        """Can a run of `runtime` ("Claude" | "Kiro") work now? `now`: seconds since the epoch, for tests."""
+        """Can a run of `runtime` ("Claude", a CLI's name, a provider's id) work now? `now`: seconds since the epoch, for tests."""
         now = time.time() if now is None else now
         async with self._locks.setdefault(runtime, asyncio.Lock()):
             checked_at, known = self._known.get(runtime, (0.0, None))
@@ -108,6 +111,13 @@ class Preflight:
                 f"🔑 Chưa khởi lượt chạy: nhà cung cấp model của kết nối `{runtime}` từ chối API key ({readiness.detail}). Sửa API key "
                 f"của kết nối `{runtime}` ở Cài đặt › Kết nối; office kiểm lại mỗi {int(office.settings.network_probe_s)} giây và tự chạy tiếp khi được nhận."
             )
+        elif readiness.problem == NO_CLI:
+            body = {"runtime": runtime, "since": now.isoformat()}
+            note = (
+                f"🧰 Chưa khởi lượt chạy: máy chạy office chưa cài {runtime} ({readiness.detail}). Mở terminal trên máy đó, cài bằng "
+                f"`{runtime_api.install_command(runtime)}` rồi đăng nhập bằng `{runtime_api.sign_in_command(runtime)}`; office kiểm lại mỗi "
+                f"{int(office.settings.network_probe_s)} giây và tự chạy tiếp khi đã có CLI."
+            )
         elif readiness.problem == SIGN_IN:
             body = {"runtime": runtime, "since": now.isoformat()}
             note = (
@@ -117,7 +127,8 @@ class Preflight:
         else:
             body = {"api": readiness.api, "since": now.isoformat()}
             note = f"⏳ Chờ mạng, thử lại lúc {next_check.astimezone():%H:%M}. Chưa khởi lượt chạy: không gọi được {readiness.api} ({readiness.detail})."
-        await office.wakes.hold(wake.id, readiness.problem or NETWORK, body, next_check.isoformat())
+        key = SIGN_IN if readiness.problem == NO_CLI else readiness.problem or NETWORK  # a missing CLI waits like a sign-in
+        await office.wakes.hold(wake.id, key, body, next_check.isoformat())
         if ticket.status != TicketStatus.TODO:
             # the waits keep only tickets in todo (network_wait.py): a ticket woken in review would be dropped
             try:
@@ -130,9 +141,14 @@ class Preflight:
         provider_api = self.office.providers.api_url(runtime)
         if provider_api is not None:
             return await self._provider_check(runtime, provider_api)
+        profile = profile_named(runtime)
+        if profile is not None and self._cli(profile) is None:
+            return Readiness(runtime, NO_CLI, detail=f"{profile.executable} not found")
         if await self._signed_in(runtime) is False:
             return Readiness(runtime, SIGN_IN, detail="not signed in")
         api = runtime_api.api_url(runtime, self.office.settings.network_probe_urls, os.environ)
+        if api is None:
+            return Readiness(runtime)  # a CLI that calls whatever its settings say: no address to probe
         state, detail = await doctor.tls_probe(api, transport=self.transport)
         if state != "ok":
             return Readiness(runtime, NETWORK, api, detail)
@@ -161,7 +177,7 @@ class Preflight:
         except (OSError, subprocess.SubprocessError) as exc:
             log.info("preflight: %s sign-in check did not run (%s)", runtime, type(exc).__name__)
             return None
-        if runtime == "Kiro":
+        if profile_named(runtime) is not None:
             return code == 0
         try:
             status = json.loads(out)
@@ -170,11 +186,19 @@ class Preflight:
         logged_in = status.get("loggedIn") if isinstance(status, dict) else None
         return logged_in if isinstance(logged_in, bool) else None
 
+    def _cli(self, profile: CliProfile) -> str | None:
+        """Where the runtime's CLI is on this machine (Kiro: kiro_cli_path first), None when it is not installed."""
+        return find_cli(profile, self.office.settings.kiro_cli_path if profile == KIRO else None)
+
     def _sign_in_argv(self, runtime: str) -> list[str] | None:
         settings = self.office.settings
-        if runtime == "Kiro":
-            path = settings.kiro_cli_path or find_kiro_cli()
-            return [path, "whoami"] if path else None
+        profile = profile_named(runtime)
+        if profile is not None:
+            if not profile.sign_in_check:
+                return None  # a CLI with no sign-in check: the run starts and a sign-in error waits then (AO-70 Q3)
+            command, *args = profile.sign_in_check
+            path = self._cli(profile) if command == profile.executable else shutil.which(command)
+            return [path, *args] if path else None
         if os.environ.get("ANTHROPIC_API_KEY"):
             return None  # signed in with a key: `loggedIn` says nothing about it
         path = claude_cli(settings.claude_cli_path)

@@ -28,6 +28,10 @@ ENV_DUMP = re.compile(
     r"|\becho\s+\$\w*(DSN|TOKEN|SECRET|PASSWORD|KEY)\b|\bcat\s+/proc/(self|\d+)/environ",
     re.IGNORECASE,
 )
+YIELD_MESSAGE = (
+    "The office restarts now to run code merged by another ticket. This tool call was NOT run. End your turn now "
+    "without any other tool call: your session is kept and you continue from here after the restart."
+)
 
 
 def acts_outside(tool: str) -> bool:
@@ -63,9 +67,15 @@ class OfficeGate:
     scoped_rules: list[Any] = field(default_factory=list)
     rules_given: set[str] = field(default_factory=set)
     rereads: Rereads = field(default_factory=Rereads)
+    yielded: bool = False  # a call was held back because the office restarts on merged code (AO-83)
 
     async def before_tool(self, tool: str, args: dict[str, Any], tool_use_id: str | None) -> GateResult:
         office = self.office
+        if office.executor.yielding(self.run_id):
+            # Between two tool calls: the one in progress (a check, a git command) has ended, the next one does not run.
+            self.yielded = True
+            await self._audit(tool, tool, Risk.READ, "interrupted", "restart")
+            return GateResult(GateDecision.DENY, YIELD_MESSAGE)
         if self.ticket_id is not None:
             steers = await office.tickets.comments_after(self.ticket_id, "steer", self.seen_steer_id)
             if steers:

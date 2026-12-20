@@ -76,6 +76,15 @@ class ControlBody(BaseModel):
 CLOSED = (TicketStatus.DONE, TicketStatus.CANCELLED)
 CLOSED_PAGE = 20  # closed tickets per sidebar page
 CLOSED_MAX = 50
+# a ticket without a workflow is on VIỆC while it runs, waits to run or waits for a person (AO-92 BR-1, AO-52);
+# StageService._without_workflow_active says the same for its status
+BOARD_WITHOUT_WORKFLOW = (
+    "(EXISTS (SELECT 1 FROM runs r WHERE r.ticket_id = t.id AND r.status = 'running')"
+    " OR EXISTS (SELECT 1 FROM wake_requests w WHERE w.ticket_id = t.id AND w.actor_id = t.assignee_actor_id AND w.status = 'pending')"
+    " OR t.status IN ('in_progress', 'in_review')"
+    " OR EXISTS (SELECT 1 FROM interactions i WHERE i.ticket_id = t.id AND i.status = 'pending'"
+    f" AND i.kind IN ({','.join('?' * len(WAITING_KINDS))})))"
+)  # its parameters: WAITING_KINDS
 ARTIFACT_KINDS = ("screenshot", "video", "trace", "report", "file")
 
 
@@ -223,6 +232,19 @@ def register(app: FastAPI, office: Office) -> None:
 
     # ---- board (sidebar) ----------------------------------------------------------------------------------
 
+    async def slots_view() -> dict[str, Any]:
+        """"Đang chạy n/m" (AO-92 BR-4): the ticket runs holding a slot, chat runs left out, and the scheduler's cap now."""
+        busy = [b for b in office.scheduler.busy() if b["kind"] == "ticket"]
+        ids = [b["ticket_id"] for b in busy]
+        found = await office.db.fetchall(f"SELECT id, key, title FROM tickets WHERE id IN ({','.join('?' * len(ids))})", ids) if ids else []
+        tickets = {r["id"]: r for r in found}
+        runs = [
+            {"ticket": tickets[b["ticket_id"]]["key"], "title": tickets[b["ticket_id"]]["title"], "run_id": b["run_id"]}
+            for b in busy
+            if b["ticket_id"] in tickets
+        ]
+        return {"running": len(busy), "capacity": office.scheduler.capacity, "runs": runs}
+
     @app.get("/api/board")
     async def board(
         viewer: str = LOCAL_OWNER_ID, closed: bool = False, kind: str | None = None, limit: int = CLOSED_PAGE, offset: int = 0
@@ -270,14 +292,20 @@ def register(app: FastAPI, office: Office) -> None:
                 "cancelled_count": cancelled_count,
             }
         statuses = [s for s in TicketStatus if s not in CLOSED]
-        # a ticket without stages is listed too while a card waits on it, or nobody sees its question (AO-52)
+        open_where = f"t.status IN ({','.join('?' * len(statuses))})"
+        open_args = [s.value for s in statuses]
         # a done ticket too while what its run after it proposes waits for a person (AO-78)
         rows = await office.db.fetchall(
-            f"SELECT id FROM tickets t WHERE (status IN ({','.join('?' * len(statuses))}) AND (stage IS NOT NULL OR EXISTS ("
-            "SELECT 1 FROM interactions i WHERE i.ticket_id = t.id AND i.status = 'pending'"
-            f" AND i.kind IN ({','.join('?' * len(WAITING_KINDS))})))) OR EXISTS (SELECT 1 FROM interactions i WHERE i.ticket_id = t.id "
-            "AND i.status = 'pending' AND i.kind = ?) ORDER BY updated_at DESC LIMIT 300",
-            [*(s.value for s in statuses), *WAITING_KINDS, InteractionKind.REVIEW_LEARNED.value],
+            f"SELECT id FROM tickets t WHERE ({open_where} AND (stage IS NOT NULL OR {BOARD_WITHOUT_WORKFLOW}))"
+            " OR EXISTS (SELECT 1 FROM interactions i WHERE i.ticket_id = t.id AND i.status = 'pending' AND i.kind = ?)"
+            " ORDER BY updated_at DESC LIMIT 300",
+            [*open_args, *WAITING_KINDS, InteractionKind.REVIEW_LEARNED.value],
+        )
+        # waiting for their date only: under "Đang hẹn", not on VIỆC (AO-92 BR-3)
+        scheduled = await office.db.fetchall(
+            f"SELECT key AS ticket, title, due_at FROM tickets t WHERE {open_where} AND stage IS NULL AND due_at IS NOT NULL"
+            f" AND NOT {BOARD_WITHOUT_WORKFLOW} ORDER BY due_at, id",
+            [*open_args, *WAITING_KINDS],
         )
         queue = await office.tickets.queue_positions()
         items = []
@@ -294,6 +322,8 @@ def register(app: FastAPI, office: Office) -> None:
         backlog_count, backlog = await office.proposals.backlog()
         return {
             "tickets": order_board(items, queue),
+            "scheduled": scheduled,
+            "slots": await slots_view(),
             "needs_you": sum(1 for i in items if i["needs_viewer"]),
             "closed_count": closed_count,
             "done_count": done_count,
@@ -302,6 +332,7 @@ def register(app: FastAPI, office: Office) -> None:
             "backlog": backlog,
             "projects": [{"id": p.id, "name": p.name} for p in await office.projects.list()],  # choices on proposal cards
             "quota_hold": office.scheduler.quota_hold(),  # the page's band while new ticket runs wait for the quota (AO-79)
+            "restart_hold": office.self_improve.hold_view(),  # the band while a merged change waits for its restart (AO-83)
         }
 
     # ---- stages ----------------------------------------------------------------------------------------------
@@ -797,6 +828,10 @@ class LearnBody(BaseModel):
     model: str  # the model of the run after a ticket is done (AO-78)
 
 
+class StageModelsBody(BaseModel):
+    stage_models: dict[str, str]  # stage → model; only the stages sent change
+
+
 def _argv(text: str) -> list[str] | list[list[str]] | None:
     """The commands of a form field, one per line, quotes respected: one line → an argv list (as before), several
     → a list of argv lists (run in order). None when empty; 422 for a quote that is never closed."""
@@ -929,6 +964,7 @@ def register_setup(app: FastAPI, office: Office) -> None:
                 "name": office.settings.ai_name, "model": office.settings.ai_model or office.settings.default_model,
                 "effort": office.settings.ai_effort or "", "efforts": list(EFFORTS), "kiro": KiroAcpRuntime.options(),
                 "learn_model": office.settings.learn_model,
+                "stage_models": office.settings.stage_models,
             },
             "tests": _tests_setup(office.settings),
             "budget": {"ticket_usd": office.settings.cost_cap_ticket_usd, "stage_usd": office.settings.cost_cap_stage_usd},
@@ -1105,6 +1141,23 @@ def register_setup(app: FastAPI, office: Office) -> None:
         data["learn_model"] = model
         path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
         return {"ok": True, "model": model}
+
+    @app.post("/api/setup/stage-models")
+    async def setup_stage_models(body: StageModelsBody) -> dict[str, Any]:
+        """The office's model of some stages (AO-77 BR-1); "" = the stage follows the team and Settings › AI."""
+        import yaml
+
+        stage_models = {**office.settings.stage_models, **{stage.strip(): model.strip() for stage, model in body.stage_models.items()}}
+        if "" in stage_models:
+            raise HTTPException(422, "Thiếu tên stage")
+        before = office.settings.stage_models
+        office.settings.stage_models = stage_models
+        path = office.settings.config_path
+        data = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.exists() else {}
+        data["stage_models"] = stage_models
+        path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+        await office.audit.record("setup:stage_models", "changed", target="office", detail={"from": before, "to": stage_models})
+        return {"ok": True, "stage_models": stage_models}
 
     @app.post("/api/setup/tests")
     async def setup_tests(body: TestsBody) -> dict[str, Any]:

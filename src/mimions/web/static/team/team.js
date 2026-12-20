@@ -5,11 +5,11 @@ import { answeredText, cardList, inboxTickets, sideOrder, systemLine } from "./c
 import { icon } from "./icons.js";
 import { mountIde } from "./ide.js";
 import { ciLink, ciView } from "./ci.js";
-import { addUsage, lineText, nextWaiting, nowText, quotaText, restartView, waitView, waitingOf } from "./live.js";
+import { addUsage, dueText, lineText, nextWaiting, nowText, quotaText, restartHoldText, restartView, slotsText, waitView, waitingOf } from "./live.js";
 import { globList, ruleFiles, withFiles, withPaths } from "./rules.js";
 import { priorityLabel, priorityOptions } from "./priority.js";
 import { reasonRows, ticketRows } from "./waits.js";
-import { formatCost, isUnmeasured, usageText } from "./usage.js";
+import { cacheHitText, formatCost, isUnmeasured, usageText } from "./usage.js";
 import { catalogList, catalogOptions, filterCatalog, modelCatalog, PROVIDER_USE } from "./picker.js";
 
 const HEADERS = { "X-Requested-With": "mimions", "Content-Type": "application/json" };
@@ -32,15 +32,17 @@ function dotTitle(t) {
   if (t.status === "waiting_network" || t.status === "waiting_quota") return t.status_label || STATUS_LABEL[t.status];
   return STATUS_LABEL[t.status] || t.status || "";
 }
-// The office's own label says more than the status name: what the ticket waits for, or when it retries (AO-36, AO-79).
+// The office's own label says more than the status name: what the ticket waits for, or when it retries (AO-36, AO-79);
+// a ticket without a workflow has no step to tell, so its label says whether it runs or waits for a person (AO-92).
 function labelSaysMore(t) {
-  return Boolean(t.waiting_for) || t.status === "waiting_network" || t.status === "waiting_quota";
+  return Boolean(t.waiting_for) || t.status === "waiting_network" || t.status === "waiting_quota" || t.stage === null;
 }
 
 const state = {
   board: { teams: [], tickets: [], needs_you: 0, closed_count: 0, done_count: 0, cancelled_count: 0 },
   closed: { open: false, items: [], has_more: false, loading: false }, // "Đã xong" section: loaded only when opened
   cancelled: { open: false, items: [], has_more: false, loading: false }, // "Đã huỷ" section: folded, loaded when opened
+  scheduledOpen: false, // "Đang hẹn" section (AO-92): folded until opened; its tickets come with the board
   open: JSON.parse(localStorage.getItem("ao.open") || "[]"),
   focus: localStorage.getItem("ao.focus") || null,
   split: localStorage.getItem("ao.split") === "1",
@@ -373,6 +375,34 @@ function closedSection(kind, count) {
         ${box.has_more && !box.loading ? `<button class="btn small closed-more" data-closed-more="${kind}">Xem thêm</button>` : ""}` : ""}`;
 }
 
+// "Đang hẹn (N)": tickets without a workflow that only wait for their date, folded until opened (AO-92 BR-3).
+function scheduledSection() {
+  const items = state.board.scheduled || [];
+  if (!items.length) return "";
+  const open = state.scheduledOpen;
+  return `
+      <button class="side-title closed-head" data-scheduled-toggle aria-expanded="${open}">${icon(open ? "chevron-down" : "chevron-right")} Đang hẹn (${items.length})</button>
+      ${open ? items.map((t) => `
+        <button class="tk closed ${state.focus === t.ticket ? "on" : ""}" data-open="${esc(t.ticket)}" title="${esc(t.title)}">
+          <span class="dot not_started" title="${esc(dueText(t.due_at))}"></span>
+          <span class="col"><span class="name">${esc(t.title)}</span><span class="sub">${esc(t.ticket)} · ${esc(dueText(t.due_at))}</span></span>
+        </button>`).join("") : ""}`;
+}
+
+// "Đang chạy n/m" (AO-92 BR-4): a click lists the ticket of each run, even one not on VIỆC.
+function slotsLine() {
+  const slots = state.board.slots;
+  if (!slots) return "";
+  return `<button class="slots-line" data-slots title="Các lượt đang chạy">${icon("play")} ${esc(slotsText(slots))}</button>`;
+}
+
+function openSlots() {
+  const runs = state.board.slots?.runs || [];
+  sheet(slotsText(state.board.slots), runs.length
+    ? `<ul class="self-list">${runs.map((r) => `<li><button class="link" data-open="${esc(r.ticket)}">${esc(r.ticket)}</button> ${esc(r.title)}</li>`).join("")}</ul>`
+    : `<div class="empty">Không có lượt ticket nào đang chạy.</div>`);
+}
+
 // A working ticket's dot turns to the warning colour while its run waits too long for a tool (tickNow, AO-16 AC-2).
 function dotWait(t) {
   return t.status === "working" && t.waiting ? t.waiting : null;
@@ -402,6 +432,12 @@ function quotaLine() {
   return text ? `<div class="quota-line">${icon("clock")} ${esc(text)}</div>` : "";
 }
 
+// New ticket runs wait for the restart on a merged change of the office's code (AO-83), like the quota band.
+function restartHoldLine() {
+  const text = restartHoldText(state.board.restart_hold);
+  return text ? `<div class="quota-line">${icon("clock")} ${esc(text)}</div>` : "";
+}
+
 function renderSidebar() {
   const { closed_count } = state.board;
   const needsYou = inboxTickets(state.board.tickets).length;  // the number "Cần tôi" lists (AO-52)
@@ -427,7 +463,9 @@ function renderSidebar() {
     <div class="brand"><img class="logo" src="/static/team/logo.svg" alt=""> Mimions
       ${needsYou ? `<span class="badge" title="Việc đang chờ bạn">${needsYou} cần bạn</span>` : ""}</div>
     ${restartLine()}
+    ${restartHoldLine()}
     ${quotaLine()}
+    ${slotsLine()}
     <div class="side-scroll">
       <button class="space chat-home ${state.focus ? "" : "on"}" data-chat-home><span class="ico">${icon("chat-bubble-left-right")}</span><span class="name">Trò chuyện với ${esc(state.chat.ai?.name || "Mimions")}</span>${state.chat.pending.length ? `<span class="badge">${state.chat.pending.length}</span>` : ""}</button>
       <div class="side-title">Việc <button data-new title="Việc mới (n)" aria-label="Việc mới">${icon("plus")}</button></div>
@@ -440,6 +478,7 @@ function renderSidebar() {
             ${t.needs_viewer ? `<span class="badge">Cần bạn</span>` : `<span class="meta">${ago(t.activity?.at || t.updated_at)}</span>`}
           </button>`).join("") || (query ? `<div class="empty">Không có việc khớp "${esc(state.sideQuery.trim())}".</div>`
             : closed_count ? `<div class="empty">Không có việc đang làm.</div>` : `<div class="empty">Chưa có việc. Bấm + để giao việc cho AI.</div>`)}
+      ${scheduledSection()}
       ${backlogSection}
       ${closedSections}
     </div>
@@ -1311,7 +1350,7 @@ function renderPane(key) {
       <div class="pane-meta">
         ${st.who?.length ? `<span>chờ ${esc(st.who.join(", "))}</span>` : ""}
         ${steps.length ? `<span>bước ${st.steps_done}/${steps.length}</span>` : ""}
-        <span>lần ${st.attempt || 1}</span><span title="stage: lần chạy hiện tại của giai đoạn · ticket: mọi lần chạy của ticket, kể cả review (cùng phạm vi với $)">stage ${usageText(st.usage)} · ticket ${usageText(st.ticket_usage)}${st.usage?.credits ? ` · ${Number(st.usage.credits).toFixed(2)} credit` : ""}${unmeasuredNote(st.ticket_usage)}</span>
+        <span>lần ${st.attempt || 1}</span><span title="stage: lần chạy hiện tại của giai đoạn · ticket: mọi lần chạy của ticket, kể cả review (cùng phạm vi với $)">stage ${usageText(st.usage)} · ticket ${usageText(st.ticket_usage)}${cacheHitText(st.ticket_usage) ? ` · ${cacheHitText(st.ticket_usage)}` : ""}${st.usage?.credits ? ` · ${Number(st.usage.credits).toFixed(2)} credit` : ""}${unmeasuredNote(st.ticket_usage)}</span>
         ${budgetChip(d.stage?.budget)}
         ${t.jira_url ? `<a href="${esc(t.jira_url)}" target="_blank" rel="noreferrer">${esc(t.jira_key)}</a>` : ""}
         ${t.pr_url ? `<a href="${esc(t.pr_url)}" target="_blank" rel="noreferrer">PR</a>` : ""}
@@ -2187,6 +2226,19 @@ function aiForm(ai) {
     <p class="hint">Kiro tính phí theo credit: số credit mỗi lượt hiện cạnh số token. Effort chỉ áp khi model hỗ trợ mức đó; mức không hỗ trợ thì giữ mặc định.${ai.kiro?.model ? ` Phiên Kiro gần nhất chạy model <code>${esc(ai.kiro.model)}</code>.` : ""}</p>`;
 }
 
+const STAGE_MODEL_TITLES = { reviewer: "Reviewer (review code, đối chiếu tài liệu)", close: "Bước close", pr: "Bước pr" };
+
+// The office's model of some stages (AO-77): under the ticket's own choice, over the team and the model above. Each
+// row saves alone; "Theo Cài đặt › AI" clears it.
+function stageModelsForm(ai) {
+  const row = ([stage, model]) => `<tr><td>${esc(STAGE_MODEL_TITLES[stage] || stage)}</td>
+      <td><select data-stage-model="${esc(stage)}" aria-label="Model · ${esc(stage)}">${modelOptions(ai, model || "", `Theo Cài đặt › AI (${ai.model})`)}</select>${browseButton()}</td>
+      <td><button class="btn small primary" data-save-stage-model="${esc(stage)}">Lưu</button></td></tr>`;
+  return `<h4>Model theo stage</h4>
+    <table class="list" data-stage-models>${Object.entries(ai.stage_models || {}).map(row).join("")}</table>
+    <p class="hint">Ticket chọn model riêng thì theo ticket. Chỉ áp khi model ở trên là Claude: office chạy Kiro hay nhà cung cấp khác thì giữ nguyên.</p>`;
+}
+
 async function pageSetup() {
   const [s, teamList, self, restart] = await Promise.all([aiSetup(), api("/api/team"), api("/api/self-improve"), api("/api/restart")]);
   state.restart = restart;
@@ -2201,6 +2253,7 @@ async function pageSetup() {
   sheet("Cài đặt", `
     <h3>AI</h3>
     ${aiForm(s.ai)}
+    ${stageModelsForm(s.ai)}
 
     <h3>Kiểm tra</h3>
     <div class="form"><label>Test chạy ở mỗi vòng kiểm tra<select data-test-scope>
@@ -2357,6 +2410,8 @@ document.addEventListener("click", (e) => {
     renderSidebar();
     return;
   }
+  if (ds.scheduledToggle !== undefined) { state.scheduledOpen = !state.scheduledOpen; renderSidebar(); return; }
+  if (ds.slots !== undefined) { openSlots(); return; }
   if (ds.closedMore) return act(() => loadClosed(closedBox(ds.closedMore).items.length, ds.closedMore));
   if (ds.backlogStart) return act(async () => {
     await api(`/api/tickets/${encodeURIComponent(ds.backlogStart)}/backlog/start`, { method: "POST" });
@@ -2446,6 +2501,12 @@ document.addEventListener("click", (e) => {
   if (ds.saveLearn !== undefined) return act(async () => {
     await api("/api/setup/learn", { method: "POST", body: { model: $("[data-learn-model]").value } });
     toast("Đã lưu model học sau ticket");
+    await pageSetup();
+  });
+  if (ds.saveStageModel) return act(async () => {
+    const stage = ds.saveStageModel;
+    await api("/api/setup/stage-models", { method: "POST", body: { stage_models: { [stage]: $(`[data-stage-model="${stage}"]`).value } } });
+    toast(`Đã lưu model của ${STAGE_MODEL_TITLES[stage] || stage}`);
     await pageSetup();
   });
   if (ds.kiroModels !== undefined) return act(async () => {

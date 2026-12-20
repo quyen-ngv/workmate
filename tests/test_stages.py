@@ -144,7 +144,7 @@ async def test_code_ticket_goes_through_stages_with_gates_anyone_passes(office: 
     # the Dev sends the plan back: same stage, attempt 2, the note reaches the AI
     async def replan(ctx: TurnCtx) -> TurnResult:
         assert "Reviewer's note: Dùng phương án B" in ctx.spec.prompt
-        assert "attempt 2" in ctx.spec.system_prompt
+        assert "attempt 2" in ctx.spec.prompt  # in the first message since AO-77
         await ctx.office("stage_complete", {"summary": "Theo phương án B\nCD-1: đã chọn phương án B"})  # AO-18
         return done(ctx)
 
@@ -775,8 +775,9 @@ async def test_ac1_ac2_gate_notes_reach_plan_and_build(office: Office, runtime: 
     assert TRUTH.format(1) not in understand_spec.prompt  # AC-9: nothing approved yet
     cd1 = '- CD-1 · Owner · duyệt cổng requirement: "không dùng prompt()"'
     cd2 = '- CD-2 · Lan · duyệt cổng plan: "giữ API cũ"'
-    assert plan_spec.resume_session_id is None and cd1 in plan_spec.system_prompt and "CD-2" not in plan_spec.system_prompt  # AC-1
-    assert build_spec.resume_session_id is None and cd1 in build_spec.system_prompt and cd2 in build_spec.system_prompt  # AC-2
+    # directives are in every message since AO-77, no longer in the system prompt
+    assert plan_spec.resume_session_id is None and cd1 in plan_spec.prompt and "CD-2" not in plan_spec.prompt  # AC-1
+    assert build_spec.resume_session_id is None and cd1 in build_spec.prompt and cd2 in build_spec.prompt  # AC-2
     lines = build_spec.prompt.splitlines()
     at = lines.index("Ticket description:")
     assert lines[at - 1].startswith(TRUTH.format(1)) and lines[at + 1] == "owner/lead/dev được miễn check."  # AC-8
@@ -836,10 +837,10 @@ async def test_ac3_ac4_pr_prompt_lists_rejection_and_steer(office: Office, runti
     runtime.scripts.append(pr)
     await office.stages.advance(ticket.id, by="user")
     await office.scheduler.wait_idle(timeout=20)
-    system = seen[0].system_prompt
-    assert '- CD-1 · Lan · trả lại cổng plan: "thiếu AC lỗi"' in system  # AC-3
-    assert '- CD-2 · Owner · steer ở bước build: "dừng run khi ép status"' in system and "CD-3" not in system  # AC-4, TC-8
-    assert "CD-n: <how you handled it>" not in system  # pr does not answer them
+    turn = seen[0].prompt  # directives are in every message since AO-77
+    assert '- CD-1 · Lan · trả lại cổng plan: "thiếu AC lỗi"' in turn  # AC-3
+    assert '- CD-2 · Owner · steer ở bước build: "dừng run khi ép status"' in turn and "CD-3" not in turn  # AC-4, TC-8
+    assert "CD-n: <how you handled it>" not in turn  # pr does not answer them
     assert TRUTH.format(1) in seen[0].prompt
 
 

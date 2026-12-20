@@ -73,6 +73,7 @@ SPAWN_CHOICES = ("drop", "restore", "flows")  # what an approver chooses for the
 
 
 ANYONE = "mọi người"  # who a card waits for: anyone may answer it
+NO_WORKFLOW_TITLE = "Không quy trình"  # the stage name of a ticket that never started a workflow (AO-92)
 STEER = re.compile(r"🧭 Chỉ dẫn từ (.+?): (.*)", re.DOTALL)  # the comment `steer` writes
 
 
@@ -86,7 +87,7 @@ def _remarks_text(remarks: list[dict[str, Any]]) -> str:
 
 
 def stage_title(stage_id: str | None) -> str:
-    return STAGE_TITLES.get(stage_id or "", stage_id or "-")
+    return STAGE_TITLES.get(stage_id, stage_id) if stage_id else NO_WORKFLOW_TITLE
 
 
 class StageService:
@@ -1422,7 +1423,7 @@ class StageService:
             status = StageStatus.DONE
             # what the run after the ticket proposes to keep waits for a person on the done ticket (AO-78)
             needs_viewer = viewer is not None and any(i.kind == InteractionKind.REVIEW_LEARNED for i in cards)
-        elif not ticket.stage and not pending:  # a card on a ticket without stages still waits for a person (AO-52)
+        elif not ticket.stage and not await self._without_workflow_active(ticket, pending=bool(pending), running=bool(running)):
             status = StageStatus.NOT_STARTED
         elif ticket.paused:
             status = StageStatus.PAUSED
@@ -1464,6 +1465,11 @@ class StageService:
             last = await office.runs.for_ticket(ticket.id, limit=1)
             if last and last[0].status.value == "failed":
                 status = StageStatus.FAILED
+        if not ticket.stage and status not in (StageStatus.NOT_STARTED, StageStatus.DONE) and ticket.status != S.CANCELLED:
+            if running:
+                label = "đang chạy"
+            elif pending or ticket.status == S.IN_REVIEW:
+                label = "chờ người"
         steps = srun.steps if srun else []
         usage = dict(srun.usage) if srun else {}
         if running:  # the tokens of the turn going now, before its end adds them to the stage (AO-16)
@@ -1498,6 +1504,13 @@ class StageService:
         }
 
     # ---- helpers ----------------------------------------------------------------------------------------
+
+    async def _without_workflow_active(self, ticket: Ticket, *, pending: bool, running: bool) -> bool:
+        """A ticket without a workflow still shows on VIỆC while it runs, waits to run or waits for a person (AO-92
+        BR-1); the same rule as BOARD_WITHOUT_WORKFLOW in the board's query."""
+        if pending or running or ticket.status in (S.IN_PROGRESS, S.IN_REVIEW):
+            return True
+        return bool(ticket.assignee_actor_id and await self.office.wakes.pending_for(ticket.assignee_actor_id, ticket.id))
 
     async def _set_status(self, ticket_id: int, to: TicketStatus, *, run_id: str | None, comment: str | None) -> None:
         office = self.office

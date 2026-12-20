@@ -8,8 +8,10 @@
    its own tickets never start a review.
 2. Drive: its own tickets pass their stage gates (`auto_approve`) and are merged at stage pr (`auto_merge`): the merge
    runs the project's tests on the merge result first, a failure leaves main where it was.
-3. Restart: after a merge, no new run starts; when the runs in progress are over, a marker is written and the office
-   exits with RESTART_EXIT. `mimions supervise` (supervise.py) starts the new code (`uv sync` when the dependencies
+3. Restart: after a merge, no new run starts and the runs in progress stop at their next tool call, their session
+   kept for the turn after the restart (AO-83); past `restart_yield_min` the ones still in a tool are cut with the
+   recovery note, but never in a check, a git command that writes or a merge: those end first. When the runs are
+   over, a marker is written and the office exits with RESTART_EXIT. `mimions supervise` (supervise.py) starts the new code (`uv sync` when the dependencies
    changed) and rolls main back when it does not come up. On the next start the marker says which: a rollback sends
    the ticket back to build with the reason; the work waiting in the queue goes on either way. A merge of any other
    ticket that changes src/mimions of the office's project restarts it the same way (AO-74, even with
@@ -23,6 +25,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
+import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -45,10 +50,20 @@ SUPERVISED_ENV = "MIMIONS_SUPERVISED"
 HOLD_PREFIX = "restart sau "  # the scheduler's hold while a merged change waits for its restart
 MARKER = "self_restart.json"  # written before the exit: which ticket, main before and after the merge
 RESULT = "self_restart_result.json"  # written by the supervisor when it rolled back
+EXIT_REQUESTED = "exit-requested.json"  # written when the office asks to exit: the supervisor kills it if it does not (AO-86)
 MAX_ROLLBACKS = 2  # a change rolled back this many times is given up
 DIGEST_LIMIT = 9000
+USUAL_MIN_RUNS = 5  # a stage with fewer main runs than this is compared with all stages
 OPEN_STATES = ("open", "merged", "restarting")
 CLOSED = {TicketStatus.DONE, TicketStatus.CANCELLED}
+SHELL_TOOLS = {"Bash", "PowerShell"}
+# git commands that a cut would leave half done (a merge with conflicts in the tree, a rebase stopped midway)
+GIT_WRITE = re.compile(r"\bgit\b[^|;&\n]*?\b(merge|commit|rebase|cherry-pick|revert|pull)\b")
+
+
+def _must_finish(tool: str, args: dict[str, Any]) -> bool:
+    """A tool call a restart waits for even past its limit: the checks of stage_complete or a git command that writes."""
+    return tool == "stage_complete" or (tool in SHELL_TOOLS and GIT_WRITE.search(str(args.get("command") or "")) is not None)
 
 
 def code_root() -> Path:
@@ -67,8 +82,10 @@ async def _git(repo: Path, *args: str) -> tuple[int, str]:
 
 
 class SelfImproveService:
-    def __init__(self, office: Office) -> None:
+    def __init__(self, office: Office, clock: Callable[[], float] = time.time) -> None:
         self.office = office
+        self.clock = clock
+        self._yield_since: float | None = None  # when the runs in progress were asked to stop for the restart
         self._merge_tried: dict[int, int] = {}  # ticket → the stage run a merge was last tried for (no retry loop)
         # other tickets' merges that changed the running code (AO-74): in memory only, the restart they wait for
         # ends this process; the self_improve table stays for self-improvement tickets (signals and limits read it)
@@ -158,8 +175,10 @@ class SelfImproveService:
         db = self.office.db
         own = "AND (r.ticket_id IS NULL OR r.ticket_id NOT IN (SELECT ticket_id FROM self_improve))"
         runs = await db.fetchall(
-            f"SELECT r.id, r.status, r.error, r.error_kind, r.ticket_id, r.kind, r.purpose, t.key, t.stage FROM runs r "
-            f"LEFT JOIN tickets t ON t.id = r.ticket_id WHERE r.finished_at >= ? {own} ORDER BY r.finished_at DESC LIMIT 200",
+            # the stage the run worked in, not the one the ticket stands at now
+            f"SELECT r.id, r.status, r.error, r.error_kind, r.ticket_id, r.kind, r.purpose, t.key, s.stage FROM runs r "
+            f"LEFT JOIN tickets t ON t.id = r.ticket_id LEFT JOIN stage_runs s ON s.id = r.stage_run_id "
+            f"WHERE r.finished_at >= ? {own} ORDER BY r.finished_at DESC LIMIT 200",
             (since,),
         )
         names = {r["id"]: f"{r['key'] or r['kind']}{'/' + r['stage'] if r['stage'] else ''} ({r['id']})" for r in runs}
@@ -259,26 +278,7 @@ class SelfImproveService:
         ):
             line = f"- {keys.get(row['ticket_id'], '?')}: {cut(row['body'], 300)}"
             (steers if row["author_kind"] == "steer" else reopened).append(line)
-        # runs far above the usual: 3 times the median cost or time of the last 200 ticket runs
-        usual = await db.fetchall(
-            "SELECT cost_usd, (julianday(finished_at) - julianday(started_at)) * 86400 AS seconds FROM runs "
-            "WHERE ticket_id IS NOT NULL AND finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 200"
-        )
-        costs = sorted(float(r["cost_usd"] or 0) for r in usual if float(r["cost_usd"] or 0) > 0)
-        times = sorted(float(r["seconds"] or 0) for r in usual if float(r["seconds"] or 0) > 0)
-        cost_mid = costs[len(costs) // 2] if costs else 0.0
-        time_mid = times[len(times) // 2] if times else 0.0
-        heavy = []
-        for row in await db.fetchall(
-            f"SELECT id, ticket_id, cost_usd, (julianday(finished_at) - julianday(started_at)) * 86400 AS seconds FROM runs "
-            f"WHERE ticket_id IS NOT NULL AND finished_at >= ? AND {own} ORDER BY cost_usd DESC LIMIT 200",
-            (since,),
-        ):
-            cost, seconds = float(row["cost_usd"] or 0), float(row["seconds"] or 0)
-            dear = cost_mid > 0 and cost >= max(3 * cost_mid, 1.0)
-            long = time_mid > 0 and seconds >= max(3 * time_mid, 1800)
-            if dear or long:
-                heavy.append(f"- {keys.get(row['ticket_id'], '?')} ({row['id']}): ${cost:.2f}, {seconds / 60:.0f} phút (thường: ${cost_mid:.2f}, {time_mid / 60:.0f} phút)")
+        heavy = await self._heavy_runs(since, keys)
         # where the AI stood still waiting on a person or on another ticket, and what the policy refused it
         asked: dict[str, list[str]] = {}
         for row in await db.fetchall(
@@ -309,6 +309,43 @@ class SelfImproveService:
         ]  # fmt: skip
         parts = [f"## {title}\n" + "\n".join(lines[:limit]) for title, lines, limit in groups if lines]
         return "\n\n".join(parts), sum(len(lines) for _title, lines, _limit in groups), len(tool_asks) + len(steers)
+
+    async def _heavy_runs(self, since: str, keys: dict[int, str]) -> list[str]:
+        """Runs since `since` far above the usual: 3 times the median cost or time of the last 200 main runs (no
+        reviewer or crosscheck) of the same stage, or of all stages when that stage has fewer than USUAL_MIN_RUNS."""
+        db = self.office.db
+        seconds = "(julianday(r.finished_at) - julianday(r.started_at)) * 86400 AS seconds"
+        usual = await db.fetchall(
+            f"SELECT r.cost_usd, {seconds}, s.stage FROM runs r LEFT JOIN stage_runs s ON s.id = r.stage_run_id "
+            "WHERE r.ticket_id IS NOT NULL AND r.finished_at IS NOT NULL AND r.purpose IS NULL ORDER BY r.finished_at DESC LIMIT 200"
+        )
+        by_stage: dict[str, list[Any]] = {}
+        for row in usual:
+            if row["stage"]:
+                by_stage.setdefault(row["stage"], []).append(row)
+
+        def median(rows: list[Any], column: str) -> float:
+            values = sorted(float(r[column] or 0) for r in rows if float(r[column] or 0) > 0)
+            return values[len(values) // 2] if values else 0.0
+
+        heavy = []
+        for row in await db.fetchall(
+            f"SELECT r.id, r.ticket_id, r.cost_usd, {seconds}, s.stage FROM runs r LEFT JOIN stage_runs s ON s.id = r.stage_run_id "
+            "WHERE r.ticket_id IS NOT NULL AND r.finished_at >= ? AND r.ticket_id NOT IN (SELECT ticket_id FROM self_improve) "
+            "ORDER BY r.cost_usd DESC LIMIT 200",
+            (since,),
+        ):
+            stage = row["stage"] if len(by_stage.get(row["stage"], [])) >= USUAL_MIN_RUNS else None
+            sample = by_stage[stage] if stage else usual
+            cost_mid, time_mid = median(sample, "cost_usd"), median(sample, "seconds")
+            cost, spent = float(row["cost_usd"] or 0), float(row["seconds"] or 0)
+            dear = cost_mid > 0 and cost >= max(3 * cost_mid, 1.0)
+            long = time_mid > 0 and spent >= max(3 * time_mid, 1800)
+            if dear or long:
+                where = f"{keys.get(row['ticket_id'], '?')}{'/' + row['stage'] if row['stage'] else ''}"
+                usual_in = f"thường ở {stage}" if stage else "thường"
+                heavy.append(f"- {where} ({row['id']}): ${cost:.2f}, {spent / 60:.0f} phút ({usual_in}: ${cost_mid:.2f}, {time_mid / 60:.0f} phút)")
+        return heavy
 
     async def review(self, reason: str, *, manual: bool = False) -> Ticket | None:
         """Open one self-improvement ticket from what went wrong since the last review. None when a limit or a
@@ -453,8 +490,8 @@ class SelfImproveService:
             self._release_hold()
             await self._tell_restart_by_hand(row)
             return
-        office.scheduler.hold = f"{HOLD_PREFIX}{ticket.key}"  # no new run: the ones in progress finish first
-        if office.scheduler.running:
+        office.scheduler.hold = f"{HOLD_PREFIX}{ticket.key}"  # no new run: the ones in progress stop first
+        if not await self._runs_stopped():
             return
         before, after = await self._span(merges)
         others = [m["ticket_id"] for m in merges if m["ticket_id"] != ticket.id]
@@ -468,6 +505,40 @@ class SelfImproveService:
             await office.tickets.add_comment(merge["ticket_id"], f"Đã merge {merge['after'][:8]}: office khởi động lại để chạy bản mới.",
                                              author_kind="system", author_id=None)
         office.request_exit(RESTART_EXIT)
+
+    async def _runs_stopped(self) -> bool:
+        """Ask the ticket runs in progress to stop at their next tool call (AO-83). True when no run is left, or when
+        past `restart_yield_min` none is in a step that must finish (`_must_finish`, a merge) and the rest were cut."""
+        office = self.office
+        if self._yield_since is None:
+            self._yield_since = self.clock()
+        busy = office.scheduler.busy()
+        for item in busy:
+            if item["ticket_id"] is not None:
+                await self._yield(item["run_id"])
+        if not office.scheduler.running and not office.merges.merging():
+            return True
+        if self.clock() - self._yield_since < self.config.restart_yield_min * 60 or office.merges.merging():
+            return False
+        for item in busy:
+            if any(_must_finish(tool, args) for tool, args in office.runs.activity.open_calls(item["run_id"])):
+                return False
+        await office.restart.cut_runs()
+        return True
+
+    async def _yield(self, run_id: str) -> None:
+        office = self.office
+        office.executor.yield_run(run_id)
+        gate = office.gates.get(run_id)
+        if gate is not None and gate.yielded and not office.runs.activity.open_calls(run_id):
+            await office.runtime.cancel(run_id)  # a call was held back and the AI still did not end its turn
+
+    def hold_view(self) -> dict[str, Any] | None:
+        """The page's band while a merged change waits for its restart: the ticket, since when, the runs still going."""
+        hold = self.office.scheduler.hold or ""
+        if not hold.startswith(HOLD_PREFIX) or self._yield_since is None:
+            return None
+        return {"ticket": hold.removeprefix(HOLD_PREFIX), "since": self._yield_since, "runs": len(self.office.scheduler.busy())}
 
     async def _span(self, merges: list[dict[str, Any]]) -> tuple[str, str]:
         """Main before the first of `merges` and after the last: one restart runs them all, so the supervisor syncs
@@ -508,6 +579,7 @@ class SelfImproveService:
 
     def _release_hold(self) -> None:
         """Clear the hold only when it is this service's: a restart a person asked for keeps its own (AO-41)."""
+        self._yield_since = None
         if (self.office.scheduler.hold or "").startswith(HOLD_PREFIX):
             self.office.scheduler.hold = None
 

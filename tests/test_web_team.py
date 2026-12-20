@@ -822,9 +822,12 @@ def test_ao52_ac1_ticket_without_stages_with_a_question_needs_the_viewer(office_
 
 
 def test_ao52_ac1_ticket_without_stages_and_no_card_stays_off_the_board(office_client) -> None:
+    """In review without a card it waits for a person, so it is listed now (AO-92 BR-1): a todo ticket stays off."""
+    from mimions.domain.work import TicketStatus
+
     office, c = office_client
     login(c)
-    key = _ticket_without_stages(office, c, ask=False)
+    key = c.portal.call(lambda: office.tickets.create("Kích job CI rồi chờ", status=TicketStatus.TODO)).key
 
     board = c.get("/api/board", headers=HEADERS).json()
 

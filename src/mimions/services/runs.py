@@ -145,6 +145,8 @@ class RunService:
             "COALESCE(SUM(json_extract(usage_json, '$.cache_read_tokens')), 0) AS cache_read_tokens, "
             "COALESCE(SUM(json_extract(usage_json, '$.cache_write_tokens')), 0) AS cache_write_tokens, "
             "COALESCE(SUM(json_extract(usage_json, '$.credits')), 0) AS credits, "
+            # as in usage_summary: runs whose tokens or cost were not measured (AO-69), read "không đo được" (AO-72)
+            "COALESCE(SUM(json_extract(usage_json, '$.unmeasured') OR json_extract(usage_json, '$.cost_unmeasured')), 0) AS unmeasured_runs, "
             "COALESCE(SUM(cost_usd), 0) AS cost_usd FROM runs" + (" WHERE started_at >= ?" if since else "") + " GROUP BY actor_id",
             (since,) if since else (),
         )

@@ -4,6 +4,9 @@
 
 import { icon } from "./icons.js";
 
+// A file with unsaved changes: a dot drawn by CSS (.ide-dirty), named for screen readers.
+const DIRTY = '<span class="ide-dirty" role="img" aria-label="chưa lưu" title="chưa lưu"></span>';
+
 export function mountIde(root, ref, { api, toast, esc, titled }) {
   const st = { ref, editable: false, open: new Map(), active: null, expanded: new Set([""]), tree: new Map(), view: "files", changes: null };
 
@@ -77,7 +80,7 @@ export function mountIde(root, ref, { api, toast, esc, titled }) {
         return `<div class="ide-row dir" data-ide-dir="${esc(e.path)}" ${pad}>${icon(open ? "chevron-down" : "chevron-right")} ${esc(e.name)}</div>${open ? treeHtml(e.path, depth + 1) : ""}`;
       }
       const dirty = st.open.get(e.path)?.draft !== st.open.get(e.path)?.text;
-      return `<div class="ide-row file${st.active === e.path ? " active" : ""}" data-ide-file="${esc(e.path)}" ${pad}>${esc(e.name)}${dirty ? '<span class="ide-dirty"> ●</span>' : ""}</div>`;
+      return `<div class="ide-row file${st.active === e.path ? " active" : ""}" data-ide-file="${esc(e.path)}" ${pad}>${esc(e.name)}${dirty ? DIRTY : ""}</div>`;
     }).join("");
   }
 
@@ -109,7 +112,7 @@ export function mountIde(root, ref, { api, toast, esc, titled }) {
     return `<div class="ide-changes"><div class="ide-files">${files || '<div class="ide-empty">Chưa có thay đổi.</div>'}</div><pre class="ide-diff">${lines}</pre></div>`;
   }
 
-  // The unsaved marker (●) of the open file, on its tab and its tree row, updated in place.
+  // The unsaved marker (a dot) of the open file, on its tab and its tree row, updated in place.
   function marks() {
     const f = st.open.get(st.active);
     if (!f) return;
@@ -117,16 +120,15 @@ export function mountIde(root, ref, { api, toast, esc, titled }) {
     for (const el of root.querySelectorAll(`[data-ide-tab="${CSS.escape(f.path)}"], .ide-tree [data-ide-file="${CSS.escape(f.path)}"]`)) {
       let dot = el.querySelector(".ide-dirty");
       if (dirty && !dot) {
-        dot = document.createElement("span");
-        dot.className = "ide-dirty";
-        dot.textContent = " ●";
-        el.insertBefore(dot, el.querySelector(".ide-x"));
+        const close = el.querySelector(".ide-x");
+        if (close) close.insertAdjacentHTML("beforebegin", DIRTY);
+        else el.insertAdjacentHTML("beforeend", DIRTY);
       } else if (!dirty && dot) dot.remove();
     }
   }
 
   function render() {
-    const tabs = [...st.open.values()].map((f) => `<button class="ide-tab${f.path === st.active && st.view === "files" ? " active" : ""}" data-ide-tab="${esc(f.path)}">${esc(f.path.split("/").pop())}${f.draft !== f.text ? '<span class="ide-dirty"> ●</span>' : ""}<span class="ide-x" data-ide-close="${esc(f.path)}">${icon("x-mark")}</span></button>`).join("");
+    const tabs = [...st.open.values()].map((f) => `<button class="ide-tab${f.path === st.active && st.view === "files" ? " active" : ""}" data-ide-tab="${esc(f.path)}">${esc(f.path.split("/").pop())}${f.draft !== f.text ? DIRTY : ""}<span class="ide-x" data-ide-close="${esc(f.path)}">${icon("x-mark")}</span></button>`).join("");
     root.innerHTML = `<div class="ide">
       <div class="ide-tree"><div class="ide-head" title="${esc(ref)}">${esc(st.title || ref)}${st.editable ? "" : ' <span class="chip">chỉ đọc</span>'}</div>
         <input class="ide-search" data-ide-search placeholder="Tìm trong code… (Enter)" value="${esc(st.query || "")}">
@@ -145,7 +147,7 @@ export function mountIde(root, ref, { api, toast, esc, titled }) {
       ta.addEventListener("input", () => {
         const f = st.open.get(st.active);
         f.draft = ta.value;
-        marks();  // only the ● markers: redrawing would take the focus from the editor
+        marks();  // only the unsaved markers: redrawing would take the focus from the editor
       });
       ta.addEventListener("keydown", (e) => {
         if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); saveActive(); }

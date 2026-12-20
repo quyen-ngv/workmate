@@ -25,11 +25,11 @@ from typing import TYPE_CHECKING
 import claude_agent_sdk
 import httpx
 
+from mimions.core.kiro_cli import find_kiro_cli
+from mimions.domain import runtime_api
 from mimions.domain.errors import OfficeError
 from mimions.domain.run import WakeRequest
 from mimions.domain.work import Ticket, TicketStatus
-from mimions.engine import failures
-from mimions.runtimes.kiro_acp import find_kiro_cli
 from mimions.services import doctor
 
 if TYPE_CHECKING:
@@ -105,7 +105,7 @@ class Preflight:
             body = {"runtime": runtime, "since": now.isoformat()}
             note = (
                 f"🔑 Chưa khởi lượt chạy: {runtime} trên máy chạy office chưa đăng nhập. Mở terminal trên máy đó, chạy "
-                f"`{failures.sign_in_command(runtime)}`; office kiểm lại mỗi {int(office.settings.network_probe_s)} giây và tự chạy tiếp khi đã đăng nhập."
+                f"`{runtime_api.sign_in_command(runtime)}`; office kiểm lại mỗi {int(office.settings.network_probe_s)} giây và tự chạy tiếp khi đã đăng nhập."
             )
         else:
             body = {"api": readiness.api, "since": now.isoformat()}
@@ -122,7 +122,7 @@ class Preflight:
     async def _check(self, runtime: str) -> Readiness:
         if await self._signed_in(runtime) is False:
             return Readiness(runtime, SIGN_IN, detail="not signed in")
-        api = failures.api_url(runtime, self.office.settings.network_probe_urls, os.environ)
+        api = runtime_api.api_url(runtime, self.office.settings.network_probe_urls, os.environ)
         state, detail = await doctor.tls_probe(api, transport=self.transport)
         if state != "ok":
             return Readiness(runtime, NETWORK, api, detail)

@@ -34,12 +34,12 @@ import ntpath
 import os
 import posixpath
 import re
-import shutil
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from mimions.core.kiro_cli import find_kiro_cli
 from mimions.domain.run import DeferredTool, TurnResult, TurnStatus, Usage
 from mimions.proctree import kill_tree
 
@@ -80,17 +80,6 @@ def acp_mcp_entry(name: str, cfg: dict[str, Any]) -> dict[str, Any]:
         return {"type": cfg["type"], "name": name, "url": cfg["url"], "headers": headers}
     env = [{"name": k, "value": str(v)} for k, v in (cfg.get("env") or {}).items()]
     return {"name": name, "command": cfg["command"], "args": list(cfg.get("args") or []), "env": env}
-
-
-def find_kiro_cli() -> str | None:
-    found = shutil.which("kiro-cli")
-    if found:
-        return found
-    candidates = [Path.home() / ".local" / "bin" / "kiro-cli"]
-    if sys.platform == "win32" and os.environ.get("LOCALAPPDATA"):
-        local = Path(os.environ["LOCALAPPDATA"])
-        candidates += [local / "Programs" / "kiro-cli" / "kiro-cli.exe", local / "Kiro-Cli" / "kiro-cli.exe"]
-    return next((str(p) for p in candidates if p.is_file()), None)
 
 
 class KiroAcpRuntime:

@@ -466,7 +466,7 @@ def build(
     redo_told = False
     if not resumed:
         delta += [
-            f"You start stage {stage.id} (attempt {stage_run.attempt}) of {ticket.key} in a fresh session.",
+            f"You start stage {stage.id} of {ticket.key} in a fresh session (attempt {stage_run.attempt}).",
             "",
             *([f"The approved requirements (rev {requirements_rev}) are the source of truth where the description below says otherwise."] if requirements_rev else []),
             "Ticket description:",

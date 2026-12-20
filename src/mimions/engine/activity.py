@@ -18,6 +18,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from mimions.domain.ids import utcnow
+from mimions.domain.usage import format_cost, total_tokens, usage_text
 from mimions.tools.registry import tool_def
 
 from .failures import retry_title
@@ -172,12 +173,12 @@ class ActivityTracker:
             return Activity(kind="stage", title=f"Giai đoạn: {payload.get('from') or '-'} → {payload.get('to')}", fields=payload)
         if kind == "turn":
             usage = payload.get("usage") or {}
-            tokens = sum(int(usage.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"))
+            tokens = total_tokens(usage)
             status = str(payload.get("status"))
             return Activity(
                 kind="usage",
-                title=f"{TURN_END.get(status, f'Kết thúc lượt ({status})')} · {tokens / 1000:.1f}k tok"
-                + (f" · ${payload['cost_usd']:.3f}" if payload.get("cost_usd") else "")
+                title=f"{TURN_END.get(status, f'Kết thúc lượt ({status})')} · {usage_text(usage)}"
+                + (f" · {format_cost(payload['cost_usd'])}" if payload.get("cost_usd") else "")
                 + (f" · {usage['model']}" if usage.get("model") else "")
                 + (f" · {payload['effort']}" if payload.get("effort") else ""),
                 status="error" if status in ("error", "max_turns") else "ok",

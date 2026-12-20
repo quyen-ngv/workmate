@@ -43,10 +43,10 @@ NETWORK = re.compile(
     re.IGNORECASE,
 )
 # The CLI says it has no (valid) sign-in, in its own words. Claude: "Not logged in · Please run /login"; Kiro: "you are
-# not signed in", ModelRegistryUnauthenticatedError, TokenExpiredError.
+# not signed in", ModelRegistryUnauthenticatedError, TokenExpiredError; an ACP CLI: "Authentication required" (AO-70).
 AUTH = re.compile(
     r"not (?:logged|signed) in\b|please (?:run /login|sign in|log in)|(?-i:\b(?:TokenExpiredError|\w*UnauthenticatedError)\b)"
-    r"|invalid api key|authentication_error|oauth token (?:has )?expired",
+    r"|invalid api key|authentication_error|oauth token (?:has )?expired|authentication required",
     re.IGNORECASE,
 )
 # Windows refused the CLI's command line (too long): the SDK reports it as "Claude Code not found".

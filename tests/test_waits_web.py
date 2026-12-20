@@ -87,7 +87,7 @@ def test_ao79_ac3_board_gives_the_quota_hold_while_the_office_holds_new_runs(off
 
     board = c.get("/api/board", headers=HEADERS).json()
 
-    assert board["quota_hold"] == {"until": float(resets_at), "utilization": 0.94}
+    assert board["quota_hold"] == {"until": float(resets_at), "utilization": 0.94, "kind": "five_hour"}
 
 
 def test_ao79_ac3_board_gives_no_quota_hold_when_nothing_is_held(office_client) -> None:  # noqa: F811

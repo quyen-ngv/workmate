@@ -101,6 +101,14 @@ test("AO-79 AC-3 a hold without a known reset leaves out the time", () => {
   assert.equal(quotaText({ until: null, utilization: 0.94 }), "Office đang giữ ticket mới vì hạn mức AI (đã dùng 94%)");
 });
 
+test("AO-82 AC-3 the quota band names the five-hour limit", () => {
+  assert.equal(quotaText({ until: null, utilization: 0.93, kind: "five_hour" }), "Office đang giữ ticket mới vì hạn mức AI 5 giờ (đã dùng 93%)");
+});
+
+test("AO-82 AC-3 the quota band names the seven-day limit", () => {
+  assert.equal(quotaText({ until: null, utilization: 0.88, kind: "seven_day" }), "Office đang giữ ticket mới vì hạn mức AI 7 ngày (đã dùng 88%)");
+});
+
 test("AO-79 AC-3 nothing held shows no band", () => {
   assert.equal(quotaText(null), null);
 });

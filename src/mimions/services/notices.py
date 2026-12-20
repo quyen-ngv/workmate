@@ -290,6 +290,8 @@ def _summary(item: dict[str, Any]) -> str:
     if kind == "propose_tickets":
         titles = "; ".join(str(i.get("title")) for i in p.get("items") or [])
         return f"{p.get('proposed_by')} đề xuất {len(p.get('items') or [])} ticket: {titles}"
+    if kind == "review_learned":
+        return f"{p.get('ticket')}: AI đề xuất ghi nhớ {len(p.get('items') or [])} mục, chờ xác nhận"
     if kind == "approve_stage":
         what = f"{p.get('ticket')} · {p.get('stage_title') or p.get('stage')}"
         if p.get("gate") == "knowledge":

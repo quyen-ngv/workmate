@@ -1135,6 +1135,7 @@ function card(item, key) {
   }
   if (item.kind === "approve_stage") return gateCard(item, key);
   if (item.kind === "propose_tickets") return proposalCard(item);
+  if (item.kind === "review_learned") return learnedCard(item);
   if (item.kind === "env_access") {
     return `<div class="card" data-card="${esc(item.id)}"><div class="who">${icon("key")} AI xin quyền ${esc(p.level_label)} vào ${esc(p.resource)} (${esc(p.env)}) trong ${esc(p.ttl_h)}h — cần duyệt (ai cũng duyệt được)</div>
       <div class="q">${esc(p.reason)}</div><div class="opts"><button class="btn good" data-approve="1">Cho phép</button><button class="btn bad" data-approve="0">Không</button></div></div>`;
@@ -1223,6 +1224,31 @@ function proposalCard(item) {
   return `<div class="card proposals" data-card="${esc(item.id)}" data-proposal>
     <div class="who">${icon("clipboard-document-list")} ${esc(p.proposed_by)} đề xuất ${items.length} ticket — ai cũng duyệt được</div>${rows}
     <div class="opts"><button class="btn good" data-propose-create ${chosen.size ? "" : "disabled"}>Tạo ${chosen.size} ticket</button><button class="btn bad" data-propose-drop>Bỏ hết</button></div></div>`;
+}
+
+// What the run after a done ticket proposes to keep (AO-78): each draft is kept or dropped; the choices live in
+// state.drafts so a re-render keeps them.
+const LEARNED_TYPES = { skill: "Skill", memory: "Memory", kb: "KB" };
+
+function learnedDraft(item) {
+  return state.drafts[item.id] ||= Object.fromEntries((item.payload?.items || []).map((it) => [it.n, true]));
+}
+
+function learnedCard(item) {
+  const p = item.payload || {};
+  const items = p.items || [];
+  const draft = learnedDraft(item);
+  const kept = items.filter((it) => draft[it.n]).length;
+  const rows = items.map((it) => `<div class="proposal ${draft[it.n] ? "" : "off"}" data-n="${esc(it.n)}">
+      <div class="proposal-head"><b>${esc(it.n)}.</b> <span class="chip">${esc(LEARNED_TYPES[it.type] || it.type)}</span> <b>${esc(it.title)}</b></div>
+      <div class="why">${esc(it.text)}</div>
+      <div class="opts" role="group" aria-label="Mục ${esc(it.n)}">
+        <button class="btn small ${draft[it.n] ? "good" : ""}" data-learn="keep" aria-pressed="${draft[it.n]}">xác nhận</button>
+        <button class="btn small ${draft[it.n] ? "" : "bad"}" data-learn="drop" aria-pressed="${!draft[it.n]}">bỏ</button>
+      </div></div>`).join("");
+  return `<div class="card proposals" data-card="${esc(item.id)}" data-learned>
+    <div class="who">${icon("light-bulb")} AI đề xuất ghi nhớ ${items.length} mục từ ${esc(p.ticket)} — chưa vào prompt tới khi được xác nhận</div>${rows}
+    <div class="opts"><button class="btn good" data-learn-save>Lưu: giữ ${kept}, bỏ ${items.length - kept}</button></div></div>`;
 }
 
 // The cards a pane shows (AO-38): those it showed keep their places, an answered one stays, new ones go last.
@@ -1692,6 +1718,7 @@ async function pageMetrics(project = "", days = 30) {
       ${tile("Vòng check fail / ticket", n(m.failed_rounds_per_ticket))}
       ${tile("Finding của reviewer được sửa", n(m.review?.fix_rate, "%"), `${m.review?.fixed || 0}/${m.review?.findings || 0} · ${m.review?.wontfix || 0} không sửa · ${m.review?.out_of_scope || 0} ngoài phạm vi`)}
     </div>
+    ${trackingSection(m.tracking || {}, tile, n)}
     <h3>Theo giai đoạn</h3>
     <table class="list"><tr><th>Giai đoạn</th><th>Ticket</th><th>Lượt</th><th>Lượt / ticket</th><th>Chi phí trung vị</th><th>Thời gian trung vị</th><th>Cổng bị từ chối</th></tr>
       ${(m.stages || []).map((s) => `<tr><td>${esc(s.stage)}</td><td>${s.tickets}</td><td>${s.attempts}</td><td>${s.attempts_per_ticket}</td><td>${s.cost_usd_median == null ? "—" : formatCost(s.cost_usd_median)}</td><td>${n(s.minutes_median, " phút")}</td><td>${s.rejected}</td></tr>`).join("") || '<tr><td colspan="7">Chưa có dữ liệu</td></tr>'}</table>
@@ -1705,6 +1732,26 @@ async function pageMetrics(project = "", days = 30) {
     <h3>Thời gian chờ theo ticket</h3>
     <table class="list" data-waits="tickets"><tr><th>Ticket</th><th>Giờ chờ</th><th>Chờ lâu nhất vì</th></tr>
       ${ticketRows(m.waits).map((t) => `<tr><td>${esc(t.key)}</td><td>${t.hours}</td><td>${esc(t.top)}</td></tr>`).join("") || '<tr><td colspan="3">Chưa có dữ liệu</td></tr>'}</table>`);
+}
+
+// The numbers AO-78 is judged by: what an understand run costs, what the run after a ticket proposes and costs, and
+// how much of what the team knows the stage prompts were given and used.
+function trackingSection(tr, tile, n) {
+  const cost = (v) => (v == null ? "—" : formatCost(v));
+  const d = tr.drafts || {};
+  const c = tr.context || {};
+  return `<h3>Chỉ số theo dõi</h3>
+    <div style="display:flex;flex-wrap:wrap;gap:10px" data-tracking>
+      ${tile("$ / run understand", cost(tr.understand_cost_usd), `mục tiêu ≤ $0,36 · ${tr.understand_runs || 0} run`)}
+      ${tile("Tool call / run understand", n(tr.understand_tool_calls), "mục tiêu ≤ 11")}
+      ${tile("Skill + KB nháp / 3 ticket xong", n(tr.drafts_per_3_done), `mục tiêu ≥ 1 · ${d.skill || 0} skill · ${d.kb || 0} KB · ${d.memory || 0} memory / ${tr.done || 0} ticket`)}
+      ${tile("Chi phí run nền / ticket", cost(tr.learn_cost_usd), `mục tiêu ≤ $0,10 · ${tr.learn_runs || 0} run`)}
+    </div>
+    <table class="list" data-tracking="context"><tr><th>Loại</th><th>Đưa vào prompt</th><th>Được dùng</th></tr>
+      <tr><td>Memory</td><td>${c.memories || 0}</td><td>—</td></tr>
+      <tr><td>KB</td><td>${c.kb || 0}</td><td>—</td></tr>
+      <tr><td>Skill</td><td>${c.skills || 0}</td><td>${c.skills_used || 0}</td></tr>
+      <tr><td>Ticket tương tự</td><td>${c.similar || 0}</td><td>${c.similar_used || 0}</td></tr></table>`;
 }
 
 async function pageRules() {
@@ -2171,6 +2218,10 @@ function aiForm(ai) {
       <button class="btn primary" data-save-ai>Lưu</button>
       <button class="btn" data-kiro-models title="Hỏi kiro-cli các model tài khoản này dùng được">${icon("arrow-path")} Lấy model từ Kiro</button>
     </div>
+    <div class="form">
+      <label>Model học sau ticket<select data-learn-model title="Run nền sau khi ticket xong, đề xuất skill / memory / KB nháp">${modelOptions(ai, ai.learn_model || "haiku")}</select></label>
+      <button class="btn" data-save-learn>Lưu</button>
+    </div>
     <p><button type="button" class="link" data-model-providers>${icon("link")} Quản lý nhà cung cấp model (Kết nối › Model AI)</button></p>
     <p class="hint">Kiro tính phí theo credit: số credit mỗi lượt hiện cạnh số token. Effort chỉ áp khi model hỗ trợ mức đó; mức không hỗ trợ thì giữ mặc định.${ai.kiro?.model ? ` Phiên Kiro gần nhất chạy model <code>${esc(ai.kiro.model)}</code>.` : ""}</p>`;
 }
@@ -2447,6 +2498,11 @@ document.addEventListener("click", (e) => {
     toast("Đã lưu model và effort");
     await pageSetup();
   });
+  if (ds.saveLearn !== undefined) return act(async () => {
+    await api("/api/setup/learn", { method: "POST", body: { model: $("[data-learn-model]").value } });
+    toast("Đã lưu model học sau ticket");
+    await pageSetup();
+  });
   if (ds.saveStageModel) return act(async () => {
     const stage = ds.saveStageModel;
     await api("/api/setup/stage-models", { method: "POST", body: { stage_models: { [stage]: $(`[data-stage-model="${stage}"]`).value } } });
@@ -2698,6 +2754,18 @@ document.addEventListener("click", (e) => {
         delete state.drafts[id];
         toast(`Đã tạo ${(r.response?.created || []).join(", ")}`);
         for (const e of r.response?.errors || []) toast(e, true);
+      });
+    }
+    if (ds.learn) {
+      state.drafts[id][t.closest("[data-n]").dataset.n] = ds.learn === "keep";
+      return renderPane(key);
+    }
+    if (ds.learnSave !== undefined) {
+      const items = Object.entries(state.drafts[id] || {}).map(([n, keep]) => ({ n: Number(n), keep }));
+      return answerCard(key, id, { approved: true, items }, label).then((r) => {
+        if (!r) return;
+        delete state.drafts[id];
+        toast(`Đã giữ ${(r.response?.kept || []).length} mục`);
       });
     }
     if (ds.proposeDrop !== undefined) {

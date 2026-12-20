@@ -60,7 +60,7 @@ class KbItem(BaseModel):
     updated_at: str = ""
 
     def line(self) -> str:
-        label = {"verified": "✓", "draft": "chưa xác nhận", "stale": "có thể đã cũ"}.get(self.status, self.status)
+        label = {"verified": "✓", "draft": "chưa xác nhận", "stale": "có thể đã cũ", "proposed": "đề xuất"}.get(self.status, self.status)
         src = f" (nguồn: {'; '.join(self.sources[:3])})" if self.sources else ""
         return f"[{self.kind} #{self.id}, {label}] {self.title}: {self.content[:600]}{src}"
 
@@ -82,7 +82,10 @@ class KnowledgeService:
         sources: list[str] | None = None,
         anchor: dict[str, Any] | None = None,
         data: dict[str, Any] | None = None,
+        status: str = "draft",
     ) -> KbItem:
+        """`status`: 'proposed' for an item the run after a ticket suggests (AO-78): no prompt or search has it until a
+        person confirms it, and it never changes an item the team already has."""
         if kind not in KINDS:
             raise KbError(f"kind: {', '.join(KINDS)}")
         title = self.office.redact(title.strip())[:200]
@@ -97,6 +100,8 @@ class KnowledgeService:
             "SELECT id, content FROM kb_items WHERE team_id IS ? AND kind = ? AND lower(title) = lower(?) AND status <> 'rejected'",
             (team_id, kind, title),
         )
+        if existing and status == "proposed":
+            raise KbError(f"Đã có mục KB #{existing['id']} cùng tiêu đề")
         async with self.office.db.tx() as tx:
             if existing:
                 item_id = int(existing["id"])
@@ -109,10 +114,10 @@ class KnowledgeService:
                 await tx.execute("DELETE FROM kb_fts WHERE rowid = ?", (item_id,))
             else:
                 cur = await tx.execute(
-                    "INSERT INTO kb_items(team_id, project_id, kind, title, content, data_json, sources_json, anchor_json, ticket_id, created_by, created_at, updated_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO kb_items(team_id, project_id, kind, title, content, data_json, sources_json, anchor_json, ticket_id, created_by, created_at, updated_at, status) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (team_id, project_id, kind, title, content, json.dumps(data, ensure_ascii=False), json.dumps(sources or []),
-                     json.dumps(anchor) if anchor else None, ticket_id, by, now, now),
+                     json.dumps(anchor) if anchor else None, ticket_id, by, now, now, status),
                 )
                 item_id = int(cur.lastrowid or 0)
             await tx.execute("INSERT INTO kb_fts(rowid, title, content) VALUES (?, ?, ?)", (item_id, title, content))
@@ -172,8 +177,8 @@ class KnowledgeService:
         return item
 
     async def set_status(self, item_id: int, status: str, *, by: str) -> KbItem:
-        if status not in ("draft", "verified", "stale", "rejected"):
-            raise KbError("status: draft | verified | stale | rejected")
+        if status not in ("proposed", "draft", "verified", "stale", "rejected"):
+            raise KbError("status: proposed | draft | verified | stale | rejected")
         await self.office.db.execute(
             "UPDATE kb_items SET status = ?, verified_by = CASE WHEN ? = 'verified' THEN ? ELSE verified_by END, updated_at = ? WHERE id = ?",
             (status, status, by, utcnow(), item_id),

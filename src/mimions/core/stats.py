@@ -26,9 +26,16 @@ class RunStats:
     office_tools: int = 0
     tool_calls: int = 0
     compactions: int = 0  # times the CLI compacted the context during the run (AO-76)
+    # what the team knows that the run's prompt was given (StagePrompt.offered) and which of it the run used: a skill read
+    # with skill_read, a similar ticket read with doc_get or ticket_get (AO-78 R-4). None: not a stage run.
+    offered: dict[str, list[str]] | None = None
+    skills_used: set[str] = field(default_factory=set)
+    similar_used: set[str] = field(default_factory=set)
 
     def record(self, tool: str, args: dict[str, Any]) -> None:
         self.tool_calls += 1
+        if self.offered is not None:
+            self._used(tool.removeprefix("mcp__office__"), args)
         if tool in ("Write",):
             target = self._abs(args.get("file_path"))
             self._add(self._key(target), _read(target), str(args.get("content", "")))
@@ -55,6 +62,13 @@ class RunStats:
         elif tool.startswith("mcp__office__"):
             self.office_tools += 1
 
+    def _used(self, tool: str, args: dict[str, Any]) -> None:
+        offered = self.offered or {}
+        if tool == "skill_read" and str(args.get("name") or "") in offered.get("skills", []):
+            self.skills_used.add(str(args["name"]))
+        elif tool in ("doc_get", "ticket_get") and str(args.get("ticket") or "") in offered.get("similar", []):
+            self.similar_used.add(str(args["ticket"]))
+
     def _abs(self, raw: Any) -> Path:
         path = Path(str(raw or "?"))
         if not path.is_absolute() and self.workspace is not None:
@@ -76,7 +90,7 @@ class RunStats:
         entry["removed"] += removed * times
 
     def summary(self) -> dict[str, Any]:
-        return {
+        result = {
             "files_changed": len(self.files),
             "lines_added": sum(f["added"] for f in self.files.values()),
             "lines_removed": sum(f["removed"] for f in self.files.values()),
@@ -89,6 +103,13 @@ class RunStats:
             "tool_calls": self.tool_calls,
             "compactions": self.compactions,
         }
+        if self.offered is not None:
+            result["context"] = {
+                **{kind: len(self.offered.get(kind, [])) for kind in ("memories", "kb", "skills", "similar")},
+                "skills_used": len(self.skills_used),
+                "similar_used": len(self.similar_used),
+            }
+        return result
 
 
 def merge(total: dict[str, Any], one: dict[str, Any] | None) -> dict[str, Any]:

@@ -1407,7 +1407,8 @@ class StageService:
         office = self.office
         ticket = ref if isinstance(ref, Ticket) else await office.tickets.get(ref)
         srun = await self.current_run(ticket)
-        pending = [i for i in await office.interactions.pending(ticket_id=ticket.id) if i.kind.value in WAITING_KINDS]
+        cards = await office.interactions.pending(ticket_id=ticket.id)
+        pending = [i for i in cards if i.kind.value in WAITING_KINDS]
         running = [r for r in await office.runs.for_ticket(ticket.id, limit=5) if r.status.value == "running"]
         who: list[str] = []
         needs_viewer = False
@@ -1420,6 +1421,8 @@ class StageService:
             place = where[1] if where else None
         if ticket.status == S.DONE:
             status = StageStatus.DONE
+            # what the run after the ticket proposes to keep waits for a person on the done ticket (AO-78)
+            needs_viewer = viewer is not None and any(i.kind == InteractionKind.REVIEW_LEARNED for i in cards)
         elif not ticket.stage and not await self._without_workflow_active(ticket, pending=bool(pending), running=bool(running)):
             status = StageStatus.NOT_STARTED
         elif ticket.paused:

@@ -19,11 +19,12 @@ from mimions.domain.work import Comment, InteractionKind, InteractionStatus, Tic
 from mimions.ports.connection import Capability
 from mimions.runtimes.base import TurnSpec
 from mimions.runtimes.router import is_kiro
+from mimions.services import pricing
 from mimions.services.chat import handle
 from mimions.services.checks import command_list, run_argv
 from mimions.services.models import pick_effort, pick_model, ticket_models
 from mimions.services.rules import inline_scoped
-from mimions.services.runs import ticket_session_key
+from mimions.services.runs import LIVE_KEYS, ticket_session_key
 from mimions.tools import groups as tool_groups
 from mimions.tools.atlassian_tools import ATLASSIAN_TOOLS
 from mimions.tools.chat_tools import CHAT_TOOLS
@@ -94,6 +95,8 @@ class Executor:
         error_kind: str | None = None
         gate: OfficeGate | None = None
         guard: CommandGuard | None = None
+        stage_run: Any = None
+        counted = False  # the run's tokens are on its stage run already
         try:
             project = await office.projects.get(ticket.project_id) if ticket.project_id else None
             root = await office.tickets.root_of(ticket.id)
@@ -106,6 +109,7 @@ class Executor:
                 read_dirs += await self._reference_dirs(ticket, project)
             team = await office.teams.get_team(ticket.team_id) if stage_run is not None and ticket.team_id else None
             model, effort = await self.ticket_model(ticket, actor, position)
+            await office.runs.set_model(run_id, model)
             session_key = ticket_session_key(actor.id, ticket.id)
             if stage_run is not None:
                 # One session per stage attempt: a new stage (or a retry) starts fresh from the dossier.
@@ -163,6 +167,10 @@ class Executor:
                     guidelines=compiled.guideline_lines(),
                 )
                 system, prompt = pack.system, pack.turn
+                rules = pack.parts.get("rules", "")
+                if rules:  # what the team rules cost in each turn, to judge RULES_LIMIT by (AO-48)
+                    title = f"Rules của stage {stage_run.stage}: {len(rules) // 4} token"
+                    await office.runs.event(run_id, "rules_size", {"title": title, "tokens": len(rules) // 4})
                 replaced = {t.name for t in INFRA_TOOLS}
                 tools = [t for t in tools if t.name not in replaced] + STAGE_TOOLS + ATLASSIAN_TOOLS + INFRA_TOOLS + SELF_TOOLS
                 tools = await self._offered(tools, ticket)  # no Jira / wiki / code host for this ticket: no such tools
@@ -249,8 +257,10 @@ class Executor:
             elif session_id and run_id not in office.stages.finished_runs:
                 await office.runs.save_session(session_key, actor.id, session_id, str(ws.path))
             if stage_run is not None:
-                await office.runs.take_live(run_id)  # the final tokens replace the ones counted during the turn (AO-16)
+                # the final tokens replace the ones counted during the turn (AO-16), but for tries that ended with none
+                usage, cost = _with_live(usage, cost, await office.runs.take_live(run_id))
                 await office.stages.add_usage(stage_run.id, usage, cost, session_id)
+                counted = True
             status, error = await self._settle(result, ticket, run_id, actor.id, gate, runtime_name(model))
             if status == RunStatus.FAILED and result.status == TurnStatus.ERROR:
                 error_kind = result.failure_kind
@@ -275,6 +285,11 @@ class Executor:
             except Exception:
                 log.exception("run %s: stopping the UI preview failed", run_id)
             await office.tickets.release(ticket.id, run_id)
+            if not counted:
+                # broken off by an error: what the runtime reported until then is spent all the same (AO-48 BR-3)
+                usage, cost = _with_live(usage, cost, await office.runs.take_live(run_id))
+                if stage_run is not None and usage.total():
+                    await office.stages.add_usage(stage_run.id, usage, cost, None)
             await office.runs.finish(
                 run_id,
                 status,
@@ -657,6 +672,8 @@ class Executor:
                 running[str(payload["id"])] = str((payload.get("input") or {}).get("command") or "")
             elif kind == "tool_result":
                 running.pop(str(payload.get("id")), None)
+            elif kind == "compacted":
+                gate.rereads.forget()  # a short answer would point at content no longer in the context
             activity = await self.office.runs.event(spec.run_id, kind, payload)
             if gate.watchdog is not None:
                 await gate.watchdog.observe(activity)
@@ -1031,7 +1048,17 @@ def _runtime_suffix(model: str) -> str:
 
 
 def _tokens(usage: Usage) -> int:
-    return usage.input_tokens + usage.output_tokens + usage.cache_read_tokens + usage.cache_write_tokens
+    return usage.total()
+
+
+def _with_live(usage: Usage, cost: float, live: Usage) -> tuple[Usage, float]:
+    """The run's tokens: the runtime's final count, plus what it reported while running in tries that ended with no
+    count (a crash, an error: AO-48 BR-3), that part priced from the table."""
+    gap = Usage(**{k: max(0, getattr(live, k) - getattr(usage, k)) for k in LIVE_KEYS}, model=usage.model or live.model)
+    if not gap.total():
+        return usage, cost
+    total = Usage(**{k: getattr(usage, k) + getattr(gap, k) for k in LIVE_KEYS}, credits=usage.credits, model=gap.model)
+    return total, cost + pricing.estimate(gap)
 
 
 def _add(usage: Usage, cost: float, result: TurnResult) -> tuple[Usage, float]:

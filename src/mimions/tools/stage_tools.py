@@ -128,6 +128,11 @@ async def stage_complete(args: dict[str, Any], ctx: ToolCtx) -> str:
         result = await office.stages.complete(ticket.id, run_id=ctx.run_id, summary=summary, workspace=ctx.workspace, waive=waive)
     except OfficeError as exc:
         raise ToolError(str(exc)) from exc
+    if result.get("waiting"):
+        return (
+            f"The other checks passed. The client's tool runs the job of {', '.join(result['waiting'])}; the office asks it in the background. "
+            "If it passes, the stage goes on by itself; if it fails, you are woken with its errors. End your turn now."
+        )
     if not result["ok"]:
         failed = [{**c, "log": log_path(office.settings.runs_dir, ctx.run_id, c.get("output_ref"))} for c in result["failed"]]
         text = f"The stage cannot finish yet. {_round_line(result.get('round'))}Failed checks:\n" + render_failed(failed)

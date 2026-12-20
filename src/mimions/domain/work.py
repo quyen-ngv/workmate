@@ -189,6 +189,7 @@ class InteractionKind(StrEnum):
     WAIVE_CHECK = "waive_check"  # the AI asks to skip a failing check that does not apply; a person decides
     ROUND_LIMIT = "round_limit"  # the AI failed the stage's checks as many rounds as allowed; a person takes over or gives more
     CI_RED = "ci_red"  # the pull request's CI is red again after the AI's rounds (AO-26); a person gives one more or takes over
+    EXTERNAL_TIMEOUT = "external_timeout"  # a job an external check started ran past its deadline (AO-56); wait, waive or start again
 
 
 class InteractionStatus(StrEnum):

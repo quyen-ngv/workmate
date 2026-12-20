@@ -44,13 +44,21 @@ _PR = ["pr_create", "pr_comments", "pr_reply", "pr_link"]
 _AUTOMATION = ["automation_save", "automation_list", "automation_run", "automation_stop"]
 _LIVE = ["redis_scan", "redis_get", "kafka_peek", "mq_queues", "mq_peek", "scenario_record", "scenario_load"]
 _BEFORE_CODE = [*_PR, *_AUTOMATION, "ui_screenshot", "scenario_record", "review_reply", "test_related"]
+# Building follows an approved plan: no shaping of the work (tickets, links, flow), no document templates, no trackers.
+# A build that needs one of these goes back with stage_reopen (AO-48). review_reply stays: the build's review_clean asks for it.
+_NOT_WHILE_BUILDING = [
+    "stage_switch", "doc_check", "doc_template", "source_skip", "rule_propose", "run_events", "self_improve_skip",
+    "ticket_create", "ticket_update", "ticket_links", "change_notify", "ask_user", "list_actors", "skill_save",
+    "memory_update", "memory_forget", "source_connections", "source_get", "source_search", "jira_issue", "jira_comment",
+    "jira_search", "wiki_page", "wiki_search", "docs_grep", "docs_read", "docs_search", "docs_tree",
+]  # fmt: skip
 # The flows that write code: no pull request before there is code; no new tickets or tracker searches while coding; no
 # poking at live systems once the work is a pull request. Other flows (automation, research, doc) get every tool.
 _CODE_FLOW = {
     "understand": [*_BEFORE_CODE, "plan_deviation"],
     "scope": _BEFORE_CODE,
     "plan": _BEFORE_CODE,
-    "build": ["pr_create", "pr_comments", "pr_reply", "propose_tickets", "jira_search", "wiki_search", *_AUTOMATION],
+    "build": ["pr_create", "pr_comments", "pr_reply", "propose_tickets", *_AUTOMATION, *_NOT_WHILE_BUILDING],
     "pr": ["propose_tickets", *_LIVE, *_AUTOMATION],
     "close": [*_PR, "propose_tickets", "ui_screenshot", *_LIVE, *_AUTOMATION],
 }

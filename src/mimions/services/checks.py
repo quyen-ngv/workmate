@@ -39,6 +39,7 @@ from .doccontext import CHANGE_KIND, IMPACT_TOOLS, KIND_VI
 
 if TYPE_CHECKING:
     from mimions.app import Office
+    from mimions.ports.connection import ConnectionSpec
 
 log = logging.getLogger(__name__)
 
@@ -278,10 +279,30 @@ class CheckRunner:
             verdict = external_checks.not_configured(check)
         elif check.stage == "build" and (problem := await self._push(ctx)):
             verdict = external_checks.tool_error(check, f"office không push được nhánh trước khi hỏi: {problem}")
+        elif check.trigger is not None:
+            return await self._job(check, spec, ctx)
         else:
             verdict = await external_checks.ask(self.office, check, spec, await self._values(ctx))
         ref = self._save(ctx, check_id, verdict.output) if verdict.output else None
         return CheckResult(id=check_id, status=verdict.status, summary=verdict.summary, output_ref=ref, data=verdict.data, detail=verdict.detail)
+
+    async def _job(self, check: external_checks.ExternalCheck, spec: ConnectionSpec, ctx: CheckContext) -> CheckResult:
+        """A check that starts a job and waits for it (AO-56). The same commit never starts a second job: its result is
+        reused, or the job already started is still waited for. A new commit starts a new job."""
+        watcher = self.office.external_wait
+        values = await self._values(ctx)
+        kept = await watcher.kept(ctx.stage_run.id, check.check_id)
+        if kept is not None and kept["commit"] == values["commit"]:
+            if kept.get("result"):
+                result = CheckResult.model_validate(kept["result"])
+                return result.model_copy(update={"summary": f"{result.summary} (kết quả job {kept['job']} của commit {values['commit'][:8]})"})
+            return watcher.waiting_result(check.check_id, kept)
+        verdict = await external_checks.start(self.office, check, spec, values)
+        ref = self._save(ctx, check.check_id, verdict.output) if verdict.output else None
+        if verdict.status != external_checks.WAITING:
+            return CheckResult(id=check.check_id, status=verdict.status, summary=verdict.summary, output_ref=ref, data=verdict.data, detail=verdict.detail)
+        entry = await watcher.begin(ctx.stage_run.id, check, str(verdict.data["job"]), values, ctx.summary)
+        return watcher.waiting_result(check.check_id, entry).model_copy(update={"output_ref": ref})
 
     async def _push(self, ctx: CheckContext) -> str | None:
         """Push the ticket's branch to its remote; None when done, else why it could not."""

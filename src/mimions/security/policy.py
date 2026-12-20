@@ -240,6 +240,8 @@ _RUNS_TEXT = {
     "sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "powershell", "pwsh", "wsl", "iex", "invoke-expression",
     "eval", "xargs", "py", "python", "python3", "node", "perl", "ruby", "start-process",
 }
+# Same, only as the program: `.` is mostly a path (`grep -rn shutdown .`), `echo shutdown | . /dev/stdin` runs it.
+_RUNS_TEXT_AS_PROGRAM = {"source", ".", "at", "batch", "exec"}
 
 
 def hard_deny_rule(command: str, dialect: str = "sh") -> str | None:
@@ -264,6 +266,9 @@ def _program_texts(command: str, dialect: str) -> list[str]:
 
 
 def _runs_text(part: shell.Command) -> bool:
+    argv = shell.unwrap(part).argv
+    if argv and shell.program_name(argv[0]) in _RUNS_TEXT_AS_PROGRAM:
+        return True
     return any(shell.program_name(word) in _RUNS_TEXT or word.startswith("--pre") for word in part.argv)
 
 

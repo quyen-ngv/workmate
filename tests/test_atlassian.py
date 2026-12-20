@@ -15,6 +15,8 @@ from mimions.domain.knowledge import MemoryKind, MemoryScope
 from mimions.domain.run import TurnResult, TurnStatus
 from mimions.domain.work import ProjectAccess, TicketStatus
 from mimions.ports.code import PrComment
+from mimions.tools.atlassian_tools import open_pull_request
+from mimions.tools.registry import ToolError
 
 from .fake_adapters import FakeCodeHost, connect, install, uninstall
 from .fakes import FakeRuntime, TurnCtx
@@ -41,6 +43,21 @@ async def office(tmp_path, runtime) -> AsyncIterator[Office]:
     yield o
     uninstall()
     await o.close()
+
+
+async def test_ac3_pull_request_from_the_main_branch_tells_the_ai_to_work_on_the_ticket_branch(office: Office, tmp_path: Path) -> None:
+    repo = tmp_path / "billing"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "README.md").write_text("billing\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init")
+    ticket = await office.tickets.create("Hoàn tiền", description="Hoàn tiền 30 ngày")
+
+    pull_request = open_pull_request(office, ticket.id, repo, [], title="Hoàn tiền 30 ngày", description="AC-1", repo="acme/billing", author="Mimions")
+
+    with pytest.raises(ToolError, match="^You are on main; work on the ticket branch.$"):
+        await pull_request
 
 
 async def test_pull_request_flow_with_review_and_merge(office: Office, runtime: FakeRuntime, tmp_path: Path) -> None:

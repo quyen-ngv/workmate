@@ -285,17 +285,14 @@ class CheckRunner:
 
     async def _push(self, ctx: CheckContext) -> str | None:
         """Push the ticket's branch to its remote; None when done, else why it could not."""
-        from mimions.tools.atlassian_tools import push_branch
-        from mimions.tools.registry import ToolError
-
-        from .atlassian import code_hosts
+        from .atlassian import code_hosts, push_branch
 
         if ctx.workspace is None or not (ctx.workspace / ".git").exists():
             return "không có worktree git"
         hosts = await code_hosts(self.office, self.office.sourcehub.scope(ctx.ticket), write=True)
         try:
             await push_branch(self.office, ctx.ticket.id, ctx.workspace, hosts, repo=ctx.project.repo_url if ctx.project else "")
-        except ToolError as exc:
+        except OfficeError as exc:
             return self.office.redact(str(exc))[-500:]
         return None
 

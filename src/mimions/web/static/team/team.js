@@ -2072,6 +2072,7 @@ function projectForm(p, projectOpts) {
       <label>Kết nối code<select data-pf="code_connection" title="Code host chứa repo này: push, pull request và webhook đi qua kết nối này">${projectOpts.conn ? projectOpts.conn(p.code_connection || "") : ""}</select></label>
       <label>Repo trên code host<input data-pf="repo_url" value="${esc(p.repo_url || "")}" placeholder="ICONNECT/tcbs-bond-trading hoặc dán link"></label>
       <label>Nhánh chính<input data-pf="main_branch" value="${esc(p.main_branch || "")}" placeholder="vd. master, develop"></label>
+      <label class="check" title="Webhook CI của GitHub hoặc Bitbucket Cloud báo check đỏ trên nhánh chính: office tạo ticket quick kèm log đã lọc; lỗi lặp lại thì thêm comment vào ticket đang mở"><input type="checkbox" data-pf-ci-tickets ${p.ci_tickets ? "checked" : ""}> Tạo ticket khi CI nhánh chính đỏ</label>
       <label>Lệnh test<textarea data-pf="test" rows="1" placeholder="vd. mvn -q test" title="Nhiều lệnh: mỗi dòng một lệnh">${esc(p.test)}</textarea></label>
       <label>Lệnh build<textarea data-pf="build" rows="1" placeholder="vd. mvn -q package -DskipTests" title="Nhiều lệnh: mỗi dòng một lệnh">${esc(p.build)}</textarea></label>
       <label>Lệnh lint<textarea data-pf="lint" rows="1" title="Nhiều lệnh: mỗi dòng một lệnh">${esc(p.lint)}</textarea></label>
@@ -2218,7 +2219,8 @@ document.addEventListener("click", (e) => {
     const timeouts = Object.fromEntries(Object.entries(kvParse(v("timeouts"))).map(([name, s]) => [name, Number(s)]));
     if (Object.values(timeouts).some((s) => !Number.isInteger(s) || s <= 0)) throw new Error("Timeout: mỗi dòng LỆNH=SỐ GIÂY, vd. test=1800");
     const build = { setup: v("setup"), timeouts, env: kvParse(v("env")), on_edit: v("on_edit"), on_edit_files: v("on_edit_files").split(/[\s,]+/).filter(Boolean) };
-    const r = await api("/api/setup/project", { method: "POST", body: { id: ds.saveProject === "new" ? null : ds.saveProject, name: v("name"), path: v("path"), repo_url: v("repo_url") || null, code_connection: v("code_connection"), main_branch: v("main_branch"), test: v("test"), build: v("build"), lint: v("lint"), ui_seed: v("ui_seed"), ui_start: v("ui_start"), ui_url: v("ui_url"), ui_paths: v("ui_paths"), ...build } });
+    const ciTickets = Boolean($("[data-pf-ci-tickets]", box)?.checked);
+    const r = await api("/api/setup/project", { method: "POST", body: { id: ds.saveProject === "new" ? null : ds.saveProject, name: v("name"), path: v("path"), repo_url: v("repo_url") || null, code_connection: v("code_connection"), main_branch: v("main_branch"), ci_tickets: ciTickets, test: v("test"), build: v("build"), lint: v("lint"), ui_seed: v("ui_seed"), ui_start: v("ui_start"), ui_url: v("ui_url"), ui_paths: v("ui_paths"), ...build } });
     toast(r.imported_rules.length ? `Đã lưu · nhập ${r.imported_rules.length} quy ước từ repo` : "Đã lưu");
     await pageSetup();
     for (const w of r.warnings || []) toast(`Lưu ý: ${w}`, true);

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from mimions.domain.run import RunStatus, TurnResult, TurnStatus
@@ -74,6 +76,8 @@ async def test_the_next_turn_is_not_told_to_wait_for_a_sign_in_that_is_over(offi
     assert "chưa đăng nhập" in note and "kiro-cli login" in note or "/login" in note, "people still see what to do"
 
     await office.stages.steer(ticket_id, "thử lại", by="user")
+    # the ticket waits for a sign-in (AO-49 AC-9): the next check lets it go
+    await office.network_wait.poll(datetime.now(UTC) + timedelta(seconds=61))
     await office.scheduler.wait_idle(timeout=20)
     assert len(runtime.specs) == 2
     prompt = runtime.specs[1].prompt

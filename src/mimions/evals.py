@@ -31,8 +31,7 @@ from mimions.domain.team import TeamSettings
 from mimions.domain.work import Interaction, InteractionKind, ProjectAccess, TicketStatus
 from mimions.engine.workspace import without_office_venv
 from mimions.runtimes.base import AgentRuntime
-
-from .checks import run_argv
+from mimions.services.checks import run_argv
 
 log = logging.getLogger(__name__)
 

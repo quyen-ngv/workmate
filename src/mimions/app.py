@@ -40,6 +40,7 @@ from mimions.services.approvals_recheck import ApprovalRecheck
 from mimions.services.automations import AutomationService
 from mimions.services.budget import Budget
 from mimions.services.chat import ChatService
+from mimions.services.ci_main import MainCiTickets
 from mimions.services.codeintel import CodeIntelService
 from mimions.services.connections import ConnectionService
 from mimions.services.crosscheck import CrossCheckService
@@ -59,6 +60,7 @@ from mimions.services.merges import MergeService
 from mimions.services.network_wait import NetworkWaitService
 from mimions.services.notices import ChatNotifier
 from mimions.services.org import OrgService
+from mimions.services.preflight import Preflight
 from mimions.services.projects import ProjectService
 from mimions.services.proposals import ProposalService
 from mimions.services.prwatch import PullRequestWatcher
@@ -140,6 +142,7 @@ class Office:
         self.connections = ConnectionService(self)  # accounts on outside systems (Jira, Confluence, Bitbucket, GitHub…)
         self.codeintel = CodeIntelService(self)  # the code index, the code graph and the service map
         self.webhooks = WebhookService(self)  # events pushed by code hosts (POST /hooks/<connection>)
+        self.ci_main = MainCiTickets(self)  # red CI on a project's main branch becomes a quick ticket (AO-39)
         self.projects.office = self  # a project is bound to a code-host connection and indexed after it is saved
         docflow.configure(settings.doc_pack_path)  # a pack that is not valid stops the office here, with every problem listed
         self.sourcehub = SourceHub(self)  # documents of outside systems, through whatever is connected
@@ -156,6 +159,8 @@ class Office:
             ClaudeSdkRuntime(cli_path=settings.claude_cli_path, session_store=DbSessionStore(self.db)),
             KiroAcpRuntime(cli_path=settings.kiro_cli_path, engine=settings.kiro_engine),
         )
+        # sign-in and API checked before each ticket run (AO-49); a runtime given by a test has no CLI to ask
+        self.preflight: Preflight | None = Preflight(self) if runtime is None and settings.preflight_enabled else None
         self.executor = Executor(self)
         self.scheduler = Scheduler(self, settings.max_concurrent_runs)
         self.restart = RestartService(self)  # "Khởi động lại khi rảnh" asked by a person (AO-41)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime, timedelta
 
 from .test_web import HEADERS, login
@@ -76,3 +77,23 @@ def test_ac4_metrics_give_the_waiting_hours_of_each_reason_for_the_days_chosen(o
 
     assert {r["reason"]: r["seconds"] for r in numbers["reasons"] if r["count"]} == {"capacity": 7200, "overlap": 3600}
     assert [(t["key"], t["seconds"]) for t in numbers["tickets"]] == [(task["key"], 10800)]
+
+
+def test_ao79_ac3_board_gives_the_quota_hold_while_the_office_holds_new_runs(office_client) -> None:  # noqa: F811
+    office, c = office_client
+    login(c)
+    resets_at = int(time.time() + 3300)
+    office.scheduler.observe_rate_limit({"status": "allowed_warning", "kind": "five_hour", "utilization": 0.94, "resets_at": resets_at})
+
+    board = c.get("/api/board", headers=HEADERS).json()
+
+    assert board["quota_hold"] == {"until": float(resets_at), "utilization": 0.94}
+
+
+def test_ao79_ac3_board_gives_no_quota_hold_when_nothing_is_held(office_client) -> None:  # noqa: F811
+    office, c = office_client
+    login(c)
+
+    board = c.get("/api/board", headers=HEADERS).json()
+
+    assert board["quota_hold"] is None

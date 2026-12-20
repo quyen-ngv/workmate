@@ -6,6 +6,7 @@ export const WAIT_REASONS = [
   ["overlap", "Cùng sửa một đoạn code"],
   ["blocker", "Chờ ticket chặn"],
   ["capacity", "Hết chỗ chạy"],
+  ["quota", "Chờ hạn mức AI"],
   ["budget", "Vượt ngân sách"],
   ["paused", "Tạm dừng"],
   ["restart", "Chờ khởi động lại"],

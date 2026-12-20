@@ -1045,6 +1045,14 @@ function card(item, key) {
       <div class="opts"><button class="btn good" data-approve="1" title="AI được đánh thức 1 lần với lỗi CI của commit này">Cho AI thêm 1 vòng</button>
         <button class="btn bad" data-approve="0" title="CI đỏ không đánh thức AI nữa trong lượt này của giai đoạn PR">Người tự xử lý</button></div></div>`;
   }
+  if (item.kind === "external_timeout") {
+    return `<div class="card" data-card="${esc(item.id)}"><div class="who">⛔ Công cụ ngoài chưa cho kết quả check <b>${esc(p.check)}</b> (${esc(p.stage_title)}) — ai cũng trả lời được, AI không được đánh thức</div>
+      <div class="q">${esc(p.reason)}</div>
+      <div class="composer inline"><textarea placeholder="Ghi chú (không bắt buộc)…" data-text data-d="note">${esc(cardDraft(item.id, key).note)}</textarea></div>
+      <div class="opts"><button class="btn good" data-choice="wait" title="Hỏi tiếp cùng job, hạn mới tính từ bây giờ">Chờ thêm một hạn</button>
+        <button class="btn" data-choice="waive" title="Check tính là qua, giai đoạn đi tiếp">Miễn check</button>
+        <button class="btn bad" data-choice="again" title="Kích job mới cho cùng commit rồi chờ lại">Kích lại</button></div></div>`;
+  }
   if (item.kind === "approve_tool") {
     const where = p.project ? ` trong ${esc(p.project)}` : "";
     const remember = (p.suggestions || []).filter((s) => s.scope !== "exact" || (p.suggestions || []).length === 1).slice(0, 3);
@@ -2447,6 +2455,7 @@ document.addEventListener("click", (e) => {
     if (ds.answerText !== undefined && note) return answerCard(key, id, { answer: note }, note);
     if (ds.remember) return answerCard(key, id, { approved: true, remember: ds.remember }, label).then((r) => r && toast("Đã ghi nhớ: lần sau không hỏi lại"));
     if (ds.approve !== undefined) return answerCard(key, id, { approved: ds.approve === "1", note: note || undefined }, label);
+    if (ds.choice !== undefined) return answerCard(key, id, { choice: ds.choice, note: note || undefined }, label);
     if (ds.proposeCreate !== undefined) {
       const items = (state.drafts[id] || []).map((d) => ({ ...d, title: d.title.trim(), project_id: d.project_id || null }));
       return answerCard(key, id, { approved: true, items }, label).then((r) => {

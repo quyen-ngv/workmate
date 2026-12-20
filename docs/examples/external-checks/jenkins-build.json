@@ -1,0 +1,43 @@
+{
+  "note": "Jenkins build with parameters (AO-56): office kích job cho commit của ticket rồi chờ, không giữ lượt AI. Kết nối phải bật «Cho phép ghi» (write: true). Jenkins trả header Location /queue/item/<n>/; follow đổi số hàng đợi thành số build (mục hàng đợi chỉ được giữ vài phút); result null nghĩa là build còn chạy. auth basic: username là tài khoản Jenkins, password là API token.",
+  "connection": {
+    "id": "jenkins",
+    "use": "http",
+    "write": true,
+    "config": {
+      "base_url": "https://jenkins.acme.example",
+      "auth": "basic",
+      "recognize": ["jenkins:(?P<ref>[\\w.-]+)"],
+      "fetch": {"path": "/job/acme-shop/job/{ref}/lastBuild/consoleText"},
+      "health": "/api/json"
+    }
+  },
+  "external_checks": [
+    {
+      "name": "jenkins-build",
+      "connection": "jenkins",
+      "trigger": {
+        "request": {
+          "method": "POST",
+          "path": "/job/acme-shop-verify/buildWithParameters",
+          "query": {"BRANCH": "{branch}", "COMMIT": "{commit}", "PR": "{pr}"}
+        },
+        "job_header": "Location",
+        "job_pattern": "/queue/item/(?P<job>\\d+)",
+        "follow": {
+          "request": {"path": "/queue/item/{job}/api/json", "query": {"tree": "executable[number]"}},
+          "job_path": "$.executable.number"
+        },
+        "poll_s": 30,
+        "timeout_min": 60
+      },
+      "request": {
+        "path": "/job/acme-shop-verify/{job}/api/json",
+        "query": {"tree": "result,url"}
+      },
+      "status_path": "$.result",
+      "pass_values": ["SUCCESS"],
+      "replaces": ["repo:test"]
+    }
+  ]
+}

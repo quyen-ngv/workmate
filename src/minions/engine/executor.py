@@ -939,8 +939,8 @@ class Executor:
             # right out of such a wait: the CLI says it is signed in while the API refuses it, a person must look.
             sign_in = office.claude_login.sign_in_hint(runtime)
             result.error = failures.run_error(result.failure_kind, runtime, result.retries, result.error, sign_in=sign_in)
-            if runtime == "Claude" and office.claude_login.token() is not None:
-                # the office's own token was refused: runs wait for a new one, never the owner's ~/.claude (AO-98 R-5)
+            if runtime == "Claude" and office.claude_login.credential() is not None:
+                # the office's own token or key was refused: runs wait for a new one, never the owner's ~/.claude (AO-98 R-5)
                 office.claude_login.mark_refused()
                 if office.preflight is not None:
                     office.preflight.forget()

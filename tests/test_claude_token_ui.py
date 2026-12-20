@@ -1,4 +1,5 @@
-"""AO-98: the Claude token box on the Cài đặt page in a real browser; the office's API is a fake held by the test."""
+"""AO-98: the Claude token box (on Kết nối › Model AI since AO-101) in a real browser; the office's API is a fake held by
+the test."""
 
 from __future__ import annotations
 
@@ -37,8 +38,10 @@ class TokenOffice(FakeOffice):
 
 
 async def setup_page(browser, office: TokenOffice) -> Page:  # noqa: F811
+    # AO-101 AC-11 moved the token box to the Claude card of Kết nối › Model AI; Cài đặt links there
     page = await open_page(browser, office, focus=None)
     await page.click('[data-page="setup"]')
+    await page.click("[data-claude-open]")
     await page.locator("[data-claude-token]").wait_for()
     return page
 

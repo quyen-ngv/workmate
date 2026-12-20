@@ -11,6 +11,7 @@ import { priorityLabel, priorityOptions } from "./priority.js";
 import { reasonRows, ticketRows } from "./waits.js";
 import { cacheHitText, formatCost, isUnmeasured, usageText } from "./usage.js";
 import { catalogList, catalogOptions, filterCatalog, modelCatalog, PROVIDER_USE } from "./picker.js";
+import { catalogBar, claudeCard, cliCard, localBody, localCard, templateBody, templateCard } from "./providers.js";
 
 const HEADERS = { "X-Requested-With": "minions", "Content-Type": "application/json" };
 const icons = (names) => Object.fromEntries(Object.entries(names).map(([k, name]) => [k, icon(name)]));
@@ -619,9 +620,13 @@ Tôi sẽ hỏi lại những điểm còn thiếu, rồi đề xuất ticket v�
 
 // ---- tabs ----------------------------------------------------------------------------------------------------
 
+// The side panel's views: id, label, icon. Their switches sit on the panel itself, level with the ticket's head; a
+// hidden panel leaves a rail of these icons on the right edge.
+const SIDES = [["files", "Files", "folder"], ["changes", "Changes", "code-bracket"], ["dossier", "Dossier", "document-text"],
+  ["sources", "Nguồn", "link"], ["rules", "Rules", "scale"], ["access", "Access", "key"]];
+
 function renderTabs() {
-  const sides = [["files", "Files"], ["changes", "Changes"], ["dossier", "Dossier"], ["sources", "Nguồn"], ["rules", "Rules"], ["access", "Access"]];
-  // the open tabs scroll inside their own strip, so the Files / Changes / Dossier… toggles always stay in view (AO-7)
+  // the open tabs scroll inside their own strip, so the toggles at its right always stay in view (AO-7)
   $("#tabs").innerHTML = `
     <div class="tabs-scroll">${state.open.map((key) => {
       const t = ticketInfo(key);
@@ -631,7 +636,6 @@ function renderTabs() {
     }).join("")}</div>
     <div class="tabs-right">
       <button class="toggle ${state.split ? "on" : ""}" data-split title="Xem 2 việc cạnh nhau" aria-label="Xem 2 việc cạnh nhau">${icon("view-columns")}</button>
-      ${isIde(state.focus) ? "" : sides.map(([id, label]) => `<button class="toggle ${state.side === id ? "on" : ""}" data-side="${id}">${label}</button>`).join("")}
     </div>`;
 }
 
@@ -1423,9 +1427,20 @@ function refocus(el, f) {
 async function renderSide() {
   const side = $("#side");
   const key = state.focus;
-  side.hidden = !state.side || !key || isIde(key);  // an IDE tab has its own tree and changes
+  side.hidden = !key || isIde(key);  // an IDE tab has its own tree and changes
   if (side.hidden) return;
-  side.innerHTML = `<div class="side-tabs"><b>${esc(state.side)}</b> · ${esc(key)}</div><div class="side-body">Đang tải…</div>`;
+  side.classList.toggle("rail", !state.side);
+  if (!state.side) {
+    // hidden panel: one icon per view on the right edge, a click opens the panel on that view
+    side.innerHTML = `<nav class="side-rail" aria-label="Mở bảng bên">${SIDES.map(([id, label, ic]) =>
+      `<button class="toggle" data-side="${id}" title="${esc(label)}" aria-label="${esc(label)}">${icon(ic)}</button>`).join("")}</nav>`;
+    return;
+  }
+  side.innerHTML = `<div class="side-tabs">${SIDES.map(([id, label, ic]) =>
+    // the open view says its name; the others are icons with a tooltip, so the row fits a narrow panel
+    `<button class="toggle ${state.side === id ? "on" : ""}" data-side="${id}" title="${esc(label)}" aria-label="${esc(label)}">${icon(ic)}${state.side === id ? `<span>${esc(label)}</span>` : ""}</button>`).join("")}
+    <button class="toggle side-hide" data-side="${esc(state.side)}" title="Ẩn bảng bên" aria-label="Ẩn bảng bên">${icon("chevron-double-right")}</button></div>
+    <div class="side-body">Đang tải…</div>`;
   const body = $(".side-body", side);
   try {
     if (state.side === "files" || state.side === "changes") {
@@ -1993,14 +2008,30 @@ function adapterDetail(a) {
   </div>`;
 }
 
+// Model AI (AO-72, AO-101): Claude, the ready-made providers, LLM servers found on this machine, the CLIs, then the
+// providers declared by hand; kept above the systems the AI reads and writes
+function modelGroupHtml(models, { setup, catalog, local, clis }) {
+  const connected = new Set(models.flatMap((a) => (a.connections || []).map((c) => c.id)));
+  return `<section class="conn-group" data-conn-group="models"><h3>Model AI</h3>
+    <p class="hint">Model của mọi thẻ dưới đây hiện ở mọi bộ chọn model, kể cả "Model theo stage" ở Cài đặt › AI.</p>
+    ${local.map(localCard).join("")}
+    <div class="model-cards">${claudeCard(setup.connections.claude_token, setup.connections.claude_api_key)}</div>
+    <h4>Nhà cung cấp API</h4>${catalogBar(catalog)}
+    <div class="model-cards">${catalog.templates.map((t) => templateCard(t, connected.has(t.id))).join("")}</div>
+    <h4>CLI agent</h4><div class="model-cards">${clis.map(cliCard).join("")}</div>
+    <h4>Tự khai (OpenAI-compatible: LiteLLM proxy, server riêng…)</h4>
+    <div class="tile-grid">${models.map(adapterTile).join("")}</div></section>`;
+}
+
 async function pageConnections() {
-  const all = await api("/api/connections");
-  // Model AI (AO-72): where model providers are declared, kept above the systems the AI reads and writes
+  // a machine without a local server or a CLI check that fails must not hide the page: those two fall back to none
+  const [all, setup, catalog, local, clis] = await Promise.all([api("/api/connections"), api("/api/setup"), api("/api/model-catalog"),
+    api("/api/connections/local").catch(() => []), api("/api/setup/clis").catch(() => [])]);
   const models = all.filter((a) => MODEL_USES.has(a.name));
   const adapters = all.filter((a) => !MODEL_USES.has(a.name));
-  const modelGroup = `<section class="conn-group" data-conn-group="models"><h3>Model AI</h3>
-    <p class="hint">Nhà cung cấp model theo chuẩn OpenAI (OpenAI, OpenRouter, Gemini, DeepSeek…) và model chạy trên máy (Ollama, LM Studio, vLLM). Model của chúng hiện ở mọi bộ chọn model.</p>
-    <div class="tile-grid">${models.map(adapterTile).join("")}</div></section>`;
+  state.modelTemplates = catalog.templates;
+  state.localModels = local;
+  const modelGroup = modelGroupHtml(models, { setup, catalog, local, clis });
   const configured = adapters.filter((a) => (a.connections || []).length);
   connUi.tab ||= configured.length ? "configured" : "all";
   const shown = connUi.tab === "configured" ? configured : adapters;
@@ -2129,17 +2160,12 @@ function memoriesHtml(memories) {
     : `<div class="empty">Chưa có memory nào.</div>`);
 }
 
-// The office's own Claude sign-in (AO-98): a token from `claude setup-token`; only "saved or not" comes back.
-function claudeTokenHtml(token) {
-  const saved = Boolean(token?.configured);
-  const chip = `<span class="chip ${saved ? "working" : ""}">${saved ? `${icon("check")} Đã nhập` : "Chưa nhập"}</span>`;
-  return `<div class="rule" data-claude-token><div class="h"><b>Claude: đăng nhập riêng cho office</b>${chip}</div>
-      <div class="b">Tác dụng: AI chạy Claude với thư mục cấu hình riêng của office, nên email tài khoản Claude của bạn không còn vào prompt (bỏ email khỏi prompt). Vẫn dùng hạn mức gói Claude của bạn; ~/.claude của bạn không bị đụng tới.
-Cách lấy token: mở terminal trên máy chạy office, chạy <code>claude setup-token</code>, đăng nhập trên trình duyệt rồi dán token nó in ra vào ô dưới. Có hiệu lực từ lượt chạy kế tiếp, không cần khởi động lại.
-Chưa nhập token thì office chạy như cũ, dùng đăng nhập Claude của máy. Token hết hạn thì ticket chờ tới khi bạn nhập token mới.</div>
-      <div class="form"><label>Token${saved ? " mới" : ""}<input data-c="claude_token" type="password" autocomplete="off" placeholder="sk-ant-oat01-…"></label><button class="btn primary" data-save-claude-token>Lưu</button>
-        ${saved ? `<button class="btn bad" data-claude-token-off>Xoá</button>` : ""}</div>
-      <div class="card-error" role="alert" data-claude-token-error hidden></div></div>`;
+// The office's own Claude sign-in (AO-98 token, AO-101 API key) lives on Kết nối › Model AI; Settings only links there.
+function claudeLinkHtml(c) {
+  const saved = c.claude_api_key?.configured ? "API key" : c.claude_token?.configured ? "token" : "";
+  return `<div class="rule" data-claude-link><div class="h"><b>Claude: đăng nhập riêng cho office</b><span class="chip ${saved ? "working" : ""}">${saved ? `${icon("check")} Đã nhập ${saved}` : "Chưa nhập"}</span></div>
+      <div class="b">Token gói Claude và API key Anthropic nhập ở Kết nối › Model AI, thẻ Claude.</div>
+      <div class="form"><button class="btn" data-claude-open>${icon("link")} Mở thẻ Claude</button></div></div>`;
 }
 
 // The Jira project and Confluence space the AI uses, shown in Settings. The office keeps one
@@ -2258,7 +2284,8 @@ function stageModelsForm(ai) {
       <td><button class="btn small primary" data-save-stage-model="${esc(stage)}">Lưu</button></td></tr>`;
   return `<h4>Model theo stage</h4>
     <table class="list" data-stage-models>${Object.entries(ai.stage_models || {}).map(row).join("")}</table>
-    <p class="hint">Ticket chọn model riêng thì theo ticket. Chỉ áp khi model ở trên là Claude: office chạy Kiro hay nhà cung cấp khác thì giữ nguyên.</p>`;
+    <p class="hint">Ticket chọn model riêng thì theo ticket. Model của nhà cung cấp hay CLI đặt ở đây luôn áp; model Claude ở đây chỉ áp khi model ở trên cũng là Claude.
+      Gợi ý tiết kiệm: model mạnh cho build (ở trên), model rẻ có tool calling cho reviewer, close và pr.</p>`;
 }
 
 async function pageSetup() {
@@ -2318,7 +2345,7 @@ async function pageSetup() {
       <div class="form"><label>Bot token${c.telegram.running ? " mới" : ""}<input data-c="tg_token" type="password" placeholder="123456789:AA…"></label><button class="btn primary" data-save-telegram>${c.telegram.running ? "Đổi bot" : "Kết nối"}</button>
         ${c.telegram.running && c.telegram.bound ? `<button class="btn" data-telegram-unbind>Chuyển sang group mới</button>` : ""}
         ${c.telegram.configured ? `<button class="btn bad" data-telegram-off>Tắt Telegram</button>` : ""}</div></div>
-    ${claudeTokenHtml(c.claude_token)}
+    ${claudeLinkHtml(c)}
     <div class="rule"><div class="h"><b>Jira, Confluence, Bitbucket, GitHub, MCP…</b>${status(integrations.length > 0, integrations.length ? `${integrations.length} hệ thống đã nối` : "chưa nối hệ thống nào")}</div>
       <div class="b">${integrations.length ? integrations.map((a) => `${esc(a.title)}: ${a.connections.map((x) => `${esc(x.id)} (${x.enabled ? (HEALTH[x.state] || HEALTH.unconfigured)[1] : "đang tắt"}, ${x.write ? "được ghi" : "chỉ đọc"})`).join(", ")}`).join("\n")
         : "Mọi hệ thống bên ngoài (Jira, Confluence, Bitbucket Cloud hoặc Server / Data Center, GitHub…; cơ sở dữ liệu qua MCP) được nối ở trang Kết nối. Không có cũng được: AI làm trên máy này và nhờ người tạo PR."}</div>
@@ -2422,7 +2449,7 @@ document.addEventListener("click", (e) => {
   if (ds.modelClose !== undefined) { closeModelBrowser(); return; }
   if (ds.modelPick) { pickModel(ds.modelPick); return; }
   if (ds.modelConnect) return act(() => openModelProviders(ds.modelConnect));
-  if (ds.modelProviders !== undefined) return act(() => openModelProviders());
+  if (ds.modelProviders !== undefined || ds.claudeOpen !== undefined) return act(() => openModelProviders());
   if (ds.ideOpen) { e.preventDefault(); if (!$("#overlay").hidden) closeSheet(); openIde(ds.ideOpen); return; }
   if (ds.srcFile) { e.preventDefault(); return act(() => openSourceFile(ds.srcKey, ds.srcFile, ds.srcLoc)); }
   if (ds.shot) { sheet(ds.shotTitle || "Ảnh chụp", `<img class="shot-full" src="${esc(ds.shot)}" alt="${esc(ds.shotTitle || "")}">`); return; }
@@ -2562,11 +2589,66 @@ document.addEventListener("click", (e) => {
       error.hidden = false;
       return;
     }
-    return act(async () => { await api("/api/setup/claude-token", { method: "POST", body: { token: conn("claude_token") } }); toast("Đã lưu token Claude: áp dụng từ lượt chạy kế tiếp"); await pageSetup(); });
+    return act(async () => { await api("/api/setup/claude-token", { method: "POST", body: { token: conn("claude_token") } }); toast("Đã lưu token Claude: áp dụng từ lượt chạy kế tiếp"); await pageConnections(); });
   }
   if (ds.claudeTokenOff !== undefined) {
     if (!confirm("Xoá token Claude của office? Các lượt chạy sau dùng lại đăng nhập Claude của máy (email tài khoản lại vào prompt).")) return;
-    return act(async () => { await api("/api/setup/claude-token/off", { method: "POST" }); toast("Đã xoá token Claude"); await pageSetup(); });
+    return act(async () => { await api("/api/setup/claude-token/off", { method: "POST" }); toast("Đã xoá token Claude"); await pageConnections(); });
+  }
+  if (ds.saveClaudeApiKey !== undefined) {
+    const error = $("[data-claude-api-key-error]");
+    return act(async () => {
+      try {
+        await api("/api/setup/claude-api-key", { method: "POST", body: { api_key: conn("claude_api_key") } });
+      } catch (err) {
+        error.textContent = err.message;
+        error.hidden = false;
+        return;
+      }
+      toast("Đã lưu API key Anthropic: áp dụng từ lượt chạy kế tiếp");
+      await pageConnections();
+    });
+  }
+  if (ds.claudeApiKeyOff !== undefined) {
+    if (!confirm("Xoá API key Anthropic của office? Các lượt chạy sau dùng token (nếu có) hoặc đăng nhập Claude của máy.")) return;
+    return act(async () => { await api("/api/setup/claude-api-key/off", { method: "POST" }); toast("Đã xoá API key Anthropic"); await pageConnections(); });
+  }
+  if (ds.templateAdd) {
+    const form = t.closest("[data-template]");
+    const error = form.querySelector("[data-template-error]");
+    const template = (state.modelTemplates || []).find((x) => x.id === ds.templateAdd);
+    let body;
+    try {
+      body = templateBody(template, form.querySelector("[data-template-key]").value, form.querySelector("[data-template-url]").value);
+    } catch (err) {
+      error.textContent = err.message;
+      error.hidden = false;
+      return;
+    }
+    return act(async () => { await api("/api/connections", { method: "POST", body }); toast(`Đã thêm ${template.name}: model của nó có trong mọi bộ chọn model`); await openModelProviders(body.id); });
+  }
+  if (ds.localAdd) {
+    const suggestion = (state.localModels || []).find((x) => x.id === ds.localAdd);
+    return act(async () => { await api("/api/connections", { method: "POST", body: localBody(suggestion) }); toast(`Đã thêm ${suggestion.name}`); await openModelProviders(suggestion.id); });
+  }
+  if (ds.cliCheck) return act(async () => {
+    const [cli] = await api(`/api/setup/clis?prefix=${encodeURIComponent(ds.cliCheck)}`);
+    t.closest("[data-cli]").outerHTML = cliCard(cli);
+  });
+  if (ds.catalogUpdate !== undefined) {
+    const error = $("[data-catalog-error]");
+    return act(async () => {
+      try {
+        await api("/api/model-catalog/update", { method: "POST" });
+      } catch (err) {
+        // AC-3: the catalog in use stays; the page says why
+        error.textContent = `Không cập nhật được danh mục: ${err.message}. Danh mục cũ vẫn dùng.`;
+        error.hidden = false;
+        return;
+      }
+      toast("Đã cập nhật danh mục model từ models.dev");
+      await pageConnections();
+    });
   }
   if (ds.telegramOff !== undefined) return act(async () => { const r = await api("/api/setup/telegram/off", { method: "POST" }); toast("Đã tắt Telegram"); if (r.warning) toast(r.warning, true); await pageSetup(); });
   const pane = t.closest("[data-pane]");

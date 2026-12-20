@@ -16,7 +16,7 @@ from minions.adapters import registry
 from minions.adapters.openai_compatible import NAME, ModelInfo, OpenAICompatible, merge_models
 from minions.domain.cli_agents import RESERVED_PREFIXES, profile_of
 from minions.domain.run import Usage, split_model
-from minions.ports.connection import ConnectorError
+from minions.ports.connection import ConnectionSpec, ConnectorError
 
 if TYPE_CHECKING:
     from minions.app import Office
@@ -95,15 +95,25 @@ class ProviderService:
         return registry.build(spec, self.office.connections.secret(spec), transport=self.transport)
 
     async def model_info(self, model: str | None) -> ModelInfo | None:
-        """What the connection says about the model; None for a model of another runtime."""
+        """What the connection and the model catalog say about the model; None for a model of another runtime."""
         if not self.is_provider(model):
             return None
         prefix, name = split_model(model)
         spec = await self.office.connections.get(prefix)
         if spec is None:
             return None
+        return self.effective_models(spec, [name])[name]
+
+    def effective_models(self, spec: ConnectionSpec, names: list[str] | None = None) -> dict[str, ModelInfo]:
+        """The facts in force of the connection's models (`names`, else every model it lists): R-1, what a person said
+        wins and the catalog fills the rest; a flag nobody knows reads as tools on, vision and reasoning off."""
         config = registry.validate(spec)
-        return config.models.get(name) or ModelInfo()
+        found = {}
+        for name in config.models if names is None else names:
+            said = config.models.get(name)
+            facts = {**self.office.model_catalog.model(config.catalog, name), **(said.model_dump(exclude_none=True) if said else {})}
+            found[name] = ModelInfo(**{"tools": True, "vision": False, "reasoning": False, **facts})
+        return found
 
     async def resolve(self, model: str) -> Provider:
         """The provider and model a turn of `model` calls. Raises ConnectorError when the connection is missing or off."""

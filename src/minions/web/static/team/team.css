@@ -38,6 +38,8 @@
   --sans: "Inter", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
   --sidebar-w: 268px;
   --side-w: 420px;
+  --head-h: 48px;  /* the brand and the tab strip */
+  --rail-w: 44px;  /* the side panel when hidden: a column of icons */
   color-scheme: dark;
 }
 
@@ -95,7 +97,8 @@ code, pre { font-family: var(--mono); font-size: var(--fs-sm); }
 
 /* ---- sidebar ---------------------------------------------------------------------------------- */
 #sidebar { background: var(--bg-2); border-right: 1px solid var(--line); display: flex; flex-direction: column; overflow: hidden; }
-.brand { display: flex; align-items: center; gap: var(--gap-2); padding: var(--gap-3) var(--gap-4); font-weight: 600; border-bottom: 1px solid var(--line); }
+/* the brand and the tab strip share one height, so their bottom lines meet */
+.brand { display: flex; align-items: center; gap: var(--gap-2); height: var(--head-h); flex: none; padding: 0 var(--gap-4); font-weight: 600; border-bottom: 1px solid var(--line); }
 .brand .logo { width: 26px; height: 26px; display: block; }
 .side-scroll { flex: 1; overflow-y: auto; padding: var(--gap-2) 0; }
 .restart-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-1); padding: var(--gap-2) var(--gap-4); border-bottom: 1px solid var(--line); font-size: var(--fs-xs); }
@@ -158,7 +161,7 @@ code, pre { font-family: var(--mono); font-size: var(--fs-sm); }
 
 /* ---- tabs ------------------------------------------------------------------------------------- */
 #workspace { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
-#tabs { display: flex; align-items: center; gap: var(--gap-2); padding: var(--gap-2) var(--gap-3); border-bottom: 1px solid var(--line); background: var(--bg-2); min-height: 44px; overflow: hidden; }
+#tabs { display: flex; align-items: center; gap: var(--gap-2); padding: 0 var(--gap-3); border-bottom: 1px solid var(--line); background: var(--bg-2); height: var(--head-h); flex: none; overflow: hidden; }
 .tabs-scroll { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--gap-1); overflow-x: auto; }
 .tab { display: flex; align-items: center; gap: var(--gap-2); padding: 4px 10px; border-radius: var(--radius); background: none; border: 1px solid transparent; color: var(--muted); max-width: 240px; flex-shrink: 0; }
 .tab .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -321,7 +324,13 @@ code, pre { font-family: var(--mono); font-size: var(--fs-sm); }
 
 /* ---- side panel ------------------------------------------------------------------------------- */
 .doc-tabs { display: flex; flex-wrap: wrap; gap: 2px; padding-bottom: var(--gap-2); margin-bottom: var(--gap-2); border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg); z-index: 1; }
-.side-tabs { display: flex; gap: 2px; padding: var(--gap-2); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.side-tabs { display: flex; align-items: center; gap: 2px; padding: var(--gap-2); border-bottom: 1px solid var(--line); flex: none; overflow-x: auto; }
+.side-tabs .toggle { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; }
+.side-tabs .side-hide { margin-left: auto; padding: 4px 6px; }
+#side.rail { width: var(--rail-w); }
+.side-rail { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: var(--gap-2) 0; }
+.side-rail .toggle { padding: 6px; display: grid; place-items: center; }
+.side-rail .toggle:hover, .side-tabs .toggle:hover { color: var(--text); background: var(--panel); }
 .side-body { flex: 1; min-height: 0; overflow: auto; padding: var(--gap-2) var(--gap-3); }
 .file { display: flex; gap: var(--gap-2); font-family: var(--mono); font-size: var(--fs-sm); padding: 2px 0; }
 .file .p { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -413,6 +422,10 @@ button:focus, a:focus, summary:focus { outline: none; }
 .model-pick .tag { margin-left: var(--gap-1); }
 .conn-group { margin-bottom: var(--gap-4); }
 .provider-models { margin: var(--gap-2) 0; }
+.model-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: var(--gap-2); }
+.model-card { margin: 0; }
+.model-card .b { white-space: pre-line; }
+.model-suggest { margin: var(--gap-1) 0; padding-left: var(--gap-3); }
 .composer textarea { resize: none; }
 .chip .x { background: none; border: 0; padding: 0 0 0 var(--gap-1); color: var(--faint); }
 .chip .x:hover { color: var(--danger); }

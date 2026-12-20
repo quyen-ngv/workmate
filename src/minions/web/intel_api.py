@@ -106,6 +106,11 @@ def register(app: FastAPI, office: Office) -> None:
         """Every adapter the office knows, connected or not, with its connections. No secret is ever in the answer."""
         return await office.connections.overview()
 
+    @app.get("/api/connections/local")
+    async def local_connections() -> list[dict[str, Any]]:
+        """LLM servers running on this machine that no connection uses yet (AO-101 AC-7); [] when none answers."""
+        return await office.local_models.suggestions()
+
     @app.post("/api/connections")
     async def save_connection(body: ConnectionBody) -> dict[str, Any]:
         spec = ConnectionSpec(id=body.id.strip(), use=body.use, scope=body.scope, config=body.config, enabled=body.enabled, write=body.write,

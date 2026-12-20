@@ -155,15 +155,19 @@ async def test_known_context_is_posted_and_in_the_prompt(office: Office, runtime
     await office.memory.add(ai, "Hoàn tiền: đơn VIP được 60 ngày (Lan xác nhận)", kind=MemoryKind.FACT, scope=MemoryScope.SHARED, created_by="Lan")
     ticket = await office.tickets.create("Hoàn tiền cho đơn VIP", description="Khách VIP muốn hoàn tiền")
     prompts: list[str] = []
+    system_prompts: list[str] = []
 
     async def look(ctx: TurnCtx) -> TurnResult:
-        prompts.append(ctx.spec.system_prompt)
+        prompts.append(ctx.spec.prompt)
+        system_prompts.append(ctx.spec.system_prompt)
         return TurnResult(status=TurnStatus.COMPLETED, session_id=f"s-{ctx.spec.run_id}")
 
     runtime.scripts.append(look)
     started = await office.stages.start(ticket.id, template="code", by="user")
     await office.scheduler.wait_idle(timeout=20)
+    # what the team knows goes in the first message of a fresh session, not in the cached system prompt (AO-35)
     assert "60 ngày" in prompts[0] and old.key in prompts[0]
+    assert "60 ngày" not in system_prompts[0]
     messages = await office.chat.messages(started.origin_conversation_id)
     known = [m.body for m in messages if m.body.startswith("📚")]
     assert known and "60 ngày" in known[0] and old.key in known[0]

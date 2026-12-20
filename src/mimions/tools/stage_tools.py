@@ -843,11 +843,13 @@ async def test_related(args: dict[str, Any], ctx: ToolCtx) -> str:
     if not full:
         raise ToolError("The project declares no test command in its profile: run the tests yourself.")
     main = project.main_branch if project else "main"
-    plan = await asyncio.to_thread(test_scope._plan, ctx.workspace, main, profile, full, command_list, "changed")
-    if plan.scope == "all" and not args.get("allow_all"):
-        return (f"No related test file found ({plan.note}). Run one test file yourself, or call again with "
-                "allow_all=true to run the whole suite (slow).")
+    # a file most tests name is skipped here: the whole suite still runs in the check repo:test (AO-60)
+    plan = await asyncio.to_thread(test_scope._plan, ctx.workspace, main, profile, full, command_list, "changed", True)
     timeout = float((profile.get("timeouts") or {}).get("test", 900)) if isinstance(profile.get("timeouts"), dict) else 900.0
+    if plan.scope == "all" and not args.get("allow_all"):
+        return (f"No related test file found ({plan.note}). The whole suite may take longer than the {timeout:.0f}s "
+                "command limit: run the one test file that covers your change yourself (or -k), and leave the whole "
+                "suite to the check repo:test of stage_complete. Call again with allow_all=true only if you must.")
     env = {**os.environ, **without_office_venv(), **ticket_env(ticket, project)}
     lines = [f"Scope: {plan.note}"]
     for argv in plan.commands:

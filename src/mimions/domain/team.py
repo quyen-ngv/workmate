@@ -13,6 +13,8 @@ from .stage import StageTemplate
 
 # The person running the office locally (web without a name, CLI). History shows them as "Owner".
 LOCAL_OWNER_ID = "user"
+# The office itself when it gives a direction (a merge sent back to the AI, AO-51); not a person.
+OFFICE_ID = "office"
 
 
 MCP_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")

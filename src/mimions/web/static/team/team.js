@@ -5,7 +5,7 @@ import { answeredText, cardList, inboxTickets, sideOrder, systemLine } from "./c
 import { icon } from "./icons.js";
 import { mountIde } from "./ide.js";
 import { ciLink, ciView } from "./ci.js";
-import { addUsage, lineText, nextWaiting, nowText, restartView, waitView, waitingOf } from "./live.js";
+import { addUsage, lineText, nextWaiting, nowText, quotaText, restartView, waitView, waitingOf } from "./live.js";
 import { globList, ruleFiles, withFiles, withPaths } from "./rules.js";
 import { priorityLabel, priorityOptions } from "./priority.js";
 import { reasonRows, ticketRows } from "./waits.js";
@@ -21,18 +21,18 @@ const ICON = icons({  // the icon of a timeline line, by its kind
 const STATUS_LABEL = {
   not_started: "chưa bắt đầu", queued: "đang xếp hàng", working: "đang làm", needs_you: "cần người", waiting_external: "chờ bên ngoài",
   paused: "tạm dừng", in_line: "xếp hàng", blocked: "bị chặn", failed: "lỗi", idle: "đang chờ", done: "xong", cancelled: "đã huỷ",
-  waiting_network: "chờ mạng",
+  waiting_network: "chờ mạng", waiting_quota: "chờ hạn mức AI",
 };
 // What a status dot means, on hover: waiting in line says its place (grey), never "bị chặn" (red).
 function dotTitle(t) {
   if (t.status === "in_line") return t.queue_position ? `xếp hàng #${t.queue_position}` : "xếp hàng";
   if (t.status === "working") return "đang chạy";
-  if (t.status === "waiting_network") return t.status_label || STATUS_LABEL.waiting_network;
+  if (t.status === "waiting_network" || t.status === "waiting_quota") return t.status_label || STATUS_LABEL[t.status];
   return STATUS_LABEL[t.status] || t.status || "";
 }
-// The office's own label says more than the status name: what the ticket waits for, or when it retries (AO-36).
+// The office's own label says more than the status name: what the ticket waits for, or when it retries (AO-36, AO-79).
 function labelSaysMore(t) {
-  return Boolean(t.waiting_for) || t.status === "waiting_network";
+  return Boolean(t.waiting_for) || t.status === "waiting_network" || t.status === "waiting_quota";
 }
 
 const state = {
@@ -386,6 +386,12 @@ function restartLine() {
     ${line.buttons.map((b) => `<button class="btn small" data-restart-cmd="${esc(b.cmd)}">${esc(b.label)}</button>`).join("")}</div>`;
 }
 
+// New ticket runs wait for the AI quota (AO-79): said once for the whole page, so a held office never looks stuck.
+function quotaLine() {
+  const text = quotaText(state.board.quota_hold);
+  return text ? `<div class="quota-line">${icon("clock")} ${esc(text)}</div>` : "";
+}
+
 function renderSidebar() {
   const { closed_count } = state.board;
   const needsYou = inboxTickets(state.board.tickets).length;  // the number "Cần tôi" lists (AO-52)
@@ -408,6 +414,7 @@ function renderSidebar() {
     <div class="brand"><img class="logo" src="/static/team/logo.svg" alt=""> Mimions
       ${needsYou ? `<span class="badge" title="Việc đang chờ bạn">${needsYou} cần bạn</span>` : ""}</div>
     ${restartLine()}
+    ${quotaLine()}
     <div class="side-scroll">
       <button class="space chat-home ${state.focus ? "" : "on"}" data-chat-home><span class="ico">${icon("chat-bubble-left-right")}</span><span class="name">Trò chuyện với ${esc(state.chat.ai?.name || "Mimions")}</span>${state.chat.pending.length ? `<span class="badge">${state.chat.pending.length}</span>` : ""}</button>
       <div class="side-title">Việc <button data-new title="Việc mới">${icon("plus")}</button></div>

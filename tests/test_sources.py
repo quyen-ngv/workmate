@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+import subprocess
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -16,7 +18,7 @@ from mimions.domain.org import Actor
 from mimions.domain.run import Run, RunKind, TurnResult, TurnStatus, Usage, WakeRequest, WakeSource
 from mimions.domain.sources import parse_refs
 from mimions.domain.stage import StageRun, default_templates
-from mimions.domain.work import Ticket
+from mimions.domain.work import ProjectAccess, Ticket
 from mimions.engine import prompt_pack
 from mimions.ports.connection import ConnectionSpec
 from mimions.tools.office_tools import ticket_create
@@ -200,6 +202,8 @@ async def test_ac13_old_ticket_sources_on_next_run(office: Office, runtime: Fake
     await office.db.execute("DELETE FROM ticket_sources WHERE ticket_id = ?", (ticket.id,))
     await office.db.execute("UPDATE tickets SET sources_at = NULL WHERE id = ?", (ticket.id,))  # as before the migration
     assert await office.db.fetchone("SELECT 1 FROM ticket_sources WHERE ticket_id = ?", (ticket.id,)) is None
+    (office.settings.workspaces_dir / ticket.key / "docs").mkdir(parents=True)  # a file that is not there is "missing" (AO-63)
+    (office.settings.workspaces_dir / ticket.key / "docs" / "old.md").write_text("# Old\n", encoding="utf-8")
 
     await office.scheduler.wait_idle(timeout=20)
     rows = await office.db.fetchall("SELECT ref FROM ticket_sources WHERE ticket_id = ?", (ticket.id,))
@@ -475,3 +479,65 @@ async def test_the_check_runs_in_every_stage_that_lists_it(office: Office) -> No
     srun = await office.stages.ensure_run(ticket)
     [result] = await office.stages.checks.run(ticket, stage, srun, workspace=None, run_id=None, only=["sources_read"])
     assert result.status == "failed" and "docs/x.md" in result.summary
+
+
+# ---- a path that is no file of the repo (AO-63) -----------------------------------------------------------------
+
+
+async def project_with_files(office: Office, folder: Path, files: list[str]) -> str:
+    """A project whose git repo tracks these files (added to the index, which is what git ls-files lists)."""
+    folder.mkdir()
+    subprocess.run(["git", "init", "-q", str(folder)], check=True)
+    for name in files:
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text("x = 1\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(folder), "add", "-A"], check=True)
+    project = await office.projects.create("mimions", path=str(folder), access=ProjectAccess.READ_ONLY)
+    return project.id
+
+
+async def test_ac1_a_function_name_that_looks_like_a_path_is_not_required(office: Office, tmp_path: Path) -> None:
+    project_id = await project_with_files(office, tmp_path / "repo", ["src/mimions/services/test_scope.py"])
+    ticket = await office.tickets.create("Chọn test", description="Sửa services/test_scope.select", project_id=project_id)
+
+    unread = await office.sources.unread_required(ticket)
+
+    assert unread == []
+    assert [(s["status"], s["label"], s["required"]) for s in await sources(office, ticket)] == [("missing", "không có trong repo", False)]
+
+
+async def test_ac2_a_path_that_ends_a_repo_file_is_still_required(office: Office, tmp_path: Path) -> None:
+    project_id = await project_with_files(office, tmp_path / "repo", ["src/mimions/services/checks.py"])
+    ticket = await office.tickets.create("Check", description="Xem services/checks.py", project_id=project_id)
+
+    unread = await office.sources.unread_required(ticket)
+
+    assert unread == ["services/checks.py"]
+
+
+async def test_ac2_a_file_source_already_read_stays_read_even_when_missing(office: Office, tmp_path: Path) -> None:
+    project_id = await project_with_files(office, tmp_path / "repo", ["README.md"])
+    ticket = await office.tickets.create("Đã đọc", description="Xem docs/old.md", project_id=project_id)
+    await tool_call(office, ticket.id, "Read", {"file_path": "/ws/docs/old.md"})
+
+    listed = await sources(office, ticket)
+
+    assert [(s["status"], s["required"]) for s in listed] == [("read", True)]
+
+
+async def test_ac3_without_project_a_file_in_the_workspace_is_required(office: Office) -> None:
+    ticket = await office.tickets.create("Không dự án", description="Theo docs/x.md và docs/none.md")
+    (office.settings.workspaces_dir / ticket.key / "docs").mkdir(parents=True)
+    (office.settings.workspaces_dir / ticket.key / "docs" / "x.md").write_text("# X\n", encoding="utf-8")
+
+    listed = await sources(office, ticket)
+
+    assert [(s["ref"], s["status"], s["required"]) for s in listed] == [("docs/x.md", "unread", True), ("docs/none.md", "missing", False)]
+
+
+async def test_ac3_without_project_or_workspace_a_file_source_stays_required(office: Office) -> None:
+    ticket = await office.tickets.create("Chưa có thư mục", description="Theo docs/x.md")
+
+    unread = await office.sources.unread_required(ticket)
+
+    assert unread == ["docs/x.md"]

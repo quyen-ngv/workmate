@@ -19,6 +19,7 @@ from mimions.domain.ids import utcnow
 from mimions.domain.sources import STATUS_LABEL, display, parse_refs
 from mimions.domain.stage import StageDef
 from mimions.domain.work import Comment, Ticket
+from mimions.services.skills import _git
 from mimions.store import Tx
 from mimions.tools.registry import tool_def
 
@@ -193,6 +194,10 @@ class SourceService:
             for r in await office.db.fetchall("SELECT id, jira_project_key AS k FROM teams WHERE jira_project_key IS NOT NULL AND jira_project_key <> ''")
         }
         hosts = await self._atlassian_hosts()
+        # a path the description names that is no file of the repo (`services/test_scope.select`, a function) cannot be read
+        lookup = any(r["kind"] == "file" and r["status"] == "unread" for r in rows)
+        tracked = await self._project_files(ticket) if lookup else None
+        roots = await self.roots(ticket) if lookup and tracked is None else []
         out = []
         for r in rows:
             kind, ref = r["kind"], r["ref"]
@@ -224,6 +229,8 @@ class SourceService:
                     item["link"] = ref
             elif kind == "file":
                 item["link"] = ref
+                if r["status"] == "unread" and _missing(ref, tracked, roots):
+                    item.update(required=False, status="missing")
             elif kind == "comment":
                 comment = await office.db.fetchone("SELECT author_id, body, created_at FROM comments WHERE id = ? AND ticket_id = ?", (int(ref.split(":", 1)[1]), ticket.id))
                 if comment is not None:
@@ -324,6 +331,20 @@ class SourceService:
                 dirs.append(Path(project.path))
         return [d.resolve() for d in dirs if d.is_dir()]
 
+    async def _project_files(self, ticket: Ticket) -> list[str] | None:
+        """The files tracked in the git repo of the ticket's project, None when it has no project repo. The project,
+        not the workspace: a file the AI creates in its turn does not become a source it still has to read."""
+        if not ticket.project_id:
+            return None
+        try:
+            project = await self.office.projects.get(ticket.project_id)
+        except OfficeError:
+            return None
+        if not project.path or not Path(project.path).is_dir():
+            return None
+        code, out = await _git(Path(project.path), "ls-files", "-z")
+        return [f for f in out.split("\0") if f] if code == 0 else None
+
     async def file_text(self, ticket: Ticket, path: str) -> dict[str, Any]:
         """The content of a file that is a source of the ticket, from its workspace or project only."""
         wanted = path.replace("\\", "/").strip()
@@ -398,6 +419,14 @@ def _exists(roots: list[Path], ref: str) -> bool:
         if target.is_relative_to(root) and target.is_file():
             return True
     return False
+
+
+def _missing(ref: str, tracked: list[str] | None, roots: list[Path]) -> bool:
+    """A file source that is no file of the project repo (or, without one, of the ticket's folders). With nowhere to
+    look it is not called missing: it stays a source to read."""
+    if tracked is not None:
+        return not any(_same_file(f, ref) for f in tracked)
+    return bool(roots) and not _exists(roots, ref)
 
 
 def _heading(roots: list[Path], ref: str) -> str:

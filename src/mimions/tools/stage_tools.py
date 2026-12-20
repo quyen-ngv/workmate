@@ -833,6 +833,7 @@ async def test_related(args: dict[str, Any], ctx: ToolCtx) -> str:
     fix is checked in seconds before stage_complete runs the office's checks."""
     import asyncio
     import os
+    import time
 
     from mimions.engine.workspace import ticket_env, without_office_venv
     from mimions.services import test_scope
@@ -857,10 +858,25 @@ async def test_related(args: dict[str, Any], ctx: ToolCtx) -> str:
                 "suite to the check repo:test of stage_complete. Call again with allow_all=true only if you must.")
     env = {**os.environ, **without_office_venv(), **ticket_env(ticket, project)}
     lines = [f"Scope: {plan.note}"]
-    for argv in plan.commands:
-        code, out, seconds = await run_argv(argv, ctx.workspace, timeout=timeout, env=env)
-        lines.append(f"$ {' '.join(argv)} → exit {code} in {seconds:.0f}s\n{out.strip()[-3000:]}")
-        if code != 0:
+    batches: list[tuple[list[str], list[list[str]]]] = [([], plan.commands)]
+    if plan.scope == "changed":
+        # by import, a few files per call, under one time cap: the AI's turn never waits on half the suite (AO-62)
+        chosen, dropped = await asyncio.to_thread(test_scope.related, ctx.workspace, main, plan)
+        size = test_scope.RELATED_BATCH
+        batches = [(chosen[i : i + size], test_scope.gate_commands(profile, full, chosen[i : i + size], command_list) or []) for i in range(0, len(chosen), size)]
+        lines.append(f"Run {len(chosen)} file(s), most related first, {size} per call, {test_scope.RELATED_BUDGET_S:.0f}s in all"
+                     + (f"; left out {len(dropped)} (over {test_scope.RELATED_LIMIT}): {', '.join(dropped)}" if dropped else ""))
+    deadline = time.monotonic() + test_scope.RELATED_BUDGET_S
+    for index, (_files, commands) in enumerate(batches):
+        for argv in commands:
+            limit = min(timeout, deadline - time.monotonic())
+            code, out, seconds = await run_argv(argv, ctx.workspace, timeout=max(limit, 0.1), env=env)
+            lines.append(f"$ {' '.join(argv)} → exit {code} in {seconds:.0f}s\n{out.strip()[-3000:]}")
+            if code != 0:
+                break
+        if time.monotonic() >= deadline:
+            rest = [file for files, _commands in batches[index + 1 :] for file in files]
+            lines.append(f"Time cap of {test_scope.RELATED_BUDGET_S:.0f}s reached; not run: {', '.join(rest) or 'none'}")
             break
     return "\n\n".join(lines)
 

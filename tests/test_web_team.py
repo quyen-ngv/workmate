@@ -81,7 +81,7 @@ def test_ac9_stage_api_returns_review_acs(office_client) -> None:
 
     c.portal.call(at_pr)
     assert c.get(f"/api/tickets/{task['key']}/stage").json()["review_acs"] == [
-        {"id": "AC-2", "title": "AC-2 [review]: Given README When đọc Then đủ.", "how": "đọc diff", "done": "| AC-2 | đã đọc diff |"}
+        {"id": "AC-2", "title": "Given README When đọc Then đủ.", "how": "đọc diff", "done": "| AC-2 | đã đọc diff |"}
     ]
 
 

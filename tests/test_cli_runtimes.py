@@ -325,6 +325,7 @@ async def test_ac16_kiro_through_the_router_runs_on_the_shared_runtime_as_before
     assert (result.usage.model, result.usage.credits, result.usage.unmeasured) == ("kiro:claude-sonnet-4.6", 0.42, False)
 
 
-def test_ac15_the_reserved_prefixes_are_the_five_clis() -> None:
-    assert sorted(RESERVED_PREFIXES) == ["codex", "gemini-cli", "kiro", "opencode", "qwen-code"]
+def test_ac15_the_reserved_prefixes_are_the_cli_profiles() -> None:
+    # AO-101 added copilot, goose, kimi-cli and mistral-vibe to the five of AO-70
+    assert sorted(RESERVED_PREFIXES) == ["codex", "copilot", "gemini-cli", "goose", "kimi-cli", "kiro", "mistral-vibe", "opencode", "qwen-code"]
     assert set(PROFILES) == RESERVED_PREFIXES

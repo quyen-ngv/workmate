@@ -1123,6 +1123,25 @@ def register_setup(app: FastAPI, office: Office) -> None:
         office.claude_login.clear_api_key()
         return {"ok": True, "configured": False}
 
+    @app.get("/api/setup/clis")
+    async def setup_clis(prefix: str | None = None) -> list[dict[str, Any]]:
+        """Each coding-agent CLI on this machine (AO-101 AC-9): installed, signed in, with its install and sign-in
+        commands; `prefix` checks one again (the card's "Kiểm tra")."""
+        import asyncio
+
+        from mimions.domain.cli_agents import PROFILES
+        from mimions.services.preflight import Preflight
+
+        if prefix is not None and prefix not in PROFILES:
+            raise HTTPException(404, f"Không có CLI '{prefix}'")
+        profiles = [PROFILES[prefix]] if prefix is not None else list(PROFILES.values())
+        preflight = office.preflight or Preflight(office)
+        states = await asyncio.gather(*(preflight.cli_state(p) for p in profiles))
+        return [
+            {"prefix": p.prefix, "name": p.name, "executable": p.executable, "install": p.install, "sign_in": p.sign_in, "gates_tools": p.gates_tools, "state": state}
+            for p, state in zip(profiles, states, strict=True)
+        ]
+
     @app.get("/api/model-catalog")
     async def model_catalog() -> dict[str, Any]:
         """Where the model catalog in use comes from (AO-101), with the ready-made providers and their suggested models."""

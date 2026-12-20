@@ -44,6 +44,11 @@ SIGN_IN = "sign_in"
 NO_CLI = "no_cli"  # the runtime's CLI is not installed on this machine (AO-70 BR-2)
 NETWORK = "network"
 WAITS_LIKE_SIGN_IN = frozenset({SIGN_IN, NO_CLI})
+# the states of a CLI's card on the Kết nối page (AO-101)
+CLI_NOT_INSTALLED = "not_installed"
+CLI_SIGNED_OUT = "signed_out"
+CLI_READY = "ready"
+CLI_UNCHECKED = "unchecked"
 
 RunCommand = Callable[[list[str], dict[str, str]], tuple[int, str]]
 
@@ -192,6 +197,16 @@ class Preflight:
             return None  # a CLI without `auth status` prints its help, not JSON
         logged_in = status.get("loggedIn") if isinstance(status, dict) else None
         return logged_in if isinstance(logged_in, bool) else None
+
+    async def cli_state(self, profile: CliProfile) -> str:
+        """What the Kết nối page shows of one CLI (AO-101 AC-9): "not_installed", "signed_out", "ready", or "unchecked"
+        when the CLI has no sign-in check (or the check could not run)."""
+        if self._cli(profile) is None:
+            return CLI_NOT_INSTALLED
+        signed_in = await self._signed_in(profile.name)
+        if signed_in is None:
+            return CLI_UNCHECKED
+        return CLI_READY if signed_in else CLI_SIGNED_OUT
 
     def _cli(self, profile: CliProfile) -> str | None:
         """Where the runtime's CLI is on this machine (Kiro: kiro_cli_path first), None when it is not installed."""

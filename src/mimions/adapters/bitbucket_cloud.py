@@ -328,5 +328,7 @@ class BitbucketCloud:
         if event in CI_EVENTS:
             status = payload.get("commit_status") or {}
             commit = str((status.get("commit") or {}).get("hash") or "")
-            return WebhookEvent(kind="ci", repo=repo, ref=str(status.get("refname") or ""), commit=commit, check=build_check(status), raw=payload)
+            return WebhookEvent(
+                kind="ci", repo=repo, ref=str(status.get("refname") or ""), commit=commit, check=build_check(status), check_key=str(status.get("key") or ""), raw=payload
+            )
         return WebhookEvent(kind="other", repo=repo, raw=payload)

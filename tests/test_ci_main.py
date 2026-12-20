@@ -43,8 +43,11 @@ async def shop(office: Office, *, ci_tickets: bool = True, main_branch: str = "m
     return await office.projects.configure(project.id, repo_url=f"https://git.test/{REPO}", main_branch=main_branch, ci_tickets=ci_tickets)
 
 
-async def deliver(office: Office, state: str, commit: str, *, ref: str = "main", check: str = CHECK) -> None:
-    event = {"kind": "ci", "repo": REPO, "ref": ref, "commit": commit, "check": {"name": check, "state": state, "description": "2 tests failed", "url": LOG_URL}}
+async def deliver(office: Office, state: str, commit: str, *, ref: str = "main", check: str = CHECK, check_key: str = "") -> None:
+    event = {
+        "kind": "ci", "repo": REPO, "ref": ref, "commit": commit, "check_key": check_key,
+        "check": {"name": check, "state": state, "description": "2 tests failed", "url": LOG_URL},
+    }  # fmt: skip
     await office.webhooks.receive("fake-code", {"X-Fake-Signature": "ok"}, json.dumps(event).encode())
     await office.webhooks.wait()
 
@@ -113,6 +116,26 @@ async def test_ao39_ac3_same_check_red_on_another_commit_comments_on_the_open_ti
     (ticket,) = await tickets_of(office, project)
     (comment,) = await ci_comments(office, ticket)
     assert ["lần thứ 2" in comment, "c2d3e4f5a6" in comment, LOG_URL in comment] == [True, True, True]
+
+
+async def test_ao39_ac3_build_with_a_new_number_and_the_same_key_comments_on_the_open_ticket(office: Office) -> None:
+    project = await shop(office)
+    await deliver(office, "failed", "c1a2b3c4d5", check="shop-ci #88", check_key="shop-ci")
+
+    await deliver(office, "failed", "c2d3e4f5a6", check="shop-ci #89", check_key="shop-ci")
+
+    (ticket,) = await tickets_of(office, project)
+    assert len(await ci_comments(office, ticket)) == 1
+
+
+async def test_ao39_ac5_rerun_with_a_new_build_number_and_the_same_key_marks_flaky(office: Office) -> None:
+    project = await shop(office)
+    await deliver(office, "failed", "c1a2b3c4d5", check="shop-ci #88", check_key="shop-ci")
+
+    await deliver(office, "passed", "c1a2b3c4d5", check="shop-ci #90", check_key="shop-ci")
+
+    (ticket,) = await tickets_of(office, project)
+    assert ticket.title.startswith("CI flaky:")
 
 
 async def test_ao39_ac4_ticket_done_then_red_again_creates_a_new_ticket(office: Office) -> None:

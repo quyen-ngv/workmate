@@ -331,6 +331,18 @@ def test_ao39_ac2_bitbucket_commit_status_event_carries_the_build_and_its_branch
     assert found.check == CiCheck(name="Jenkins #88", state="failed", description="2 tests failed", url="https://jenkins.test/88")
 
 
+def test_ao39_ac3_bitbucket_commit_status_event_keys_the_build_by_its_key() -> None:
+    found = bitbucket_status_event("FAILED")
+
+    assert found.check_key == "jenkins"
+
+
+def test_ao39_ac3_github_check_run_event_keys_the_check_by_its_name() -> None:
+    found = github_event("check_run", check_run_event("completed", "failure"))
+
+    assert found.check_key == ""
+
+
 @pytest.mark.parametrize(("state", "expected"), [("SUCCESSFUL", "passed"), ("INPROGRESS", "running"), ("FAILED", "failed")])
 def test_ao39_ac2_bitbucket_commit_status_event_state(state: str, expected: str) -> None:
     found = bitbucket_status_event(state)

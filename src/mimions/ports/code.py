@@ -72,6 +72,9 @@ class WebhookEvent(BaseModel):
     commit: str = ""
     pr_id: int | None = None
     check: CiCheck | None = None  # kind ci: the one check or build the event is about, when it says (AO-39)
+    # what stays the same across runs of that check when its name does not (a Bitbucket build named "shop-ci #88" has
+    # the key "shop-ci"); "" = the name
+    check_key: str = ""
     raw: dict[str, Any] = Field(default_factory=dict)
 
 

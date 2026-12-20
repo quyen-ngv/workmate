@@ -45,7 +45,7 @@ class _Delivery:
 
     @property
     def key(self) -> str:
-        return ci_main.key(self.host.spec.id, self.event.repo, self.check.name)
+        return ci_main.key(self.host.spec.id, self.event.repo, self.event.check_key or self.check.name)
 
 
 class MainCiTickets:

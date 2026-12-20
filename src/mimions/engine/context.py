@@ -149,6 +149,12 @@ def _memory_lines(memories: list[Memory]) -> list[str]:
     return [f"- #{m.id} [{m.kind.value}, {(m.updated_at or m.created_at)[:10]}] {m.content}" for m in memories]
 
 
+# Read on its own, "Wake: manual" made the actor think a person woke it and ask them what to do (AO-93).
+CONTINUATION_NOTE = (
+    "The office continues your previous turn because you set todo; no person woke you and nothing new arrived. "
+    "Go on with your own next step."
+)
+
 CONVENTION_FILES = ("AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "CONVENTIONS.md", "docs/CONVENTIONS.md", "docs/STANDARDS.md")
 
 
@@ -215,6 +221,8 @@ def ticket_prompt(
     for reason in wake.payload.get("reasons", []):
         if reason.get("retry") == "network":
             lines += ["", failures.resume_prompt(reason.get("command"))]
+        if reason.get("continuation"):
+            lines += ["", CONTINUATION_NOTE]
     lines += ["", "Continue the ticket workflow. End with ticket_set_status."]
     return "\n".join(lines)
 

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from mimions import proctree
 from mimions.core.http import node_ca_file
+from mimions.core.schedule import local_now
 from mimions.domain.cli_agents import KIRO, cli_model, profile_of
 from mimions.domain.errors import Conflict, OfficeError
 from mimions.domain.run import Run, RunKind, RunStatus, TurnResult, TurnStatus, Usage, WakeRequest, WakeSource
@@ -963,7 +964,7 @@ class Executor:
             await office.tickets.transition(
                 ticket.id, S.IN_REVIEW, by="office", run_id=run_id, comment="Lượt chạy kết thúc mà chưa chốt trạng thái; bạn xem giúp."
             )
-        elif current.status == S.TODO and run_id not in office.stages.finished_runs:
+        elif current.status == S.TODO and run_id not in office.stages.finished_runs and not _scheduled(current):
             await self._continue_later(actor_id, ticket.id, run_id)
         office.stages.finished_runs.discard(run_id)
         return RunStatus.SUCCEEDED, None
@@ -990,7 +991,7 @@ class Executor:
             return
         not_before = (datetime.now(UTC) + timedelta(seconds=20)).isoformat(timespec="seconds")
         await self.office.wakes.enqueue(
-            actor_id, WakeSource.MANUAL, ticket_id=ticket_id, payload={"continuation": streak + 1}, not_before=not_before
+            actor_id, WakeSource.CONTINUATION, ticket_id=ticket_id, payload={"continuation": streak + 1}, not_before=not_before
         )
 
     async def _fallback(self, ticket: Ticket, run_id: str, note: str, to: TicketStatus = S.TODO) -> None:
@@ -1098,6 +1099,11 @@ def _price_cli_turn(result: TurnResult, model: str) -> None:
         return
     result.cost_usd = pricing.estimate(result.usage.model_copy(update={"model": cli_model(result.usage.model)}))
     result.usage.cost_estimated = True
+
+
+def _scheduled(ticket: Ticket) -> bool:
+    """A ticket with no workflow waits for its date (AO-92 "Đang hẹn"); with a workflow the date is a deadline."""
+    return ticket.stage is None and ticket.due_at is not None and ticket.due_at > local_now().date().isoformat()
 
 
 def _tokens(usage: Usage) -> int:

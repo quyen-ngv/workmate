@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 import mimions
 from mimions.domain.errors import OfficeError
 from mimions.domain.ids import utcnow
+from mimions.domain.team import OFFICE_ID
 from mimions.domain.work import InteractionKind, Project, ProjectAccess, Ticket, TicketStatus
 from mimions.services.checks import command_list
 
@@ -241,10 +242,11 @@ class SelfImproveService:
             elif row["action"] == "ticket:force_status":
                 forced.append(f"- {key}: {detail.get('from')} → {detail.get('to')} — {cut(detail.get('reason'))}")
         steers, reopened = [], []
+        # a direction the office gave itself (a merge sent back, AO-51) is no correction by a person
         for row in await db.fetchall(
-            f"SELECT ticket_id, author_kind, body FROM comments WHERE created_at >= ? AND {own} AND (author_kind = 'steer' OR body LIKE '↩️ Quay lại giai đoạn%') "
-            "ORDER BY id DESC LIMIT 100",
-            (since,),
+            f"SELECT ticket_id, author_kind, body FROM comments WHERE created_at >= ? AND {own} "
+            "AND ((author_kind = 'steer' AND author_id IS NOT ?) OR body LIKE '↩️ Quay lại giai đoạn%') ORDER BY id DESC LIMIT 100",
+            (since, OFFICE_ID),
         ):
             line = f"- {keys.get(row['ticket_id'], '?')}: {cut(row['body'], 300)}"
             (steers if row["author_kind"] == "steer" else reopened).append(line)

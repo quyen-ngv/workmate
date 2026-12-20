@@ -206,7 +206,11 @@ class ConnectionService:
         for row in rows:
             spec = self._spec(row)
             health = json.loads(row["health_json"]) if row["health_json"] else Health(state="ok" if self.secret(spec) or not spec.secret_ref else "unconfigured").model_dump()
-            by_use.setdefault(spec.use, []).append({**spec.model_dump(), "health": health})
+            view = {**spec.model_dump(), "health": health}
+            if spec.use == PROVIDER_USE:
+                with contextlib.suppress(ConnectorError):  # a config that no longer validates shows as it is
+                    view["models_effective"] = {name: info.model_dump() for name, info in self.office.providers.effective_models(spec).items()}
+            by_use.setdefault(spec.use, []).append(view)
         out = []
         for name in registry.names():
             try:

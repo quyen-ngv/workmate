@@ -95,7 +95,45 @@ QWEN_CODE = CliProfile(
     model_args=("--model", "{model}"),
 )
 
-PROFILES: dict[str, CliProfile] = {p.prefix: p for p in (KIRO, CODEX, GEMINI_CLI, OPENCODE, QWEN_CODE)}
+# AO-101 (agentclientprotocol.com/overview/agents and each CLI's docs, 20/12/2026); none of them run on this machine yet
+COPILOT = CliProfile(
+    prefix="copilot",
+    name="Copilot CLI",
+    executable="copilot",
+    acp_args=("--acp", "--stdio"),
+    install="npm install -g @github/copilot",
+    sign_in="copilot rồi gõ /login",
+    api="https://api.githubcopilot.com",
+    model_args=("--model", "{model}"),
+)
+GOOSE = CliProfile(
+    prefix="goose",
+    name="Goose",
+    executable="goose",
+    acp_args=("acp",),
+    install="curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash",
+    sign_in="goose configure",
+    # goose runs tools without asking unless told to: in approve mode every tool asks, so the office's gate decides
+    env=(("GOOSE_MODE", "approve"),),
+)
+KIMI_CLI = CliProfile(
+    prefix="kimi-cli",
+    name="Kimi CLI",
+    executable="kimi",
+    acp_args=("acp",),
+    install="uv tool install kimi-cli",
+    sign_in="kimi rồi gõ /login",
+)
+MISTRAL_VIBE = CliProfile(
+    prefix="mistral-vibe",
+    name="Mistral Vibe",
+    executable="vibe-acp",
+    acp_args=(),
+    install="uv tool install mistral-vibe",
+    sign_in="vibe --setup",
+)
+
+PROFILES: dict[str, CliProfile] = {p.prefix: p for p in (KIRO, CODEX, GEMINI_CLI, OPENCODE, QWEN_CODE, COPILOT, GOOSE, KIMI_CLI, MISTRAL_VIBE)}
 RESERVED_PREFIXES = frozenset(PROFILES)
 
 

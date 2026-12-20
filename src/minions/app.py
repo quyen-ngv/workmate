@@ -65,11 +65,13 @@ from minions.services.jira import JiraMirror
 from minions.services.knowledge import KnowledgeService
 from minions.services.learning import LearnService
 from minions.services.links import LinkService
+from minions.services.local_models import LocalModels
 from minions.services.logs import LogService
 from minions.services.mcp_servers import McpServerService
 from minions.services.mcp_tokens import McpTokenService
 from minions.services.memory import MemoryService
 from minions.services.merges import MergeService
+from minions.services.model_catalog import ModelCatalog
 from minions.services.network_wait import NetworkWaitService
 from minions.services.notices import ChatNotifier
 from minions.services.org import OrgService
@@ -110,6 +112,7 @@ class Office:
         self._log_filter = RedactFilter(self.redact)
         self.claude_login = ClaudeLogin(settings.data_dir, self.redact)  # the office's own Claude sign-in (AO-98)
         self.claude_login.token()  # registered with the redactor before any log line could hold it
+        self.claude_login.api_key()
         self.audit = AuditLog(self.db, self.redact)
         self.policy = PolicyEngine(
             protected_dirs=[
@@ -166,6 +169,8 @@ class Office:
         adapter_http.set_tls(core_http.ssl_context)  # adapters verify TLS with what the office trusts
         self.connections = ConnectionService(self)  # accounts on outside systems (Jira, Confluence, Bitbucket, GitHub…)
         self.providers = ProviderService(self)  # model providers over the OpenAI API: "<connection id>:<model>" (AO-69)
+        self.model_catalog = ModelCatalog(settings.data_dir)  # the models' prices and context from models.dev (AO-101)
+        self.local_models = LocalModels(self)  # LLM servers on this machine, offered as a connection (AO-101)
         self.codeintel = CodeIntelService(self)  # the code index, the code graph and the service map
         self.webhooks = WebhookService(self)  # events pushed by code hosts (POST /hooks/<connection>)
         self.ci_main = MainCiTickets(self)  # red CI on a project's main branch becomes a quick ticket (AO-39)

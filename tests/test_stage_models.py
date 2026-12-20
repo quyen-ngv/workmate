@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from minions.app import Office
 from minions.config import Settings
 from minions.domain.work import Ticket
+from minions.services.models import reviewer_model
 from minions.web.server import create_app
 
 from .fakes import FakeRuntime
@@ -103,6 +104,51 @@ async def test_ao77_ac7_ticket_stage_choice_wins_over_its_ticket_choice(office: 
     model = await stage_model(office, "close", {"model": HAIKU, "stages": {"close": {"model": OPUS}}})
 
     assert model == OPUS  # TC-16
+
+
+# ---- AO-101: a stage model that is not Claude always counts (R-3) --------------------------------------------------
+
+
+async def test_ao101_ac12_stage_set_to_a_provider_model_runs_on_it_over_an_office_on_a_provider(office: Office) -> None:
+    office.settings.ai_model = "openrouter:x"
+    office.settings.stage_models = {**office.settings.stage_models, "close": "deepseek:y"}
+
+    model = await stage_model(office, "close")
+
+    assert model == "deepseek:y"  # TC-33
+
+
+async def test_ao101_ac13_stage_left_on_sonnet_follows_an_office_on_a_provider(office: Office) -> None:
+    office.settings.ai_model = "openrouter:x"
+
+    model = await stage_model(office, "close")
+
+    assert model == "openrouter:x"  # TC-34
+
+
+@pytest.mark.parametrize(
+    ("stage", "following", "expected"),
+    [
+        (SONNET, OPUS, SONNET),
+        (SONNET, "openrouter:x", "openrouter:x"),
+        ("codex", OPUS, "codex"),
+        ("codex", "openrouter:x", "codex"),
+        ("deepseek:y", OPUS, "deepseek:y"),
+        ("deepseek:y", "openrouter:x", "deepseek:y"),
+        ("", OPUS, OPUS),
+        ("", "openrouter:x", "openrouter:x"),
+    ],
+)
+def test_ao101_ac12_reviewer_model_by_kind_of_stage_model_and_following_level(stage: str, following: str, expected: str) -> None:
+    model = reviewer_model(None, {"reviewer": stage}, [following])
+
+    assert model == expected  # TC-35
+
+
+async def test_ao101_ac13_nothing_configured_keeps_every_stage_as_before(office: Office) -> None:
+    models = [await stage_model(office, stage) for stage in ("understand", "plan", "build", "pr", "close")]
+
+    assert models == [OPUS, OPUS, OPUS, SONNET, SONNET]  # TC-36
 
 
 # ---- AC-9: Settings › AI › Model theo stage ------------------------------------------------------------------------

@@ -764,6 +764,10 @@ class ClaudeTokenBody(BaseModel):
     token: str
 
 
+class ClaudeApiKeyBody(BaseModel):
+    api_key: str
+
+
 class PermissionsBody(BaseModel):
     mode: str | None = None
     allow_rules: list[str] | None = None
@@ -994,6 +998,7 @@ def register_setup(app: FastAPI, office: Office) -> None:
                 },
                 # only whether a token is saved: its value never leaves <data>/secrets (AO-98 R-1)
                 "claude_token": {"configured": office.claude_login.token() is not None},
+                "claude_api_key": {"configured": office.claude_login.api_key() is not None},  # AO-101 R-4: same as the token
             },
             "integrations": integrations,
         }
@@ -1103,6 +1108,57 @@ def register_setup(app: FastAPI, office: Office) -> None:
         """Back to the machine owner's own Claude sign-in from the next run."""
         office.claude_login.clear()
         return {"ok": True, "configured": False}
+
+    @app.post("/api/setup/claude-api-key")
+    async def setup_claude_api_key(body: ClaudeApiKeyBody) -> dict[str, Any]:
+        """The office signs the Claude CLI in with this Anthropic API key from the next run; it wins over a token (AO-101)."""
+        if not body.api_key.strip():
+            raise HTTPException(422, "Dán API key Anthropic (sk-ant-api…)")
+        office.claude_login.save_api_key(body.api_key)
+        return {"ok": True, "configured": True}
+
+    @app.post("/api/setup/claude-api-key/off")
+    async def setup_claude_api_key_off() -> dict[str, Any]:
+        """Back to the token, or the machine owner's own Claude sign-in, from the next run."""
+        office.claude_login.clear_api_key()
+        return {"ok": True, "configured": False}
+
+    @app.get("/api/setup/clis")
+    async def setup_clis(prefix: str | None = None) -> list[dict[str, Any]]:
+        """Each coding-agent CLI on this machine (AO-101 AC-9): installed, signed in, with its install and sign-in
+        commands; `prefix` checks one again (the card's "Kiểm tra")."""
+        import asyncio
+
+        from minions.domain.cli_agents import PROFILES
+        from minions.services.preflight import Preflight
+
+        if prefix is not None and prefix not in PROFILES:
+            raise HTTPException(404, f"Không có CLI '{prefix}'")
+        profiles = [PROFILES[prefix]] if prefix is not None else list(PROFILES.values())
+        preflight = office.preflight or Preflight(office)
+        states = await asyncio.gather(*(preflight.cli_state(p) for p in profiles))
+        return [
+            {"prefix": p.prefix, "name": p.name, "executable": p.executable, "install": p.install, "sign_in": p.sign_in, "gates_tools": p.gates_tools, "state": state}
+            for p, state in zip(profiles, states, strict=True)
+        ]
+
+    @app.get("/api/model-catalog")
+    async def model_catalog() -> dict[str, Any]:
+        """Where the model catalog in use comes from (AO-101), with the ready-made providers and their suggested models."""
+        return {**office.model_catalog.summary(), "templates": office.model_catalog.templates()}
+
+    @app.post("/api/model-catalog/update")
+    async def model_catalog_update() -> dict[str, Any]:
+        """Download the catalog from models.dev now: the only time the office calls it (AO-101 CD-1)."""
+        from minions.services.model_catalog import CatalogUpdateError
+
+        try:
+            summary = await office.model_catalog.update()
+        except CatalogUpdateError as exc:
+            raise HTTPException(502, f"Không cập nhật được danh mục: {exc}. Danh mục đang dùng được giữ nguyên.") from exc
+        await office.audit.record("model_catalog:update", "updated", detail={"providers": summary["providers"], "models": summary["models"]})
+        office.bus.publish("connections.changed", id="model-catalog")
+        return summary
 
     @app.post("/api/projects/{project_id}/permissions")
     async def project_permissions(project_id: str, body: PermissionsBody) -> dict[str, Any]:

@@ -422,6 +422,10 @@ button:focus, a:focus, summary:focus { outline: none; }
 .model-pick .tag { margin-left: var(--gap-1); }
 .conn-group { margin-bottom: var(--gap-4); }
 .provider-models { margin: var(--gap-2) 0; }
+.model-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: var(--gap-2); }
+.model-card { margin: 0; }
+.model-card .b { white-space: pre-line; }
+.model-suggest { margin: var(--gap-1) 0; padding-left: var(--gap-3); }
 .composer textarea { resize: none; }
 .chip .x { background: none; border: 0; padding: 0 0 0 var(--gap-1); color: var(--faint); }
 .chip .x:hover { color: var(--danger); }

@@ -40,7 +40,8 @@ test("AC-2 with only Claude and Kiro there are two groups and a model without a 
 test("AC-1 a provider's model is offered as '<connection id>:<model>'", () => {
   const html = catalogOptions(modelCatalog({}, adapters(provider("openrouter"))), "openrouter:deepseek/deepseek-chat", "Theo Cài đặt › AI");
 
-  assert.match(html, /<option value="openrouter:deepseek\/deepseek-chat" selected >openrouter · deepseek\/deepseek-chat<\/option>/);
+  // AO-101 AC-15 added the price per 1M to the line
+  assert.match(html, /<option value="openrouter:deepseek\/deepseek-chat" selected >openrouter · deepseek\/deepseek-chat · \$0\.27 \/ \$1\.1 mỗi 1M<\/option>/);
 });
 
 test("AC-3 'deep' leaves only the model whose id holds it", () => {
@@ -76,7 +77,36 @@ test("AC-4 a provider without a key is dimmed, says 'thiếu key', cannot be pic
 test("AC-4 the <select> keeps a model of a provider without a key out of reach", () => {
   const html = catalogOptions(modelCatalog({}, adapters(provider("openrouter", { secret_ref: null }))), "", "");
 
-  assert.match(html, /<option value="openrouter:deepseek\/deepseek-chat"  disabled>openrouter · deepseek\/deepseek-chat \(thiếu key\)<\/option>/);
+  assert.match(html, /<option value="openrouter:deepseek\/deepseek-chat"  disabled>openrouter · deepseek\/deepseek-chat · \$0\.27 \/ \$1\.1 mỗi 1M \(thiếu key\)<\/option>/);
+});
+
+// ---- AO-101 AC-15: price per 1M and a warning for a model without tool calling ---------------------------------------
+
+const NO_TOOL_MODEL = { "deepseek-reasoner": { input_price: 0.55, output_price: 2.19, tools: false } };
+
+test("AO-101 AC-15 a priced model without tool calling shows its price and the warning in the <select>", () => {
+  const html = catalogOptions(modelCatalog({}, adapters(provider("deepseek", { config: { base_url: "https://api.deepseek.com", models: NO_TOOL_MODEL } }))), "", "");
+
+  assert.match(html, />deepseek · deepseek-reasoner · \$0\.55 \/ \$2\.19 mỗi 1M · không có tool calling<\/option>/);  // TC-39
+});
+
+test("AO-101 AC-15 a model without tool calling carries the warning in the picker's list", () => {
+  const groups = modelCatalog({}, adapters(provider("deepseek", { config: { base_url: "https://api.deepseek.com", models: NO_TOOL_MODEL } })));
+
+  assert.match(catalogList(groups.slice(2), ""), /<span class="chip warn">không có tool calling<\/span>/);  // TC-39
+});
+
+test("AO-101 AC-15 a model with tool calling and no price reads 'giá —' without a warning", () => {
+  const groups = modelCatalog({}, adapters(provider("lan", { config: { base_url: "https://llm.lan.example/v1", models: { "qwen3-coder": { tools: true } } } })));
+  const html = catalogList(groups.slice(2), "");
+
+  assert.deepEqual([html.includes("giá —"), html.includes("không có tool calling")], [true, false]);  // TC-40
+});
+
+test("AO-101 AC-15 the facts in force come from models_effective when the connection has them", () => {
+  const connection = provider("openrouter", { models_effective: { "deepseek/deepseek-chat": { ...DEEPSEEK, input_price: 0.3, output_price: 1.2 } } });
+
+  assert.match(catalogOptions(modelCatalog({}, adapters(connection)), "", ""), /deepseek\/deepseek-chat · \$0\.3 \/ \$1\.2 mỗi 1M</);  // TC-39
 });
 
 for (const [name, connection, state] of [

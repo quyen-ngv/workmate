@@ -30,6 +30,14 @@ PROVIDERS = [
     provider("ollama", {"qwen2.5-coder:32b": {"input_price": 0, "output_price": 0, "context_window": 32768}}, key=False, base_url="http://localhost:11434/v1"),
     provider("mistral", {"mistral-large": {"input_price": 2, "output_price": 6}}, key=False, base_url="https://api.mistral.ai/v1"),
 ]
+TEMPLATES = [
+    {"id": "deepseek", "name": "DeepSeek", "base_url": "https://api.deepseek.com", "catalog": "deepseek", "key_url": "https://platform.deepseek.com/api_keys", "auth_header": "bearer",
+     "note": "", "models": {"deepseek-v4-pro": {"input_price": 0.55, "output_price": 2.19, "context_window": 128000, "tools": True}, "deepseek-flash": {}}},
+]
+CLIS = [
+    {"prefix": "kiro", "name": "Kiro", "executable": "kiro-cli", "install": "curl -fsSL https://cli.kiro.dev/install | bash", "sign_in": "kiro-cli login", "gates_tools": True, "state": "ready"},
+    {"prefix": "goose", "name": "Goose", "executable": "goose", "install": "pipx install goose", "sign_in": "goose configure", "gates_tools": True, "state": "not_installed"},
+]
 
 
 class FakeOffice:
@@ -58,6 +66,10 @@ class FakeOffice:
                                  {"name": "openai_compatible", "title": "Nhà cung cấp model", "capabilities": [],
                                   "config_schema": {"properties": {"base_url": {"type": "string"}}, "required": ["base_url"]},
                                   "secret_fields": ["api_key"], "optional_secret_fields": ["api_key"], "connections": PROVIDERS}],
+            # AO-101: the cards of Kết nối › Model AI
+            "/api/model-catalog": {"source": "https://models.dev/api.json", "updated": None, "providers": 16, "models": 1036, "templates": TEMPLATES},
+            "/api/connections/local": [],
+            "/api/setup/clis": CLIS,
             "/api/team": {"teams": [{"id": "t1", "name": "Team", "settings": {"model": None}}], "templates": ["code"], "template_titles": {}},
             "/api/self-improve": {"enabled": False, "problems": [], "tickets": [], "config": {}},
             "/api/metrics": {"tickets": 0, "closed": 0, "done": 0, "cancelled": 0, "open": 0, "merged": 0, "reopened": 0, "per_ticket": {}, "stages": [], "checks": [], "waits": {}},

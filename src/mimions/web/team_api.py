@@ -311,6 +311,7 @@ def register(app: FastAPI, office: Office) -> None:
         if not title:
             raise HTTPException(422, "Cần tiêu đề")
         chosen = clean_choice(body.model, body.effort)  # before the ticket exists: a wrong effort creates nothing
+        await office.providers.check_tools(chosen.get("model"))  # nor a model without tool calling (AO-69 Q5)
         by = await acting_user(request, office)
         ticket = await office.tickets.create(
             title[:200], description=body.description or title, project_id=body.project_id or office.chat.default_project_id, created_by=by,
@@ -1182,7 +1183,9 @@ def register_setup(app: FastAPI, office: Office) -> None:
         """The model and effort of this ticket or of one of its stages, over Settings › AI; from the next run on."""
         before = await office.tickets.get(key)
         stages = [s.id for s in (await office.stages.template_of(before)).stages] if before.stage_template else []
-        chosen = with_choice(ticket_models(before.models_json), body.stage or None, clean_choice(body.model, body.effort), stages)
+        choice = clean_choice(body.model, body.effort)
+        await office.providers.check_tools(choice.get("model"))  # a model without tool calling cannot work a stage (AO-69 Q5)
+        chosen = with_choice(ticket_models(before.models_json), body.stage or None, choice, stages)
         ticket = await office.tickets.set_models(key, chosen)
         await office.audit.record("ticket:models", "changed", target=ticket.key, detail={"from": ticket_models(before.models_json), "to": chosen})
         return ticket.model_dump()

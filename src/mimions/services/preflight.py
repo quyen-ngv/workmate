@@ -30,6 +30,7 @@ from mimions.domain import runtime_api
 from mimions.domain.errors import OfficeError
 from mimions.domain.run import WakeRequest
 from mimions.domain.work import Ticket, TicketStatus
+from mimions.ports.connection import ConnectorError
 from mimions.services import doctor
 
 if TYPE_CHECKING:
@@ -101,7 +102,13 @@ class Preflight:
         now = datetime.now(UTC).replace(microsecond=0)
         next_check = now + timedelta(seconds=office.settings.network_probe_s)
         runtime = readiness.runtime
-        if readiness.problem == SIGN_IN:
+        if readiness.problem == SIGN_IN and office.providers.api_url(runtime) is not None:
+            body = {"runtime": runtime, "since": now.isoformat()}
+            note = (
+                f"🔑 Chưa khởi lượt chạy: nhà cung cấp model của kết nối `{runtime}` từ chối API key ({readiness.detail}). Sửa API key "
+                f"của kết nối `{runtime}` ở Cài đặt › Kết nối; office kiểm lại mỗi {int(office.settings.network_probe_s)} giây và tự chạy tiếp khi được nhận."
+            )
+        elif readiness.problem == SIGN_IN:
             body = {"runtime": runtime, "since": now.isoformat()}
             note = (
                 f"🔑 Chưa khởi lượt chạy: {runtime} trên máy chạy office chưa đăng nhập. Mở terminal trên máy đó, chạy "
@@ -120,6 +127,9 @@ class Preflight:
         await office.tickets.add_comment(ticket.id, note, author_kind="system", author_id=None)
 
     async def _check(self, runtime: str) -> Readiness:
+        provider_api = self.office.providers.api_url(runtime)
+        if provider_api is not None:
+            return await self._provider_check(runtime, provider_api)
         if await self._signed_in(runtime) is False:
             return Readiness(runtime, SIGN_IN, detail="not signed in")
         api = runtime_api.api_url(runtime, self.office.settings.network_probe_urls, os.environ)
@@ -127,6 +137,19 @@ class Preflight:
         if state != "ok":
             return Readiness(runtime, NETWORK, api, detail)
         return Readiness(runtime, api=api, detail=detail)
+
+    async def _provider_check(self, runtime: str, api: str) -> Readiness:
+        """A model provider (AO-69): GET /models with the connection's key. A refused key waits like a sign-in, a road
+        that is down or a 5xx like the network; anything else lets the run start and say what is wrong."""
+        try:
+            await self.office.providers.list_models(runtime)
+        except ConnectorError as exc:
+            if exc.kind in ("auth", "forbidden"):
+                return Readiness(runtime, SIGN_IN, api, str(exc))
+            if exc.kind == "network":
+                return Readiness(runtime, NETWORK, api, str(exc))
+            return Readiness(runtime, api=api, detail=str(exc))
+        return Readiness(runtime, api=api)
 
     async def _signed_in(self, runtime: str) -> bool | None:
         """True / False, or None when this machine cannot tell (no CLI, an older CLI, the check failed): the run starts."""

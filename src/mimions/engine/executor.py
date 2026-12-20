@@ -110,12 +110,13 @@ class Executor:
             team = await office.teams.get_team(ticket.team_id) if stage_run is not None and ticket.team_id else None
             model, effort = await self.ticket_model(ticket, actor, position)
             await office.runs.set_model(run_id, model)
+            await self._check_tools(model)
             session_key = ticket_session_key(actor.id, ticket.id)
             if stage_run is not None:
                 # One session per stage attempt: a new stage (or a retry) starts fresh from the dossier.
                 session_key += f":{stage_run.stage}:{stage_run.attempt}"
                 await office.db.execute("UPDATE runs SET stage_run_id = ? WHERE id = ?", (stage_run.id, run_id))
-            session_key += _runtime_suffix(model)
+            session_key += self._runtime_suffix(model)
             resume = await office.runs.get_session(session_key, str(ws.path))
             changes = await office.tickets.changes_after(ticket.id, 0)
             gate = OfficeGate(
@@ -251,7 +252,9 @@ class Executor:
             session_id = result.session_id
             fresh = False
             if stage_run is not None and result.context_tokens:
-                fresh = await self._context_fill(ticket, run_id, result.context_tokens)
+                info = await office.providers.model_info(model)
+                window = result.context_window or (info.context_window if info is not None else None) or office.settings.context_window
+                fresh = await self._context_fill(ticket, run_id, result.context_tokens, window)
             if fresh:
                 await office.db.execute("DELETE FROM sessions WHERE key = ?", (session_key,))
             elif session_id and run_id not in office.stages.finished_runs:
@@ -261,7 +264,7 @@ class Executor:
                 usage, cost = _with_live(usage, cost, await office.runs.take_live(run_id))
                 await office.stages.add_usage(stage_run.id, usage, cost, session_id)
                 counted = True
-            status, error = await self._settle(result, ticket, run_id, actor.id, gate, runtime_name(model))
+            status, error = await self._settle(result, ticket, run_id, actor.id, gate, office.providers.runtime_name(model))
             if status == RunStatus.FAILED and result.status == TurnStatus.ERROR:
                 error_kind = result.failure_kind
         except OfficeError as exc:
@@ -327,6 +330,19 @@ class Executor:
         levels = [team.settings.model if team else None, office.settings.ai_model, actor.model, position.model]
         return pick_model(chosen, ticket.stage, [*levels, office.settings.default_model]), pick_effort(chosen, ticket.stage, effort)
 
+    def _runtime_suffix(self, model: str) -> str:
+        """Sessions of each runtime live apart (Kiro, each model provider): one is never resumed on another."""
+        if self.office.providers.is_provider(model):
+            return f":{self.office.providers.runtime_name(model)}"
+        return ":kiro" if is_kiro(model) else ""
+
+    async def _check_tools(self, model: str) -> None:
+        """A provider's model declared without tool calling cannot work: the run fails before any request (AO-69 Q5)."""
+        try:
+            await self.office.providers.check_tools(model)
+        except ValueError as exc:
+            raise OfficeError(str(exc)) from exc
+
     async def _offered(self, tools: list[ToolDef], ticket: Ticket | None) -> list[ToolDef]:
         """The tools a run gets: one that needs an outside system (`ToolDef.needs`) is left out unless every capability
         it needs is there for the ticket, through a connection of its scope (project → team → office). Fewer tokens, and no call that could only fail."""
@@ -358,13 +374,15 @@ class Executor:
                     dirs.append(path.resolve())
         return dirs
 
-    async def _context_fill(self, ticket: Any, run_id: str, tokens: int) -> bool:
-        """Record how full the stage session's context is (AO-35). True: past the limit, the next turn starts a fresh
-        session from the dossier instead of resuming one the CLI would have to compact."""
+    async def _context_fill(self, ticket: Any, run_id: str, tokens: int, window: int) -> bool:
+        """Record how full the stage session's context of `window` tokens is (AO-35). True: past the percent or the token
+        cap (AO-76 BR-1), the next turn starts a fresh session from the dossier instead of resuming one the CLI would
+        have to compact, and that every later turn pays to read again."""
         office = self.office
-        pct = round(100 * tokens / max(office.settings.context_window, 1), 1)
-        fresh = pct >= office.settings.context_fresh_pct
-        title = f"Context {pct:g}% ({tokens // 1000}k/{office.settings.context_window // 1000}k token)" + (
+        pct = round(100 * tokens / max(window, 1), 1)
+        cap = office.settings.context_fresh_tokens
+        fresh = pct >= office.settings.context_fresh_pct or (cap > 0 and tokens >= cap)
+        title = f"Context {pct:g}% ({tokens // 1000}k/{window // 1000}k token)" + (
             ": lượt sau mở phiên mới từ dossier" if fresh else ""
         )
         await office.runs.event(run_id, "context", {"title": title, "tokens": tokens, "pct": pct, "fresh": fresh})
@@ -517,7 +535,13 @@ class Executor:
                 cwd = office.settings.workspaces_dir / f"chat-{conv.id}"
                 cwd.mkdir(parents=True, exist_ok=True)
             model = _model_for(office, actor, position)
-            session_key = f"{actor.id}:c{conv.id}" + _runtime_suffix(model)
+            try:
+                await office.providers.check_tools(model)
+            except ValueError as exc:
+                error = str(exc)
+                await office.chat.post_system(conv.id, f"{actor.name} không trả lời được: {exc}")
+                return status
+            session_key = f"{actor.id}:c{conv.id}" + self._runtime_suffix(model)
             resume = await office.runs.get_session(session_key, str(cwd))
             since = await office.chat.last_actor_message_id(conv.id, actor.id)
             history = await office.chat.messages(conv.id, after_id=since) if since else await office.chat.messages(conv.id, limit=30)
@@ -592,7 +616,7 @@ class Executor:
                 await office.runs.save_session(session_key, actor.id, session_id, str(cwd))
             reply = "\n\n".join(r.strip() for r in replies if r.strip()) or result.text.strip()
             if result.status == TurnStatus.RATE_LIMITED:
-                await office.chat.post_system(conv.id, f"{actor.name} tạm dừng: đã chạm giới hạn sử dụng {runtime_name(model)}.")
+                await office.chat.post_system(conv.id, f"{actor.name} tạm dừng: đã chạm giới hạn sử dụng {office.providers.runtime_name(model)}.")
                 error = "rate limited"
             elif result.status in (TurnStatus.ERROR, TurnStatus.MAX_TURNS):
                 await office.chat.post_system(conv.id, f"{actor.name} gặp lỗi khi trả lời.")
@@ -674,6 +698,7 @@ class Executor:
                 running.pop(str(payload.get("id")), None)
             elif kind == "compacted":
                 gate.rereads.forget()  # a short answer would point at content no longer in the context
+                gate.stats.compactions += 1
             activity = await self.office.runs.event(spec.run_id, kind, payload)
             if gate.watchdog is not None:
                 await gate.watchdog.observe(activity)
@@ -686,7 +711,7 @@ class Executor:
         # tries (SI-38 BR-6): before doing anything (CLI start-up, SI-17), or on a network/API failure or a stall
         # even after the AI has worked; the latter resumes its session with a note. Other errors are not retried.
         delays = self.office.settings.transient_retry_delays_s
-        runtime = runtime_name(spec.model)
+        runtime = self.office.providers.runtime_name(spec.model)
         watchdog: Watchdog | None = gate.watchdog
         guard: CommandGuard | None = spec.command_guard
         retries = 0
@@ -767,7 +792,7 @@ class Executor:
             alive = proctree.alive(pid_of(spec.run_id) if pid_of is not None else None)
             state = {True: "còn sống, dừng nó", False: "đã chết", None: "không rõ, dừng nó"}[alive]
             await self.office.runs.event(
-                spec.run_id, "health", {"state": "stall_abort", "title": f"Kẹt: tiến trình {runtime_name(spec.model)} {state} rồi tự thử lại"}
+                spec.run_id, "health", {"state": "stall_abort", "title": f"Kẹt: tiến trình {self.office.providers.runtime_name(spec.model)} {state} rồi tự thử lại"}
             )
             abort = getattr(runtime, "abort", None)
             if abort is not None and alive is not False:
@@ -867,7 +892,7 @@ class Executor:
             # Out of retries for the network (AO-36): the ticket waits for the network and runs again by itself.
             result.error = failures.run_error(result.failure_kind, runtime, result.retries, result.error)
             not_before = datetime.now(UTC) + timedelta(seconds=office.settings.network_probe_s)
-            api = failures.api_url(runtime, office.settings.network_probe_urls, os.environ)
+            api = office.providers.api_url(runtime) or failures.api_url(runtime, office.settings.network_probe_urls, os.environ)
             await office.tickets.transition(
                 ticket.id, S.TODO, by="office", run_id=run_id, comment=f"⏳ Chờ mạng, thử lại lúc {not_before.astimezone():%H:%M}. {result.error}"
             )
@@ -1038,15 +1063,6 @@ def _model_for(office: Office, actor: Actor, position: Position) -> str:
     return actor.model or position.model or office.settings.default_model
 
 
-def runtime_name(model: str | None) -> str:
-    return "Kiro" if is_kiro(model) else "Claude"
-
-
-def _runtime_suffix(model: str) -> str:
-    """Claude and Kiro sessions live apart: a session of one runtime is never resumed on the other."""
-    return ":kiro" if is_kiro(model) else ""
-
-
 def _tokens(usage: Usage) -> int:
     return usage.total()
 
@@ -1057,7 +1073,10 @@ def _with_live(usage: Usage, cost: float, live: Usage) -> tuple[Usage, float]:
     gap = Usage(**{k: max(0, getattr(live, k) - getattr(usage, k)) for k in LIVE_KEYS}, model=usage.model or live.model)
     if not gap.total():
         return usage, cost
-    total = Usage(**{k: getattr(usage, k) + getattr(gap, k) for k in LIVE_KEYS}, credits=usage.credits, model=gap.model)
+    total = Usage(
+        **{k: getattr(usage, k) + getattr(gap, k) for k in LIVE_KEYS}, credits=usage.credits, model=gap.model,
+        unmeasured=usage.unmeasured, cost_unmeasured=usage.cost_unmeasured,
+    )  # fmt: skip
     return total, cost + pricing.estimate(gap)
 
 
@@ -1071,6 +1090,8 @@ def _add(usage: Usage, cost: float, result: TurnResult) -> tuple[Usage, float]:
             cache_write_tokens=usage.cache_write_tokens + u.cache_write_tokens,
             credits=round(usage.credits + u.credits, 4),
             model=u.model or usage.model,
+            unmeasured=usage.unmeasured or u.unmeasured,  # one turn not measured: the run's total is not either
+            cost_unmeasured=usage.cost_unmeasured or u.cost_unmeasured,
         ),
         cost + result.cost_usd,
     )

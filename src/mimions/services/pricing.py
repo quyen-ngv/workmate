@@ -33,8 +33,9 @@ _MODEL = re.compile(r"(opus|sonnet|haiku|fable)(?:-(\d{1,2})(?:-(\d{1,2}))?)?(?!
 
 
 def price_of(model: str) -> Price | None:
-    """The price of a model by its id or alias, or None when it is not in the table."""
-    found = _MODEL.search(model.lower()) if model and not is_kiro(model) else None
+    """The price of a model by its id or alias, or None when it is not in the table. A model "<prefix>:<id>" is Kiro's or
+    a model provider's (AO-69: "openrouter:anthropic/claude-sonnet-5" is priced by its connection, not this table)."""
+    found = _MODEL.search(model.lower()) if model and not is_kiro(model) and ":" not in model else None
     if found is None:
         return None
     family, major, minor = found.groups()

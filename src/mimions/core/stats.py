@@ -25,6 +25,7 @@ class RunStats:
     reads: int = 0
     office_tools: int = 0
     tool_calls: int = 0
+    compactions: int = 0  # times the CLI compacted the context during the run (AO-76)
 
     def record(self, tool: str, args: dict[str, Any]) -> None:
         self.tool_calls += 1
@@ -86,6 +87,7 @@ class RunStats:
             "reads": self.reads,
             "office_tools": self.office_tools,
             "tool_calls": self.tool_calls,
+            "compactions": self.compactions,
         }
 
 

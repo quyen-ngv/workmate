@@ -45,6 +45,11 @@ class WakeRequest(BaseModel):
     created_at: str = ""
 
 
+def is_kiro(model: str | None) -> bool:
+    """A model "kiro" / "kiro:<model>" runs on the Kiro CLI; anything else on Claude."""
+    return bool(model) and (model == "kiro" or str(model).startswith("kiro:"))
+
+
 class Usage(BaseModel):
     input_tokens: int = 0
     output_tokens: int = 0
@@ -62,6 +67,10 @@ class Usage(BaseModel):
             cache_read_tokens=int(raw.get("cache_read_input_tokens") or 0),
             cache_write_tokens=int(raw.get("cache_creation_input_tokens") or 0),
         )
+
+    def total(self) -> int:
+        """Every token of the four kinds."""
+        return self.input_tokens + self.output_tokens + self.cache_read_tokens + self.cache_write_tokens
 
 
 class Run(BaseModel):

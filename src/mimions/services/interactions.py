@@ -211,6 +211,7 @@ CLOSED_TICKET_KINDS = (
     InteractionKind.WAIVE_CHECK.value,
     InteractionKind.ROUND_LIMIT.value,
     InteractionKind.CI_RED.value,
+    InteractionKind.EXTERNAL_TIMEOUT.value,
 )
 
 

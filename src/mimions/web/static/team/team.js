@@ -7,6 +7,8 @@ import { mountIde } from "./ide.js";
 import { ciLink, ciView } from "./ci.js";
 import { addUsage, lineText, nextWaiting, nowText, restartView, waitView, waitingOf } from "./live.js";
 import { globList, ruleFiles, withFiles, withPaths } from "./rules.js";
+import { priorityLabel, priorityOptions } from "./priority.js";
+import { reasonRows, ticketRows } from "./waits.js";
 
 const HEADERS = { "X-Requested-With": "mimions", "Content-Type": "application/json" };
 const icons = (names) => Object.fromEntries(Object.entries(names).map(([k, name]) => [k, icon(name)]));
@@ -1045,6 +1047,14 @@ function card(item, key) {
       <div class="opts"><button class="btn good" data-approve="1" title="AI được đánh thức 1 lần với lỗi CI của commit này">Cho AI thêm 1 vòng</button>
         <button class="btn bad" data-approve="0" title="CI đỏ không đánh thức AI nữa trong lượt này của giai đoạn PR">Người tự xử lý</button></div></div>`;
   }
+  if (item.kind === "external_timeout") {
+    return `<div class="card" data-card="${esc(item.id)}"><div class="who">⛔ Công cụ ngoài chưa cho kết quả check <b>${esc(p.check)}</b> (${esc(p.stage_title)}) — ai cũng trả lời được, AI không được đánh thức</div>
+      <div class="q">${esc(p.reason)}</div>
+      <div class="composer inline"><textarea placeholder="Ghi chú (không bắt buộc)…" data-text data-d="note">${esc(cardDraft(item.id, key).note)}</textarea></div>
+      <div class="opts"><button class="btn good" data-choice="wait" title="Hỏi tiếp cùng job, hạn mới tính từ bây giờ">Chờ thêm một hạn</button>
+        <button class="btn" data-choice="waive" title="Check tính là qua, giai đoạn đi tiếp">Miễn check</button>
+        <button class="btn bad" data-choice="again" title="Kích job mới cho cùng commit rồi chờ lại">Kích lại</button></div></div>`;
+  }
   if (item.kind === "approve_tool") {
     const where = p.project ? ` trong ${esc(p.project)}` : "";
     const remember = (p.suggestions || []).filter((s) => s.scope !== "exact" || (p.suggestions || []).length === 1).slice(0, 3);
@@ -1213,6 +1223,7 @@ function renderPane(key) {
           ${t.stage_template === "quick" && ["scope", "build"].includes(t.stage) ? `<button class="btn small" data-cmd="full" title="Quy trình đầy đủ: requirements, plan, kiến thức">${icon("arrows-right-left")} Đầy đủ</button>` : ""}
           <button class="btn small" data-ticket-checks title="Ticket này chạy test liên quan hay toàn bộ, có chạy check mutant và flaky không">Kiểm tra${t.checks_json ? " •" : ""}</button>
           <button class="btn small" data-ticket-models title="Model và effort của ticket này và của từng bước; áp dụng từ lượt sau">${esc(modelChip(t.models_json))}</button>
+          <select class="btn small" data-ticket-priority title="Ưu tiên: khi có chỗ chạy, ticket ưu tiên cao được chạy trước (${esc(priorityLabel(t.priority))})">${priorityOptions(t.priority)}</select>
           <button class="btn small" data-force title="Đặt trạng thái bất kỳ, bỏ qua quy tắc chuyển (cần lý do). Ép done: các giai đoạn còn lại được bỏ qua">Ép trạng thái</button>
         </span>`}
       </div>
@@ -1433,6 +1444,7 @@ async function pageNewTask() {
       <label>Repo / dự án<select data-f="project_id"><option value="">— (không có repo)</option>${setup.projects.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</select></label>
       <label>Người yêu cầu<input data-f="owner_user_id" placeholder="tên (để trống = ${esc(meName())})"></label>
       <label>Khi người chưa trả lời<select data-f="mode"><option value="wait">Chờ</option><option value="assume">Làm theo giả định</option></select></label>
+      <label title="Khi có chỗ chạy, ticket ưu tiên cao được chạy trước; không ngắt việc đang chạy">Ưu tiên<select data-f="priority">${priorityOptions()}</select></label>
       <label title="Đổi được sau trên ticket, cho cả ticket hoặc từng bước">Model<select data-f="model">${modelOptions(setup.ai, "", `Theo Cài đặt › AI (${setup.ai.model})`)}</select></label>
       <label>Effort<select data-f="effort">${effortOptions(setup.ai, "", "", `Theo Cài đặt › AI (${setup.ai.effort || "mặc định"})`)}</select></label>
     </div>
@@ -1569,7 +1581,14 @@ async function pageMetrics(project = "", days = 30) {
       ${(m.stages || []).map((s) => `<tr><td>${esc(s.stage)}</td><td>${s.tickets}</td><td>${s.attempts}</td><td>${s.attempts_per_ticket}</td><td>${s.cost_usd_median === null ? "—" : `$${s.cost_usd_median}`}</td><td>${n(s.minutes_median, " phút")}</td><td>${s.rejected}</td></tr>`).join("") || '<tr><td colspan="7">Chưa có dữ liệu</td></tr>'}</table>
     <h3>Check fail nhiều nhất</h3>
     <table class="list"><tr><th>Check</th><th>Số lần fail</th><th>Số lần chạy</th><th>Tỉ lệ fail</th></tr>
-      ${(m.checks || []).map((c) => `<tr><td>${esc(c.check)}</td><td>${c.failed}</td><td>${c.runs}</td><td>${n(c.fail_rate, "%")}</td></tr>`).join("") || '<tr><td colspan="4">Không có check nào fail</td></tr>'}</table>`);
+      ${(m.checks || []).map((c) => `<tr><td>${esc(c.check)}</td><td>${c.failed}</td><td>${c.runs}</td><td>${n(c.fail_rate, "%")}</td></tr>`).join("") || '<tr><td colspan="4">Không có check nào fail</td></tr>'}</table>
+    <h3>Thời gian chờ theo lý do</h3>
+    <p class="hint">Thời gian ticket không chạy vì office giữ lại hoặc chờ người, chỉ tính phần nằm trong khoảng ngày đã chọn.</p>
+    <table class="list" data-waits="reasons"><tr><th>Lý do</th><th>Giờ chờ</th><th>Số lần</th></tr>
+      ${reasonRows(m.waits).map((r) => `<tr><td>${esc(r.label)}</td><td>${r.hours}</td><td>${r.count}</td></tr>`).join("")}</table>
+    <h3>Thời gian chờ theo ticket</h3>
+    <table class="list" data-waits="tickets"><tr><th>Ticket</th><th>Giờ chờ</th><th>Chờ lâu nhất vì</th></tr>
+      ${ticketRows(m.waits).map((t) => `<tr><td>${esc(t.key)}</td><td>${t.hours}</td><td>${esc(t.top)}</td></tr>`).join("") || '<tr><td colspan="3">Chưa có dữ liệu</td></tr>'}</table>`);
 }
 
 async function pageRules() {
@@ -2447,6 +2466,7 @@ document.addEventListener("click", (e) => {
     if (ds.answerText !== undefined && note) return answerCard(key, id, { answer: note }, note);
     if (ds.remember) return answerCard(key, id, { approved: true, remember: ds.remember }, label).then((r) => r && toast("Đã ghi nhớ: lần sau không hỏi lại"));
     if (ds.approve !== undefined) return answerCard(key, id, { approved: ds.approve === "1", note: note || undefined }, label);
+    if (ds.choice !== undefined) return answerCard(key, id, { choice: ds.choice, note: note || undefined }, label);
     if (ds.proposeCreate !== undefined) {
       const items = (state.drafts[id] || []).map((d) => ({ ...d, title: d.title.trim(), project_id: d.project_id || null }));
       return answerCard(key, id, { approved: true, items }, label).then((r) => {
@@ -2468,7 +2488,7 @@ document.addEventListener("click", (e) => {
   if (ds.revoke) return act(async () => { await api(`/api/grants/${ds.revoke}/revoke`, { method: "POST" }); renderSide(); });
   if (ds.createTask !== undefined) return act(async () => {
     const f = (n) => ($(`[data-f="${n}"]`)?.value || "").trim();
-    const ticket = await api("/api/tasks", { method: "POST", body: { title: f("title"), description: f("description"), template: f("template") || null, project_id: f("project_id") || null, owner_user_id: f("owner_user_id") || null, mode: f("mode"), model: f("model"), effort: f("effort") } });
+    const ticket = await api("/api/tasks", { method: "POST", body: { title: f("title"), description: f("description"), template: f("template") || null, project_id: f("project_id") || null, owner_user_id: f("owner_user_id") || null, mode: f("mode"), model: f("model"), effort: f("effort"), priority: f("priority") || "medium" } });
     $("#overlay").hidden = true;
     await loadBoard();
     openTicket(ticket.key);
@@ -2551,6 +2571,12 @@ document.addEventListener("change", (e) => {
   if (e.target.dataset?.testCheck) act(async () => {
     await api("/api/setup/tests", { method: "POST", body: { [e.target.dataset.testCheck]: e.target.checked } });
     toast(`${e.target.dataset.testCheck}: ${e.target.checked ? "bật" : "tắt"} (mặc định chung)`);
+  });
+  const prioritized = e.target.dataset?.ticketPriority !== undefined && e.target.closest("[data-pane]")?.dataset.pane;
+  if (prioritized) act(async () => {
+    const ticket = await api(`/api/tickets/${prioritized}/priority`, { method: "POST", body: { priority: e.target.value } });
+    toast(`${prioritized}: ưu tiên ${priorityLabel(ticket.priority)}`);
+    await refresh(prioritized);
   });
   if (e.target.dataset?.metrics) act(() => pageMetrics($('[data-metrics="project"]').value, Number($('[data-metrics="days"]').value)));
   if (e.target.dataset?.budget) act(async () => {

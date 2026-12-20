@@ -23,6 +23,7 @@ from mimions.store import Database, Tx
 
 from .interactions import cancel_closed_ticket_cards, interaction_from_row
 from .sources import sync_tx as sync_sources
+from .waits import WaitService
 from .wakes import WakeService
 
 S = TicketStatus
@@ -33,6 +34,7 @@ class TicketService:
     def __init__(self, db: Database, wakes: WakeService, bus: EventBus, key_prefix: str = "AO") -> None:
         self.db = db
         self.wakes = wakes
+        self.waits = WaitService(db)  # one for the office: the scheduler writes through it too (AO-47)
         self.bus = bus
         self.key_prefix = key_prefix
         self.default_team: Any = None  # async () -> id of THE team or None (set by the office: TeamService)
@@ -94,6 +96,8 @@ class TicketService:
             await sync_sources(tx, ticket_id, description)  # every way a ticket is made passes here (SI-39)
             for blocker in blocked_by or []:
                 await tx.execute("INSERT INTO ticket_blockers(ticket_id, blocker_id) VALUES (?, ?)", (ticket_id, blocker))
+            if status == S.BLOCKED:
+                await self._wait_for_blockers(tx, ticket_id)
             if assignee_actor_id and status in (S.TODO, S.IN_REVIEW):
                 await self.wakes.enqueue(assignee_actor_id, WakeSource.ASSIGNMENT, ticket_id=ticket_id, tx=tx)
             ticket = await self._get(tx, ticket_id)
@@ -161,6 +165,14 @@ class TicketService:
     async def set_due(self, ref: int | str, due_at: str | None) -> Ticket:
         ticket = await self.get(ref)
         await self.db.execute("UPDATE tickets SET due_at = ?, updated_at = ? WHERE id = ?", (due_at, utcnow(), ticket.id))
+        updated = await self.get(ticket.id)
+        self.bus.publish("ticket.updated", ticket=updated.model_dump())
+        return updated
+
+    async def set_priority(self, ref: int | str, priority: Priority) -> Ticket:
+        """The ticket's priority: its wakes are taken before those of lower ones when a run slot frees (AO-47)."""
+        ticket = await self.get(ref)
+        await self.db.execute("UPDATE tickets SET priority = ?, updated_at = ? WHERE id = ?", (priority.value, utcnow(), ticket.id))
         updated = await self.get(ticket.id)
         self.bus.publish("ticket.updated", ticket=updated.model_dump())
         return updated
@@ -286,6 +298,10 @@ class TicketService:
             if comment:
                 await self._insert_comment(tx, ticket.id, "actor" if run_id else "user", by, comment)
             await self._system_comment(tx, ticket.id, f"{ticket.status.value} → {to.value} by {by}")
+            if to == S.BLOCKED:
+                await self._wait_for_blockers(tx, ticket.id)
+            elif ticket.status == S.BLOCKED:
+                await self.waits.end(ticket.id, tx)
             cancelled = await self._on_close(tx, ticket.id, to)
             updated = await self._get(tx, ticket.id)
         self.bus.publish("ticket.updated", ticket=updated.model_dump(), previous=ticket.status.value, by=by, comment=comment)
@@ -311,6 +327,7 @@ class TicketService:
         gate card or question would outlive it (SI-29). The ids of the cancelled cards."""
         if to not in (S.DONE, S.CANCELLED):
             return []
+        await self.waits.end(ticket_id, tx)
         await self._unblock_dependents(tx, ticket_id)
         await self.wakes.drop_for_ticket(ticket_id, f"ticket {to.value}", tx)
         return await cancel_closed_ticket_cards(tx, "?", (ticket_id,))
@@ -555,6 +572,7 @@ class TicketService:
         """A ticket whose blockers are all closed: blocked → todo and wake its assignee. True when it moved to todo."""
         if await self._open_blockers(tx, dep["id"]):
             return False
+        await self.waits.end(dep["id"], tx)
         moved = dep["status"] == S.BLOCKED.value
         if moved:
             await tx.execute("UPDATE tickets SET status = 'todo', updated_at = ? WHERE id = ?", (utcnow(), dep["id"]))
@@ -562,6 +580,12 @@ class TicketService:
         if dep["assignee_actor_id"] and dep["status"] not in CLOSED:
             await self.wakes.enqueue(dep["assignee_actor_id"], WakeSource.BLOCKERS_RESOLVED, ticket_id=dep["id"], tx=tx)
         return moved
+
+    async def _wait_for_blockers(self, tx: Tx, ticket_id: int) -> None:
+        """A ticket blocked by real dependencies waits for the first of them (a queue wait is the scheduler's)."""
+        keys = await self._open_blockers(tx, ticket_id, kind="dep")
+        if keys:
+            await self.waits.track(ticket_id, "blocker", keys[0], tx)
 
     # ---- helpers ----------------------------------------------------------------------------
 

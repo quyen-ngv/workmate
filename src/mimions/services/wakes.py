@@ -10,6 +10,7 @@ from mimions.domain.run import WakeRequest, WakeSource
 from mimions.store import Database, Tx
 
 HOLD = "UPDATE wake_requests SET not_before = ?, payload_json = json_set(payload_json, ?, json(?)) WHERE id = ? AND status = 'pending'"
+PRIORITY_RANK = "CASE t.priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'low' THEN 3 ELSE 2 END"
 
 class WakeService:
     def __init__(self, db: Database) -> None:
@@ -140,16 +141,17 @@ class WakeService:
         )
 
     async def pending(self, limit: int = 100, *, due_only: bool = False) -> list[WakeRequest]:
-        sql = "SELECT * FROM wake_requests WHERE status = 'pending'"
+        sql = "SELECT w.* FROM wake_requests w LEFT JOIN tickets t ON t.id = w.ticket_id WHERE w.status = 'pending'"
         params: list[Any] = []
         if due_only:
             # a wake held for the network or a sign-in is due only once NetworkWaitService lets it go
             sql += (
-                " AND (not_before IS NULL OR not_before <= ?) AND json_extract(payload_json, '$.network') IS NULL"
-                " AND json_extract(payload_json, '$.sign_in') IS NULL"
+                " AND (w.not_before IS NULL OR w.not_before <= ?) AND json_extract(w.payload_json, '$.network') IS NULL"
+                " AND json_extract(w.payload_json, '$.sign_in') IS NULL"
             )
             params.append(utcnow())
-        rows = await self.db.fetchall(sql + " ORDER BY id LIMIT ?", (*params, limit))
+        # a ticket of higher priority goes first when a slot frees; a chat counts as medium; same level: first come (AO-47)
+        rows = await self.db.fetchall(sql + f" ORDER BY {PRIORITY_RANK}, w.id LIMIT ?", (*params, limit))
         return [_wake(r) for r in rows]
 
     async def pending_for(self, actor_id: str, ticket_id: int) -> WakeRequest | None:

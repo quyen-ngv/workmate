@@ -47,6 +47,7 @@ from mimions.services.crosscheck import CrossCheckService
 from mimions.services.doccontext import DocContext
 from mimions.services.docrepo import DocRepoService
 from mimions.services.docs import DocService
+from mimions.services.external_wait import ExternalWaitWatcher
 from mimions.services.infra import InfraService
 from mimions.services.interactions import InteractionService
 from mimions.services.jira import JiraMirror
@@ -104,6 +105,7 @@ class Office:
         self.org = OrgService(self.db)
         self.wakes = WakeService(self.db)
         self.tickets = TicketService(self.db, self.wakes, self.bus, key_prefix=settings.key_prefix)
+        self.waits = self.tickets.waits  # stretches of time a ticket waits, with the reason (AO-47)
         self.interactions = InteractionService(self.db, self.wakes, self.bus)
         self.approvals = ApprovalRecheck(self)
         self.runs = RunService(self.db, self.bus, self.redact)
@@ -128,6 +130,7 @@ class Office:
         self.jira = JiraMirror(self)
         self.rules = RuleService(self, settings.data_dir / "rules")
         self.prs = PullRequestWatcher(self)
+        self.external_wait = ExternalWaitWatcher(self)  # jobs external checks started, asked about until they end (AO-56)
         self.network_wait = NetworkWaitService(self)  # tickets waiting for the network run again once it is back (AO-36)
         self.review = ReviewService(self)
         self.access = AccessService(self)
@@ -193,6 +196,10 @@ class Office:
             log.warning("recovered %d orphaned run(s)", recovered)
         if withdrawn := await self.interactions.cancel_for_closed_tickets():
             log.info("withdrew %d pending card(s) of closed tickets", withdrawn)
+        await self.waits.end_unheld()  # the scheduler opens them again on its first tick if they still hold (AO-47)
+        for project in await self.projects.list():
+            if project.one_at_a_time is None:  # queued under the old default (on): "Chạy từng ticket một" is off now
+                await self.tickets.release_queue(project.id)
         await self.start_notifier()
         if schedule:
             self._tasks.append(asyncio.create_task(self.scheduler.run_forever(), name="scheduler"))
@@ -202,6 +209,7 @@ class Office:
             # the mirror asks each cycle whether a tracker is connected: one added later is mirrored without a restart
             self._tasks.append(asyncio.create_task(self.jira.run_forever(), name="jira"))
             self._tasks.append(asyncio.create_task(self.prs.run_forever(), name="pull-requests"))
+            self._tasks.append(asyncio.create_task(self.external_wait.run_forever(), name="external-jobs"))
             self._tasks.append(asyncio.create_task(self.network_wait.run_forever(), name="network-wait"))
             self._tasks.append(asyncio.create_task(self.access.run_forever(), name="access-expiry"))
             self._tasks.append(asyncio.create_task(self.workspace_care.run_forever(), name="workspace-sweep"))
@@ -351,6 +359,8 @@ class Office:
             return await self.stages.answer_rounds(item, response, by=by)
         if item.kind == InteractionKind.CI_RED:
             return await self.stages.answer_ci(item, response, by=by)
+        if item.kind == InteractionKind.EXTERNAL_TIMEOUT:
+            return await self.stages.answer_external(item, response, by=by)
         if item.kind == InteractionKind.ENV_ACCESS:
             return await self.access.answer(item, response, by=by)
         if item.kind == InteractionKind.PROPOSE_TICKETS:

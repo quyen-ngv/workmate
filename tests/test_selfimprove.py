@@ -267,6 +267,7 @@ async def test_it_does_not_wait_behind_a_persons_ticket(office: Office) -> None:
 
 async def test_the_driver_takes_a_queued_self_ticket_out_of_the_queue(office: Office) -> None:
     project = await office.self_improve.project()
+    await office.projects.set_one_at_a_time(project.id, True)  # off by default since AO-47
     theirs = await office.tickets.create("việc của người", project_id=project.id)
     await office.stages.start(theirs.id, template="code", by="user")
     ticket = await office.tickets.create("Tự cải tiến: cũ", project_id=project.id, created_by="self-improve")

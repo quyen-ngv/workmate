@@ -45,7 +45,9 @@ def usage_text(usage: dict[str, Any] | None) -> str:
 
 
 def cost_text(usage: dict[str, Any] | None, usd: float | None) -> str:
-    """The cost of a usage dict: "không đo được" when the provider has no known price and nothing was charged."""
-    if not usd and (usage or {}).get("cost_unmeasured"):
+    """The cost of a usage dict: "không đo được" when the provider has no known price (a turn's `cost_unmeasured`, a
+    summary's `unmeasured_runs`) and nothing was charged."""
+    usage = usage or {}
+    if not usd and (usage.get("cost_unmeasured") or usage.get("unmeasured_runs")):
         return UNMEASURED
     return format_cost(float(usd or 0))

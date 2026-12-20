@@ -1785,7 +1785,8 @@ function connectionForm(a, c) {
   const basic = mcp ? [] : Object.entries(props).filter(([k]) => k !== "write" && required.has(k));
   const advanced = Object.entries(props).filter(([k]) => k !== "write" && !required.has(k) && !(mcp && MCP_MANAGED.has(k)));
   const secretNames = a.secret_fields || [];
-  const basicSecrets = mcp ? [] : secretNames.filter((k) => !optional.has(k) || (secretNames.every((n) => optional.has(n)) && k === "token"));
+  // a model provider's key is optional only for a local server: it still belongs with the address (AO-72)
+  const basicSecrets = mcp ? [] : secretNames.filter((k) => !optional.has(k) || (secretNames.every((n) => optional.has(n)) && (k === "token" || k === "api_key")));
   const advancedSecrets = mcp ? secretNames.filter((k) => k !== "token") : secretNames.filter((k) => !basicSecrets.includes(k));
   const needs = Object.entries(a.required_scopes || {}).filter(([, v]) => (v || []).length).map(([cap, v]) => `${CAP_LABEL[cap] || cap}: ${v.join(", ")}`);
   const advancedHtml = advanced.map(([k, spec]) => configField(k, spec, current(k, spec), false)).join("") + advancedSecrets.map((k) => secretField(k, c, true)).join("");

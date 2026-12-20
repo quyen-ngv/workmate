@@ -30,6 +30,6 @@ export function usageText(usage) {
 }
 
 export function costText(usage, usd) {
-  if (!usd && usage?.cost_unmeasured) return UNMEASURED;
+  if (!usd && (usage?.cost_unmeasured || usage?.unmeasured_runs)) return UNMEASURED;
   return formatCost(Number(usd) || 0);
 }

@@ -72,6 +72,16 @@ class FakeOffice:
             await route.fulfill(body=path.read_bytes(), content_type=TYPES.get(path.suffix, "application/octet-stream"))
         elif url in self.fail:
             await route.fulfill(status=500, json={"error": "office không trả lời"})
+        elif route.request.method == "DELETE":
+            self.posted.append((f"DELETE {url}", None))
+            await route.fulfill(json={})
+        elif url.startswith("/api/connections/") and url.endswith("/test"):
+            self.posted.append((url, None))
+            await route.fulfill(json={"state": "ok", "detail": "2 model"})
+        elif url == "/api/connections" and route.request.method == "POST":
+            body = route.request.post_data_json
+            self.posted.append((url, body))
+            await route.fulfill(json={"id": body["id"], "use": body["use"]})
         elif route.request.method == "POST":
             self.posted.append((url, route.request.post_data_json))
             await route.fulfill(json={})
@@ -169,13 +179,68 @@ async def test_ac4_provider_without_key_is_dimmed_and_ket_noi_opens_it(page) -> 
     await expect(page.locator('details[data-conn-id="mistral"]')).to_have_attribute("open", "")
 
 
-async def test_ac6_provider_shows_its_models_and_a_fetch_button(page) -> None:
+async def open_provider(page: Page, connection_id: str = "openrouter") -> None:
     await page.click('[data-page="connections"]')
     await page.click('[data-conn-open="openai_compatible"]')
-    await page.locator('details[data-conn-id="openrouter"] > summary').click()
+    await page.locator(f'details[data-conn-id="{connection_id}"] > summary').click()
+
+
+async def test_ac6_provider_shows_its_models_and_a_fetch_button(page) -> None:
+    await open_provider(page)
     await shot(page, "ac6-connections")
 
     await expect(page.locator('details[data-conn-id="openrouter"] .provider-models')).to_contain_text("2 model")
+
+
+async def test_ac6_adding_a_provider_saves_its_name_base_url_and_key_then_checks_it(page, office) -> None:
+    await page.click('[data-page="connections"]')
+    await page.click('[data-conn-add="openai_compatible"]')
+    form = page.locator(".conn.add [data-conn-form]")
+    await form.locator('[data-c="id"]').fill("deepseek")
+    await form.locator('[data-cfg="base_url"]').fill("https://api.deepseek.com/v1")
+    await form.locator('[data-sec="api_key"]').fill("sk-test-AO72")
+    await form.locator("[data-conn-save]").click()
+
+    await expect(page.locator(".toast").last).to_have_text("Đã lưu deepseek: hoạt động — 2 model")
+    saved = [body for url, body in office.posted if url == "/api/connections"]
+    assert [(b["id"], b["use"], b["config"], b["secret"]) for b in saved] == [("deepseek", "openai_compatible", {"base_url": "https://api.deepseek.com/v1"}, {"api_key": "sk-test-AO72"})]
+
+
+async def test_ac6_check_connection_shows_the_result(page, office) -> None:
+    await open_provider(page)
+    await page.locator('details[data-conn-id="openrouter"] [data-conn-form] [data-conn-test]').click()
+
+    await expect(page.locator(".toast").last).to_have_text("openrouter: hoạt động — 2 model")
+
+
+async def test_ac6_fetch_models_asks_the_provider_again(page, office) -> None:
+    await open_provider(page)
+    await page.locator('details[data-conn-id="openrouter"] .provider-models [data-conn-test]').click()
+
+    await expect(page.locator(".toast").last).to_have_text("openrouter: hoạt động — 2 model")
+    assert office.posted == [("/api/connections/openrouter/test", None)]
+
+
+async def test_ac6_editing_a_provider_saves_it_under_the_same_id(page, office) -> None:
+    await open_provider(page)
+    form = page.locator('details[data-conn-id="openrouter"] [data-conn-form]')
+    await form.locator('[data-c="description"]').fill("Model rẻ cho bước Làm")
+    await form.locator("[data-conn-save]").click()
+
+    await expect(page.locator(".toast").last).to_contain_text("Đã lưu openrouter")
+    saved = [body for url, body in office.posted if url == "/api/connections"]
+    assert [(b["id"], b["description"]) for b in saved] == [("openrouter", "Model rẻ cho bước Làm")]
+
+
+async def test_ac6_removing_a_provider_deletes_it(page, office) -> None:
+    page.on("dialog", lambda dialog: asyncio.ensure_future(dialog.accept()))
+    await open_provider(page)
+    await page.locator('details[data-conn-id="openrouter"] [data-conn-remove]').click()
+
+    async with asyncio.timeout(5):
+        while not office.posted:
+            await asyncio.sleep(0.02)
+    assert office.posted == [("DELETE /api/connections/openrouter", None)]
 
 
 async def test_ac7_settings_ai_link_opens_the_model_ai_group(page) -> None:
@@ -261,6 +326,16 @@ async def test_ac12_escape_still_closes_a_sheet(page) -> None:
     await page.keyboard.press("Escape")
 
     await expect(page.locator("#overlay")).to_be_hidden()
+
+
+async def test_ac16_enter_in_the_steer_box_still_sends_the_steer(page, office) -> None:
+    await page.fill("[data-steer]", "Giữ nguyên luồng merge")
+    await page.press("[data-steer]", "Enter")
+
+    async with asyncio.timeout(5):
+        while not office.posted:
+            await asyncio.sleep(0.02)
+    assert office.posted == [(f"/api/tickets/{KEY}/control", {"cmd": "steer", "text": "Giữ nguyên luồng merge"})]
 
 
 async def test_ac13_tab_focus_draws_a_ring(page) -> None:

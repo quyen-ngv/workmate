@@ -9,8 +9,11 @@ import pytest
 
 from mimions.channels.tg_format import usage_line
 from mimions.cli_watch import line
+from mimions.domain.run import Run, RunKind, RunStatus, Usage
 from mimions.domain.usage import cost_text, format_cost, format_tokens, usage_text
 from mimions.engine.activity import ActivityTracker
+
+from .test_ticket_models import office, runtime  # noqa: F401  (fixtures)
 
 CASES = json.loads((Path(__file__).parent / "fixtures" / "usage_format.json").read_text(encoding="utf-8"))
 UNMEASURED_TURN = {"status": "completed", "usage": {"unmeasured": True, "model": "openrouter:deepseek/deepseek-chat"}, "cost_usd": 0}
@@ -53,6 +56,16 @@ def test_ac8_telegram_usage_line_of_an_unmeasured_turn_says_not_measured():
     text = usage_line({"unmeasured": True}, {}, None, None)
 
     assert text == "không đo được · $0"
+
+
+async def test_ac8_telegram_usage_by_actor_of_an_unmeasured_run_says_not_measured(office):
+    actor = await office.org.hire((await office.org.find_position("writer")).id, "Lan")
+    run = await office.runs.start(Run(id="run_unmeasured", actor_id=actor.id, kind=RunKind.CHAT))
+    await office.runs.finish(run.id, RunStatus.SUCCEEDED, usage=Usage(unmeasured=True, cost_unmeasured=True))
+
+    [row] = await office.runs.usage_by_actor()
+
+    assert f"{usage_text(row)} · {cost_text(row, row['cost_usd'])}" == "không đo được · không đo được"
 
 
 def test_ac8_cli_watch_turn_end_of_an_unmeasured_turn_says_not_measured():

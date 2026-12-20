@@ -130,6 +130,8 @@ class RunService:
             "COALESCE(SUM(json_extract(usage_json, '$.cache_read_tokens')), 0) AS cache_read_tokens, "
             "COALESCE(SUM(json_extract(usage_json, '$.cache_write_tokens')), 0) AS cache_write_tokens, "
             "COALESCE(SUM(json_extract(usage_json, '$.credits')), 0) AS credits, "
+            # runs of a model provider that reported no tokens or has no known price (AO-69): their 0 is not a cost
+            "COALESCE(SUM(json_extract(usage_json, '$.unmeasured') OR json_extract(usage_json, '$.cost_unmeasured')), 0) AS unmeasured_runs, "
             "COALESCE(SUM(cost_usd), 0) AS cost_usd FROM runs" + (f" WHERE {' AND '.join(where)}" if where else ""),
             params,
         )
@@ -366,7 +368,7 @@ class RunService:
 
 
 def _empty_usage() -> dict[str, Any]:
-    return {"runs": 0, "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0, "credits": 0.0, "cost_usd": 0.0}
+    return {"runs": 0, "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0, "credits": 0.0, "unmeasured_runs": 0, "cost_usd": 0.0}
 
 
 def ticket_session_key(actor_id: str, ticket_id: int) -> str:

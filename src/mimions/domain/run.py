@@ -50,6 +50,13 @@ def is_kiro(model: str | None) -> bool:
     return bool(model) and (model == "kiro" or str(model).startswith("kiro:"))
 
 
+def split_model(model: str | None) -> tuple[str, str]:
+    """("<provider>", "<model>") of a model "<provider>:<model>", split at the first ":" (AO-69 R-1:
+    "ollama:qwen2.5-coder:32b" → ("ollama", "qwen2.5-coder:32b")); ("", model) when it has no ":"."""
+    prefix, colon, rest = str(model or "").partition(":")
+    return (prefix, rest) if colon else ("", prefix)
+
+
 class Usage(BaseModel):
     input_tokens: int = 0
     output_tokens: int = 0
@@ -57,6 +64,9 @@ class Usage(BaseModel):
     cache_write_tokens: int = 0
     credits: float = 0.0  # what Kiro charges, in its credits (it reports credits, often no tokens)
     model: str = ""  # the model that answered (reported by the runtime, else the one asked for)
+    # A model provider that reported no token count / a cost the office cannot know (AO-69): shown "không đo được", not 0
+    unmeasured: bool = False
+    cost_unmeasured: bool = False
 
     @classmethod
     def from_sdk(cls, raw: dict[str, Any] | None) -> Usage:

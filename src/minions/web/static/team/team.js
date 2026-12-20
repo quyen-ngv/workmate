@@ -619,9 +619,13 @@ Tôi sẽ hỏi lại những điểm còn thiếu, rồi đề xuất ticket v�
 
 // ---- tabs ----------------------------------------------------------------------------------------------------
 
+// The side panel's views: id, label, icon. Their switches sit on the panel itself, level with the ticket's head; a
+// hidden panel leaves a rail of these icons on the right edge.
+const SIDES = [["files", "Files", "folder"], ["changes", "Changes", "code-bracket"], ["dossier", "Dossier", "document-text"],
+  ["sources", "Nguồn", "link"], ["rules", "Rules", "scale"], ["access", "Access", "key"]];
+
 function renderTabs() {
-  const sides = [["files", "Files"], ["changes", "Changes"], ["dossier", "Dossier"], ["sources", "Nguồn"], ["rules", "Rules"], ["access", "Access"]];
-  // the open tabs scroll inside their own strip, so the Files / Changes / Dossier… toggles always stay in view (AO-7)
+  // the open tabs scroll inside their own strip, so the toggles at its right always stay in view (AO-7)
   $("#tabs").innerHTML = `
     <div class="tabs-scroll">${state.open.map((key) => {
       const t = ticketInfo(key);
@@ -631,7 +635,6 @@ function renderTabs() {
     }).join("")}</div>
     <div class="tabs-right">
       <button class="toggle ${state.split ? "on" : ""}" data-split title="Xem 2 việc cạnh nhau" aria-label="Xem 2 việc cạnh nhau">${icon("view-columns")}</button>
-      ${isIde(state.focus) ? "" : sides.map(([id, label]) => `<button class="toggle ${state.side === id ? "on" : ""}" data-side="${id}">${label}</button>`).join("")}
     </div>`;
 }
 
@@ -1423,9 +1426,20 @@ function refocus(el, f) {
 async function renderSide() {
   const side = $("#side");
   const key = state.focus;
-  side.hidden = !state.side || !key || isIde(key);  // an IDE tab has its own tree and changes
+  side.hidden = !key || isIde(key);  // an IDE tab has its own tree and changes
   if (side.hidden) return;
-  side.innerHTML = `<div class="side-tabs"><b>${esc(state.side)}</b> · ${esc(key)}</div><div class="side-body">Đang tải…</div>`;
+  side.classList.toggle("rail", !state.side);
+  if (!state.side) {
+    // hidden panel: one icon per view on the right edge, a click opens the panel on that view
+    side.innerHTML = `<nav class="side-rail" aria-label="Mở bảng bên">${SIDES.map(([id, label, ic]) =>
+      `<button class="toggle" data-side="${id}" title="${esc(label)}" aria-label="${esc(label)}">${icon(ic)}</button>`).join("")}</nav>`;
+    return;
+  }
+  side.innerHTML = `<div class="side-tabs">${SIDES.map(([id, label, ic]) =>
+    // the open view says its name; the others are icons with a tooltip, so the row fits a narrow panel
+    `<button class="toggle ${state.side === id ? "on" : ""}" data-side="${id}" title="${esc(label)}" aria-label="${esc(label)}">${icon(ic)}${state.side === id ? `<span>${esc(label)}</span>` : ""}</button>`).join("")}
+    <button class="toggle side-hide" data-side="${esc(state.side)}" title="Ẩn bảng bên" aria-label="Ẩn bảng bên">${icon("chevron-double-right")}</button></div>
+    <div class="side-body">Đang tải…</div>`;
   const body = $(".side-body", side);
   try {
     if (state.side === "files" || state.side === "changes") {

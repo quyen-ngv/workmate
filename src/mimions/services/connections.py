@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 from mimions.adapters import registry
 from mimions.domain.ids import utcnow
 from mimions.ports.connection import Capability, ConnectionSpec, ConnectorError, Health, Scope
+from mimions.services.providers import PROVIDER_USE, RESERVED_IDS
 
 if TYPE_CHECKING:
     from mimions.app import Office
@@ -59,7 +60,7 @@ class ConnectionService:
             return {}
         values = {str(k): str(v) for k, v in data.items() if isinstance(v, str | int | float)} if isinstance(data, dict) else {}
         for name, value in values.items():
-            if name in ("token", "password", "webhook_secret", "client_secret", "private_key"):
+            if name in ("token", "password", "webhook_secret", "client_secret", "private_key", "api_key"):
                 self.office.redact.register(value)
         return values
 
@@ -70,6 +71,8 @@ class ConnectionService:
         if not SCOPE_RE.match(spec.scope):
             raise ConnectorError("invalid", "scope phải là 'office', 'team:<id>' hoặc 'project:<id>'")
         await self._check_scope(spec.scope)
+        if spec.use == PROVIDER_USE and spec.id in RESERVED_IDS:
+            raise ConnectorError("invalid", f"id '{spec.id}' đã là tên runtime; đặt id khác cho nhà cung cấp (vd openrouter, ollama)")
         if spec.use == "mcp":  # a server pasted as other MCP clients take it: secrets in it move to the secret store
             from mimions.services.mcp_servers import prepare_connection
 
@@ -93,6 +96,7 @@ class ConnectionService:
              spec.description.strip()[:500], now, now),
         )
         await self._drop_live(spec.id)
+        await self.office.providers.refresh()
         self.office.bus.publish("connections.changed", id=spec.id)
         return spec
 
@@ -107,6 +111,7 @@ class ConnectionService:
         await self._drop_live(connection_id)
         await self.office.db.execute("DELETE FROM source_cache WHERE connection_id = ?", (connection_id,))
         await self.office.db.execute("DELETE FROM connections WHERE id = ?", (connection_id,))
+        await self.office.providers.refresh()
         self.office.bus.publish("connections.changed", id=connection_id)
 
     async def _drop_live(self, connection_id: str) -> None:
@@ -154,6 +159,8 @@ class ConnectionService:
         which one to search or read (its prompt, `source_connections`). An MCP server's tools are called directly."""
         lines = []
         for spec in await self.candidates(None, scope):
+            if spec.use == PROVIDER_USE:
+                continue  # a model provider runs turns, it holds nothing to read
             try:
                 title = registry.describe(spec.use).get("title") or spec.use
             except ConnectorError:
@@ -178,8 +185,12 @@ class ConnectionService:
         """Ask the outside system whether the connection works, and remember the answer."""
         now = utcnow()
         try:
-            adapter = await self.adapter(connection_id)
-            health = await adapter.test()
+            spec = await self.get(connection_id)
+            if spec is not None and spec.use == PROVIDER_USE:
+                found = await self.office.providers.refresh_models(connection_id)  # the models GET /models names join the list
+                health = Health(state="ok", detail=f"{len(found)} model")
+            else:
+                health = await (await self.adapter(connection_id)).test()
         except ConnectorError as exc:
             health = Health(state="unconfigured" if exc.kind == "unconfigured" else "error", detail=str(exc))
         except Exception as exc:  # an adapter bug must show as a broken connection, not crash the page

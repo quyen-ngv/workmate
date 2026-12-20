@@ -1442,6 +1442,10 @@ class StageService:
             if wake.payload.get("network") and wake.not_before:
                 status = StageStatus.WAITING_NETWORK
                 label = f"chờ mạng, thử lại lúc {datetime.fromisoformat(wake.not_before).astimezone():%H:%M}"  # the office machine's time
+            elif office.waits.reason(ticket.id) == "quota" and (hold := office.scheduler.quota_hold()):
+                status = StageStatus.WAITING_QUOTA
+                if hold["until"] is not None:
+                    label = f"chờ hạn mức AI · chạy lại ~{datetime.fromtimestamp(hold['until']).astimezone():%H:%M}"
             elif same := office.scheduler.waiting.get(ticket.id):  # another build touches the same files
                 waiting, label = [same[0]], same[1]
         elif ticket.status == S.BLOCKED or await office.tickets.open_blockers(ticket.id):

@@ -98,6 +98,7 @@ code, pre { font-family: var(--mono); font-size: var(--fs-sm); }
 .brand .logo { width: 26px; height: 26px; display: block; }
 .side-scroll { flex: 1; overflow-y: auto; padding: var(--gap-2) 0; }
 .restart-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-1); padding: var(--gap-2) var(--gap-4); border-bottom: 1px solid var(--line); font-size: var(--fs-xs); }
+.quota-line { display: flex; align-items: center; gap: var(--gap-1); padding: var(--gap-2) var(--gap-4); border-bottom: 1px solid var(--line); font-size: var(--fs-xs); background: var(--warn-bg); color: var(--warn); }
 .side-title { display: flex; justify-content: space-between; align-items: center; padding: var(--gap-3) var(--gap-4) var(--gap-1); color: var(--faint); font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 0.06em; }
 .side-title button { background: none; border: 0; color: var(--faint); font-size: var(--fs-md); line-height: 1; padding: 2px; border-radius: 4px; }
 .side-title button:hover { color: var(--text); background: var(--panel-2); }
@@ -115,7 +116,7 @@ code, pre { font-family: var(--mono); font-size: var(--fs-sm); }
 .dot.needs_you { background: var(--needs); box-shadow: 0 0 0 3px var(--needs-bg); }
 .dot.waiting_external, .dot.queued { background: var(--info); }
 .dot.in_line { background: var(--muted); } /* waiting its turn in the project queue: grey, never red (AO-15) */
-.dot.waiting_network { background: var(--muted); } /* waits for the network, retries by itself: grey, never red (AO-36) */
+.dot.waiting_network, .dot.waiting_quota { background: var(--muted); } /* waits for the network / the AI quota, runs again by itself: grey, never red (AO-36, AO-79) */
 .dot.failed, .dot.blocked { background: var(--danger); }
 .dot.paused { background: var(--warn); }
 .dot.done { background: var(--faint); }

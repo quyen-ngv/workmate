@@ -5,16 +5,16 @@ import { test } from "node:test";
 import { priorityLabel, priorityOptions } from "../../src/mimions/web/static/team/priority.js";
 import { reasonRows, ticketRows } from "../../src/mimions/web/static/team/waits.js";
 
-test("AC-4 the reason table lists the 8 reasons in order, in hours to one decimal", () => {
+test("AC-4 the reason table lists the 9 reasons in order, in hours to one decimal", () => {
   const rows = reasonRows({ reasons: [{ reason: "capacity", seconds: 7200, count: 3 }, { reason: "overlap", seconds: 5000, count: 1 }] });
-  assert.deepEqual(rows.map((r) => r.reason), ["queue", "overlap", "blocker", "capacity", "budget", "paused", "restart", "human"]);
+  assert.deepEqual(rows.map((r) => r.reason), ["queue", "overlap", "blocker", "capacity", "quota", "budget", "paused", "restart", "human"]);
   assert.deepEqual(rows[1], { reason: "overlap", label: "Cùng sửa một đoạn code", hours: 1.4, count: 1 });
   assert.deepEqual(rows[3], { reason: "capacity", label: "Hết chỗ chạy", hours: 2, count: 3 });
 });
 
 test("AC-4 a reason without data shows 0 hours", () => {
   const rows = reasonRows({ reasons: [] });
-  assert.deepEqual(rows[7], { reason: "human", label: "Chờ người", hours: 0, count: 0 });
+  assert.deepEqual(rows[8], { reason: "human", label: "Chờ người", hours: 0, count: 0 });
 });
 
 test("AC-4 the ticket table names the reason the ticket waited longest for", () => {

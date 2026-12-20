@@ -29,6 +29,7 @@ from mimions.engine.workspace import WorkspaceManager
 from mimions.runtimes.base import AgentRuntime
 from mimions.runtimes.claude_sdk import ClaudeSdkRuntime
 from mimions.runtimes.kiro_acp import KiroAcpRuntime
+from mimions.runtimes.openai_compat import OpenAICompatRuntime
 from mimions.runtimes.router import RuntimeRouter
 from mimions.runtimes.session_store import DbSessionStore
 from mimions.security.audit import AuditLog
@@ -64,6 +65,7 @@ from mimions.services.org import OrgService
 from mimions.services.preflight import Preflight
 from mimions.services.projects import ProjectService
 from mimions.services.proposals import ProposalService
+from mimions.services.providers import ProviderService
 from mimions.services.prwatch import PullRequestWatcher
 from mimions.services.restart import RestartService
 from mimions.services.review import ReviewService
@@ -143,6 +145,7 @@ class Office:
         core_http.configure(settings.ca_bundle)
         adapter_http.set_tls(core_http.ssl_context)  # adapters verify TLS with what the office trusts
         self.connections = ConnectionService(self)  # accounts on outside systems (Jira, Confluence, Bitbucket, GitHub…)
+        self.providers = ProviderService(self)  # model providers over the OpenAI API: "<connection id>:<model>" (AO-69)
         self.codeintel = CodeIntelService(self)  # the code index, the code graph and the service map
         self.webhooks = WebhookService(self)  # events pushed by code hosts (POST /hooks/<connection>)
         self.ci_main = MainCiTickets(self)  # red CI on a project's main branch becomes a quick ticket (AO-39)
@@ -161,6 +164,8 @@ class Office:
         self.runtime: AgentRuntime = runtime or RuntimeRouter(
             ClaudeSdkRuntime(cli_path=settings.claude_cli_path, session_store=DbSessionStore(self.db)),
             KiroAcpRuntime(cli_path=settings.kiro_cli_path, engine=settings.kiro_engine),
+            OpenAICompatRuntime(self.providers.resolve, DbSessionStore(self.db)),
+            is_provider=self.providers.is_provider,
         )
         # sign-in and API checked before each ticket run (AO-49); a runtime given by a test has no CLI to ask
         self.preflight: Preflight | None = Preflight(self) if runtime is None and settings.preflight_enabled else None
@@ -181,6 +186,7 @@ class Office:
         self.tickets.default_team = self.teams.default_team_id  # one team: a ticket that names none is its
         await self.teams.adopt_orphans()
         await self.mcp_servers.move_to_connections()  # MCP servers kept in a team's settings → Connections
+        await self.providers.refresh()
         await self.docs.load_profiles()
         await self.skills.load()
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import shutil
 import subprocess
+import time
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -374,7 +375,7 @@ async def test_ac4_wait_that_ended_before_the_window_is_not_counted_and_every_re
     numbers = await waits(office.db, days=7)
 
     assert [(r["reason"], r["seconds"], r["count"]) for r in numbers["reasons"]] == [
-        ("queue", 0, 0), ("overlap", 0, 0), ("blocker", 0, 0), ("capacity", 0, 0),
+        ("queue", 0, 0), ("overlap", 0, 0), ("blocker", 0, 0), ("capacity", 0, 0), ("quota", 0, 0),
         ("budget", 0, 0), ("paused", 0, 0), ("restart", 0, 0), ("human", 0, 0),
     ]  # fmt: skip
 
@@ -585,3 +586,89 @@ async def test_ac8_critical_ticket_never_cuts_a_run_in_progress(make_office: Cal
 
     assert _running(office) == {running.id}
     assert await _waits_of(office, critical) == [{"reason": "capacity", "cause_key": None, "ended_at": None}]
+
+
+# ---- AO-79: a ticket held by the AI quota waits for "quota" and says so --------------------------------------------
+
+
+def _quota_warning(utilization: float, resets_at: int) -> dict[str, Any]:
+    return {"status": "allowed_warning", "kind": "five_hour", "utilization": utilization, "resets_at": resets_at}
+
+
+async def test_ao79_ac1_warning_at_94_percent_with_one_run_of_four_waits_for_quota(make_office: Callable[..., Any], runtime: FakeRuntime) -> None:
+    office = await make_office(max_runs=4)
+    runtime.hold = asyncio.Event()
+    office.scheduler.observe_rate_limit(_quota_warning(0.94, int(time.time() + 3300)))
+    running = await _ticket(office, "Hoàn tiền đơn hủy", stage=None)
+    held = await _ticket(office, "Xuất hoá đơn VAT", stage=None)
+
+    await office.scheduler.tick()
+
+    assert _running(office) == {running.id}
+    assert await _waits_of(office, held) == [{"reason": "quota", "cause_key": None, "ended_at": None}]
+
+
+async def test_ao79_ac1_every_slot_taken_without_warning_still_waits_for_capacity(make_office: Callable[..., Any], runtime: FakeRuntime) -> None:
+    office = await make_office(max_runs=2)
+    runtime.hold = asyncio.Event()
+    await _ticket(office, "Hoàn tiền đơn hủy", stage=None)
+    await _ticket(office, "Đối soát ngân hàng", stage=None)
+    held = await _ticket(office, "Xuất hoá đơn VAT", stage=None)
+
+    await office.scheduler.tick()
+
+    assert await _waits_of(office, held) == [{"reason": "capacity", "cause_key": None, "ended_at": None}]
+
+
+async def test_ao79_ac1_quota_used_to_95_percent_waits_for_quota(office: Office) -> None:
+    office.scheduler.observe_rate_limit(_quota_warning(0.95, int(time.time() + 3300)))
+    held = await _ticket(office, "Xuất hoá đơn VAT", stage=None)
+
+    await office.scheduler.tick()
+
+    assert await _waits_of(office, held) == [{"reason": "quota", "cause_key": None, "ended_at": None}]
+
+
+async def test_ao79_ac2_ticket_waiting_for_quota_says_when_it_runs_again(make_office: Callable[..., Any], runtime: FakeRuntime) -> None:
+    office = await make_office(max_runs=4)
+    runtime.hold = asyncio.Event()
+    resets_at = int(time.time() + 3300)
+    office.scheduler.observe_rate_limit(_quota_warning(0.94, resets_at))
+    await _ticket(office, "Hoàn tiền đơn hủy", stage=None)
+    held = await _ticket(office, "Xuất hoá đơn VAT")
+    await office.scheduler.tick()
+
+    status = await office.stages.status(held)
+
+    expected = f"chờ hạn mức AI · chạy lại ~{datetime.fromtimestamp(resets_at).astimezone():%H:%M}"
+    assert (status["status"], status["status_label"]) == ("waiting_quota", expected)
+
+
+async def test_ao79_ac2_ticket_waiting_for_a_free_slot_still_reads_queued(make_office: Callable[..., Any], runtime: FakeRuntime) -> None:
+    office = await make_office(max_runs=1)
+    runtime.hold = asyncio.Event()
+    await _ticket(office, "Hoàn tiền đơn hủy", stage=None)
+    held = await _ticket(office, "Xuất hoá đơn VAT")
+    await office.scheduler.tick()
+
+    status = await office.stages.status(held)
+
+    assert (status["status"], status["status_label"]) == ("queued", "đang xếp hàng")
+
+
+async def test_ao79_ac3_warning_gives_the_hold_with_its_reset_and_usage(office: Office) -> None:
+    resets_at = int(time.time() + 3300)
+    office.scheduler.observe_rate_limit(_quota_warning(0.94, resets_at))
+
+    hold = office.scheduler.quota_hold()
+
+    assert hold == {"until": float(resets_at), "utilization": 0.94}
+
+
+async def test_ao79_ac3_report_without_warning_ends_the_hold(office: Office) -> None:
+    office.scheduler.observe_rate_limit(_quota_warning(0.94, int(time.time() + 3300)))
+    office.scheduler.observe_rate_limit({"status": "allowed", "kind": "five_hour", "utilization": 0.4, "resets_at": int(time.time() + 3300)})
+
+    hold = office.scheduler.quota_hold()
+
+    assert hold is None

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -260,3 +261,57 @@ def test_ao61_ac8_reading_git_commands_still_run(engine, ws, command):
     verdict = engine.decide("Bash", {"command": command}, in_mode(ws, "workspace"))
 
     assert verdict.decision == Decision.ALLOW
+
+
+# AO-75: AO-71 could not Grep the long WebFetch output Claude Code saved in ~/.claude/projects/<ws>/<session>/tool-results
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch) -> Path:
+    path = (tmp_path / "home").resolve()
+    monkeypatch.setenv("HOME", str(path))
+    monkeypatch.setenv("USERPROFILE", str(path))
+    return path
+
+
+def session_dir(home: Path, workspace: Path) -> Path:
+    """Where Claude Code keeps one session of `workspace`: every character but a letter or digit becomes '-'."""
+    return home / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(workspace)) / "5505db44-a7e6"
+
+
+@pytest.mark.parametrize("tool", ["Read", "Grep", "Glob"])
+def test_ao75_ac1_reading_own_tool_result_is_allowed(home, ws, tool):
+    saved = session_dir(home, ws) / "tool-results" / "toolu_016quwgEYnX2w.txt"
+
+    verdict = PolicyEngine().decide(tool, {"path": str(saved)}, ctx(ws))
+
+    assert verdict.decision == Decision.ALLOW
+
+
+@pytest.mark.parametrize("tool", ["Write", "Edit"])
+def test_ao75_ac2_writing_own_tool_result_is_denied(home, ws, tool):
+    saved = session_dir(home, ws) / "tool-results" / "toolu_016quwgEYnX2w.txt"
+
+    verdict = PolicyEngine().decide(tool, {"file_path": str(saved)}, ctx(ws))
+
+    assert (verdict.decision, verdict.reason) == (Decision.DENY, f"{saved} is a protected location")
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        ".claude/.credentials.json",
+        ".claude/settings.json",
+        ".claude/projects/{ws}/5505db44-a7e6.jsonl",
+        ".claude/projects/{ws}/5505db44-a7e6/tool-results/../../5505db44-a7e6.jsonl",
+        ".claude/projects/{ws}/5505db44-a7e6/tool-results/../../../../.credentials.json",
+        ".claude/projects/{ws}1/5505db44-a7e6/tool-results/toolu_016quwgEYnX2w.txt",
+        ".claude/projects/{ws}/5505db44-a7e6/subagents/agent-1.jsonl",
+    ],
+)
+def test_ao75_ac3_other_files_in_claude_folder_are_denied(home, ws, relative):
+    target = home / relative.format(ws=session_dir(home, ws).parent.name)
+
+    verdict = PolicyEngine().decide("Read", {"file_path": str(target)}, ctx(ws))
+
+    assert (verdict.decision, verdict.reason) == (Decision.DENY, f"{target} is a protected location")

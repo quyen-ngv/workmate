@@ -75,6 +75,8 @@ line-length = 200
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "SIM", "C4", "UP"]
+# Only `_` and `__` are dummies. The default (any name starting with `_`) hides F811 on a private method defined twice.
+dummy-variable-rgx = "^_+$"
 
 [tool.ruff.lint.per-file-ignores]
 # Tests import pytest fixtures from other test modules.

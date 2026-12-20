@@ -867,7 +867,7 @@ async def test_related(args: dict[str, Any], ctx: ToolCtx) -> str:
         lines.append(f"Run {len(chosen)} file(s), most related first, {size} per call, {test_scope.RELATED_BUDGET_S:.0f}s in all"
                      + (f"; left out {len(dropped)} (over {test_scope.RELATED_LIMIT}): {', '.join(dropped)}" if dropped else ""))
     deadline = time.monotonic() + test_scope.RELATED_BUDGET_S
-    for index, (_files, commands) in enumerate(batches):
+    for index, (_, commands) in enumerate(batches):
         for argv in commands:
             limit = min(timeout, deadline - time.monotonic())
             code, out, seconds = await run_argv(argv, ctx.workspace, timeout=max(limit, 0.1), env=env)

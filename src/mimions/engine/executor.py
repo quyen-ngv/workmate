@@ -668,6 +668,8 @@ class Executor:
                 running[str(payload["id"])] = str((payload.get("input") or {}).get("command") or "")
             elif kind == "tool_result":
                 running.pop(str(payload.get("id")), None)
+            elif kind == "compacted":
+                gate.rereads.forget()  # a short answer would point at content no longer in the context
             activity = await self.office.runs.event(spec.run_id, kind, payload)
             if gate.watchdog is not None:
                 await gate.watchdog.observe(activity)

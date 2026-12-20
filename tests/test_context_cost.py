@@ -233,6 +233,25 @@ async def test_ac6_part_one_line_further_runs(office: Office, tmp_path: Path) ->
     assert moved.decision == GateDecision.ALLOW
 
 
+async def test_ac3_read_after_the_context_was_compacted_runs(office: Office, runtime: FakeRuntime) -> None:
+    ticket = await office.tickets.create("Giỏ hàng tính sai tổng", description="x")
+    decisions: list[GateDecision] = []
+
+    async def compacting(ctx: TurnCtx) -> TurnResult:
+        file = Path(ctx.spec.cwd) / "cart.py"
+        file.write_text(SOURCE, encoding="utf-8")
+        await ctx.tool("Read", {"file_path": str(file)})
+        await ctx.sink("compacted", {})
+        decisions.append(await ctx.tool("Read", {"file_path": str(file)}))
+        return TurnResult(status=TurnStatus.COMPLETED, session_id=f"s-{ctx.spec.run_id}")
+
+    runtime.scripts.append(compacting)
+    await office.stages.start(ticket.id, template="code", by="user")
+    await office.scheduler.wait_idle(timeout=20)
+
+    assert decisions == [GateDecision.ALLOW]
+
+
 # ---- AC-7 … AC-9: a run cut off keeps what it spent ---------------------------------------------------------------------
 
 REPORTED = {"input_tokens": 1200, "output_tokens": 300, "cache_read_tokens": 50_000, "cache_write_tokens": 0}

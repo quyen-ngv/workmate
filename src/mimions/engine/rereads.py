@@ -46,3 +46,7 @@ class Rereads:
             )
         self._reads[key] = _Read(self._count, stamp)
         return None
+
+    def forget(self) -> None:
+        """The session compacted its context: the files read before are no longer in it."""
+        self._reads.clear()

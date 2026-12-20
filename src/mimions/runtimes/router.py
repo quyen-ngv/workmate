@@ -1,10 +1,12 @@
-"""Each actor's model picks its runtime: "<provider>:<model>" whose prefix is a model provider connection → the OpenAI
-compatible runtime (AO-69), "kiro" / "kiro:<model>" → Kiro CLI (ACP), anything else → Claude."""
+"""Each actor's model picks its runtime: "<prefix>" / "<prefix>:<model>" whose prefix names a coding-agent CLI
+(domain/cli_agents.py: kiro, codex, gemini-cli, opencode, qwen-code) → that CLI over ACP; "<provider>:<model>" whose
+prefix is a model provider connection → the OpenAI compatible runtime (AO-69); anything else → Claude."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 
+from mimions.domain.cli_agents import profile_of
 from mimions.domain.run import TurnResult, is_kiro
 
 from .base import AgentRuntime, EventSink, ToolGate, TurnSpec
@@ -22,20 +24,23 @@ class RuntimeRouter:
         provider: AgentRuntime | None = None,
         *,
         is_provider: Callable[[str | None], bool] | None = None,
+        clis: dict[str, AgentRuntime] | None = None,
     ) -> None:
         self.claude = claude
         self.kiro = kiro
         self.provider = provider
         self.is_provider = is_provider or (lambda _model: False)
+        self.clis: dict[str, AgentRuntime] = {"kiro": kiro, **(clis or {})}  # CLI prefix → its runtime (AO-70)
         self.caps = claude.caps
 
     def _all(self) -> list[AgentRuntime]:
-        return [r for r in (self.claude, self.kiro, self.provider) if r is not None]
+        return [self.claude, *self.clis.values(), *([self.provider] if self.provider is not None else [])]
 
     def pick(self, model: str | None) -> AgentRuntime:
-        # Kiro first: a provider connection may never be called "kiro" (R-2), so "kiro:x" always means Kiro
-        if is_kiro(model):
-            return self.kiro
+        # CLIs first: a provider connection may never take a CLI's prefix (AO-70 BR-1), so "codex:x" always means Codex
+        profile = profile_of(model)
+        if profile is not None and profile.prefix in self.clis:
+            return self.clis[profile.prefix]
         if self.provider is not None and self.is_provider(model):
             return self.provider
         return self.claude

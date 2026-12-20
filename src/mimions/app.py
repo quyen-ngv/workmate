@@ -20,6 +20,7 @@ from mimions.config import Settings
 from mimions.core import http as core_http
 from mimions.core.events import EventBus
 from mimions.domain.chat import MessageKind
+from mimions.domain.cli_agents import KIRO, PROFILES
 from mimions.domain.errors import NotFound, PolicyDenied
 from mimions.domain.ids import new_id
 from mimions.domain.knowledge import SkillRef, SkillScope
@@ -31,6 +32,7 @@ from mimions.engine.reaper import reap_orphans
 from mimions.engine.scheduler import Scheduler
 from mimions.engine.timers import run_skill_curator, run_timers
 from mimions.engine.workspace import WorkspaceManager
+from mimions.runtimes.acp import AcpRuntime
 from mimions.runtimes.base import AgentRuntime
 from mimions.runtimes.claude_sdk import ClaudeSdkRuntime
 from mimions.runtimes.kiro_acp import KiroAcpRuntime
@@ -173,6 +175,7 @@ class Office:
             KiroAcpRuntime(cli_path=settings.kiro_cli_path, engine=settings.kiro_engine),
             OpenAICompatRuntime(self.providers.resolve, DbSessionStore(self.db)),
             is_provider=self.providers.is_provider,
+            clis={p.prefix: AcpRuntime(p) for p in PROFILES.values() if p != KIRO},  # Codex, Gemini CLI… over ACP (AO-70)
         )
         # sign-in and API checked before each ticket run (AO-49); a runtime given by a test has no CLI to ask
         self.preflight: Preflight | None = Preflight(self) if runtime is None and settings.preflight_enabled else None

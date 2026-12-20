@@ -37,3 +37,7 @@ test("AC-10 a local model's turn costs '$0'", () => {
 test("AC-8 a provider without a price reads its cost 'không đo được'", () => {
   assert.equal(costText({ input_tokens: 1200, cost_unmeasured: true }, null), "không đo được");
 });
+
+test("AO-70 AC-12 a CLI's cost priced by the office reads '(ước tính)'", () => {
+  assert.equal(costText({ input_tokens: 1000, output_tokens: 200, cost_estimated: true }, 0.004), "<$0.01 (ước tính)");
+});

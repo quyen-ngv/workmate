@@ -185,6 +185,8 @@ Goal: the change the approved plan describes, checked and committed.
   state). If the environment cannot take it (the tool records its error), write the line
   "AC-n: không chụp được: <lý do>" in a short `handoff` document (doc_put); people see it before the merge.
 - Run the project's build/test/lint if it has them. Commit with a clear message (no push to the main branch).
+- A test already red on main: the office runs the red tests again on main by itself (check repo:test and the merge
+  gate); do not build a worktree (`git worktree add`) to prove it.
 - No handoff document and no plan_steps needed (only the line above when a screenshot failed): say what changed and how to check it in the stage_complete summary.
 - Write a short `pr-description` (doc_put): first line what the change does as a command (at most 72 characters),
   a blank line, then why and how to check it in 2–4 lines. The office opens the pull request with it.""",
@@ -197,8 +199,9 @@ Goal: an automation design the people can approve.
 Goal: working, tested changes that follow the approved plan.
 - First call plan_steps. For code, test first: write failing tests for each AC (name or tag them with the AC id,
   e.g. test_ac1_…, @DisplayName("AC-1 …")), implement, make them pass, run the project's build/test/lint.
-- A test already red on main: write down its name and the main commit in the `handoff`; do not run the whole suite
-  to prove it.
+- A test already red on main: write down its name and the main commit in the `handoff`; the office runs the red
+  tests again on main by itself (check repo:test and the merge gate), so do not build a worktree (`git worktree add`)
+  to prove it, and do not run the whole suite.
 - Commit before stage_complete: the office then runs the tests once more with the code you changed put back to the
   merge base (the new tests must go red there). For a pure refactor whose tests stay green, write a line in the
   `handoff`: "không cần test đỏ: <lý do>".

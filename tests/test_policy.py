@@ -198,3 +198,43 @@ def test_shell_file_write_detection_cases():
     ]
     assert [c for c in deny if not R.search(c)] == []
     assert [c for c in allow if R.search(c)] == []
+
+
+# AO-61: AO-50, AO-56 and AO-59 built worktrees in .ao-tmp to look at main and could not remove them
+
+
+def in_mode(ws: Path, mode: str) -> ToolCallContext:
+    return ToolCallContext(position=Position(id="p", name="dev", title="Dev", policy=PositionPolicy()), workspace=ws, mode=mode)
+
+
+def test_ao61_ac7_git_worktree_add_points_to_the_office_checks(engine, ws):
+    verdict = engine.decide("Bash", {"command": "git worktree add .ao-tmp/main-check main"}, in_mode(ws, "workspace"))
+
+    assert (verdict.decision, "read the result of the office's checks" in verdict.reason) == (Decision.DENY, True)
+
+
+@pytest.mark.parametrize("mode", ["read_only", "folder", "full"])
+def test_ao61_ac7_git_worktree_add_is_denied_in_every_mode(engine, ws, mode):
+    verdict = engine.decide("Bash", {"command": "git worktree add .ao-tmp/main-check main"}, in_mode(ws, mode))
+
+    assert verdict.decision == Decision.DENY
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd /c/ws/AO-50 && git worktree add -q --detach .ao-tmp/gate-measure2 HEAD",
+        "git -C /c/ws/AO-59 worktree add .ao-tmp/main-check",
+    ],
+)
+def test_ao61_ac7_git_worktree_add_in_a_chain_or_another_folder_is_denied(engine, ws, command):
+    verdict = engine.decide("Bash", {"command": command}, in_mode(ws, "workspace"))
+
+    assert verdict.decision == Decision.DENY
+
+
+@pytest.mark.parametrize("command", ["git worktree list", "git status"])
+def test_ao61_ac8_reading_git_commands_still_run(engine, ws, command):
+    verdict = engine.decide("Bash", {"command": command}, in_mode(ws, "workspace"))
+
+    assert verdict.decision == Decision.ALLOW

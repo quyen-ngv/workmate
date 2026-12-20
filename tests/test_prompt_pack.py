@@ -244,6 +244,18 @@ def test_ao59_ac3_build_guide_records_a_test_red_on_main() -> None:
     assert "A test already red on main: write down its name and the main commit in the `handoff`" in build
 
 
+@pytest.mark.parametrize("template_name", ["code", "quick"])
+def test_ao61_ac6_build_guides_say_the_office_runs_red_tests_again_on_main(template_name: str) -> None:
+    build = _stage(template_name, "build")
+    assert "the office runs the red tests again on main by itself (check repo:test and the merge gate)" in build
+
+
+@pytest.mark.parametrize("template_name", ["code", "quick"])
+def test_ao61_ac6_build_guides_say_no_worktree_to_prove_it(template_name: str) -> None:
+    build = _stage(template_name, "build")
+    assert "do not build a worktree (`git worktree add`) to prove it" in build
+
+
 @pytest.mark.parametrize("template_name", ["code", "automation", "research", "doc"])
 def test_ao59_ac3_close_guide_runs_no_tests(template_name: str) -> None:
     close = _stage(template_name, "close")

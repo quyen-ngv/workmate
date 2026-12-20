@@ -134,7 +134,7 @@ def js_call(names: list[str], expression: str, prelude: str = "") -> Any:
     """Run team.js functions `names` in node with `prelude` stubs; the JSON of `expression`."""
     js = TEAM_JS.read_text(encoding="utf-8")
     sources = [js_source(js, name) for name in names]
-    stubs = "const esc = (s) => String(s ?? '');\n"
+    stubs = "const esc = (s) => String(s ?? '');\nconst icon = (n) => '[' + n + ']';\n"  # icons.js (c7f7b23) is not loaded
     program = stubs + prelude + "\n" + "\n".join(sources) + f"\n(async () => console.log(JSON.stringify(await ({expression}))))();\n"
     done = subprocess.run([NODE or "node", "-e", program], capture_output=True, text=True, encoding="utf-8", check=True)
     return json.loads(done.stdout)
@@ -254,9 +254,9 @@ def test_ac3_team_js_card_renders_every_round() -> None:
         {"n": 3, "limit": 3, "failed": ["repo:lint"], "summary": "thêm type hint"},
     ]}}  # fmt: skip
 
-    html = js_call(["card"], f"card({json.dumps(item)}, 'AO-1')")
+    html = js_call(["card"], f"card({json.dumps(item)}, 'AO-1')", prelude="const cardDraft = () => ({});")  # the typed note (AO-38)
 
-    assert "Vòng 1/3: ❌ repo:test" in html and "Vòng 2/3: ❌ repo:test, repo:lint" in html and "Vòng 3/3: ❌ repo:lint" in html
+    assert "Vòng 1/3: [x-circle] repo:test" in html and "Vòng 2/3: [x-circle] repo:test, repo:lint" in html and "Vòng 3/3: [x-circle] repo:lint" in html
     assert "AI ghi: thêm type hint" in html
     assert 'data-approve="1"' in html and "Cho thêm vòng" in html and "Tôi tự xử lý" in html
 

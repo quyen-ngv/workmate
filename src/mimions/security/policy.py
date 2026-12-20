@@ -148,6 +148,50 @@ WAIT_LOOP_REASON = (
     "must wait, wrap the loop in `timeout N` (timeout 300 bash -c '…')."
 )
 
+WHOLE_SUITE_REASON = (
+    "Do not run the whole test suite (pytest without a test file or -k): it takes about 10 minutes and holds a run "
+    "slot. Call test_related, or run the test files of what you changed (pytest tests/test_x.py, -k expr). The "
+    "office runs the whole suite at stage_complete when the ticket's test_scope is \"all\"; ask a person to set it "
+    "if the whole suite must run. A test already red on main: write down its name and the main commit, do not run "
+    "the suite to prove it."
+)
+_PYTHONS = {"python", "python3", "py"}
+_PYTESTS = {"pytest", "py.test"}
+
+
+def _pytest_args(argv: list[str]) -> list[str] | None:
+    """The arguments given to pytest when the command runs it (`pytest`, `py -m pytest`, `uv run [python -m] pytest`),
+    else None."""
+    if argv[:2] and shell.program_name(argv[0]) == "uv" and argv[1] == "run":
+        argv = argv[2:]
+        while argv and argv[0].startswith("-"):  # uv run --frozen …
+            argv = argv[1:]
+    if argv and shell.program_name(argv[0]) in _PYTHONS:
+        argv = argv[1:]
+        while argv and argv[0].startswith("-") and argv[0] != "-m":  # py -3 -m pytest
+            argv = argv[1:]
+        if argv[:2] != ["-m", "pytest"]:
+            return None
+        return argv[2:]
+    if argv and shell.program_name(argv[0]) in _PYTESTS:
+        return argv[1:]
+    return None
+
+
+def whole_suite(command: str, dialect: str = "sh") -> bool:
+    """True when a command of the line runs pytest without a test path (`/`, `\\`, `::`, `.py`) and without -k."""
+    if "test" not in command.lower():
+        return False
+    parts = shell.split(command, dialect)
+    for part in parts or []:
+        args = _pytest_args(shell.unwrap(part).argv)
+        if args is None or any(arg.startswith("-k") for arg in args):
+            continue
+        paths = [arg for arg in args if not arg.startswith("-")]
+        if not any(re.search(r"[/\\]|::|\.py$", arg) for arg in paths):
+            return True
+    return False
+
 HARD_DENY_COMMANDS = [
     re.compile(p, re.IGNORECASE)
     for p in (
@@ -313,6 +357,9 @@ class PolicyEngine:
             # A loop that sleeps until something happens can wait forever when that never comes (SI-6). A deny,
             # not an ask: the reason reaches the actor, and no mode or rule can let it through.
             return Verdict(Decision.DENY, Risk.EXEC, WAIT_LOOP_REASON)
+        if ctx.workspace is not None and whole_suite(cmd, dialect):
+            # AO-49 ran `uv run pytest -q` (about 10 minutes) at stage close and held a restart and AO-57 waiting
+            return Verdict(Decision.DENY, Risk.EXEC, WHOLE_SUITE_REASON)
         if ctx.workspace is not None and not cmd.lower().startswith(("powershell", "pwsh")):
             judged = self._chain(cmd, ctx, dialect)
             if judged is not None:

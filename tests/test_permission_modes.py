@@ -12,7 +12,14 @@ import pytest
 from mimions.app import position_template
 from mimions.domain.org import Position
 from mimions.security import shell
-from mimions.security.policy import WAIT_LOOP_REASON, Decision, PolicyEngine, ToolCallContext, office_tool
+from mimions.security.policy import (
+    WAIT_LOOP_REASON,
+    WHOLE_SUITE_REASON,
+    Decision,
+    PolicyEngine,
+    ToolCallContext,
+    office_tool,
+)
 
 
 @pytest.fixture
@@ -58,9 +65,9 @@ def decide(engine: PolicyEngine, c: ToolCallContext, command: str) -> Decision:
         "mkdir -p spikes/out && touch spikes/out/.keep",
         'git commit -m "fix(kiro): read file and command from permission _meta" -m "Co-Authored-By: Claude <noreply@anthropic.com>"',
         "git add -A && git commit -q -m 'x'",
-        "py -m pytest -q 2>&1 | tail -5",
+        "py -m pytest tests/test_kiro.py -q 2>&1 | tail -5",
         "timeout 150 uv run python spikes/p7_kiro_live.py 2>&1 | tail -30",
-        "uv run pytest -q > spikes/out.txt 2>&1",
+        "uv run pytest tests/test_kiro.py -q > spikes/out.txt 2>&1",
     ],
 )
 def test_reads_and_workspace_changes_run_without_a_click(engine, ws, command):
@@ -711,3 +718,62 @@ def test_ac12_powershell_unchanged(engine, ws):
     assert verdict.decision == Decision.DENY and verdict.reason.startswith(FILE_WRITE_REASON)
     assert shell.split(r"echo \$(whoami)", "ps") is None
     assert shell.split("echo '$(whoami)'", "ps") is None
+
+
+# ---- AO-59: the whole test suite ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "uv run pytest -q 2>&1 | tail -8",
+        "pytest",
+        "py -m pytest -x",
+        "uv run --frozen python -m pytest -q -p no:cacheprovider",
+        "timeout 900 pytest tests -q",
+        "git status && python3 -m pytest --maxfail=1",
+    ],
+)
+def test_ac1_whole_suite_is_denied_with_guidance(engine, ws, command):
+    verdict = engine.decide("Bash", {"command": command}, ctx(ws))
+    assert (verdict.decision, verdict.reason) == (Decision.DENY, WHOLE_SUITE_REASON), command
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"mode": "full"}, {"mode": "full", "trust_all": True}, {"mode": "folder", "allow_rules": ["Bash(*)"]}],
+)
+def test_ac1_whole_suite_denied_in_full_mode_and_trust(engine, ws, extra):
+    verdict = engine.decide("Bash", {"command": "uv run pytest -q"}, ctx(ws, **extra))
+    assert (verdict.decision, verdict.reason) == (Decision.DENY, WHOLE_SUITE_REASON)
+
+
+def test_ac1_whole_suite_reason_points_to_related_tests():
+    assert "test_related" in WHOLE_SUITE_REASON
+    assert 'test_scope is "all"' in WHOLE_SUITE_REASON
+
+
+def test_ac1_powershell_whole_suite_is_denied(engine, ws):
+    verdict = engine.decide("PowerShell", {"command": "uv run pytest -q"}, ctx(ws))
+    assert (verdict.decision, verdict.reason) == (Decision.DENY, WHOLE_SUITE_REASON)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "uv run pytest tests/test_x.py -q",
+        "pytest tests/a.py::test_one",
+        "pytest -k 'whole and suite' -q",
+        "py -m pytest test_policy.py",
+        r"pytest tests\test_policy.py -n0",
+        "uv run pytest -m live -n0 tests/test_kiro_live.py",
+    ],
+)
+def test_ac2_pytest_with_a_test_path_or_k_runs(engine, ws, command):
+    verdict = engine.decide("Bash", {"command": command}, ctx(ws))
+    assert verdict.decision == Decision.ALLOW, (command, verdict.reason)
+
+
+@pytest.mark.parametrize("command", ["grep -rn pytest src", "uv run python -m mimions.tests_report", "uv run ruff check"])
+def test_ac2_other_commands_are_not_the_whole_suite(engine, ws, command):
+    assert engine.decide("Bash", {"command": command}, ctx(ws)).reason != WHOLE_SUITE_REASON

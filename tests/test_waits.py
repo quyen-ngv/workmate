@@ -662,7 +662,7 @@ async def test_ao79_ac3_warning_gives_the_hold_with_its_reset_and_usage(office: 
 
     hold = office.scheduler.quota_hold()
 
-    assert hold == {"until": float(resets_at), "utilization": 0.94}
+    assert hold == {"until": float(resets_at), "utilization": 0.94, "kind": "five_hour"}
 
 
 async def test_ao79_ac3_report_without_warning_ends_the_hold(office: Office) -> None:
@@ -672,3 +672,103 @@ async def test_ao79_ac3_report_without_warning_ends_the_hold(office: Office) -> 
     hold = office.scheduler.quota_hold()
 
     assert hold is None
+
+
+# ---- AO-82: a warning lowers the cap by its kind and usage ---------------------------------------------------------
+
+THIRTY_SEVEN_HOURS = 37 * 3600
+
+
+def _weekly_warning(utilization: float, resets_in_s: int = THIRTY_SEVEN_HOURS) -> dict[str, Any]:
+    return {"status": "allowed_warning", "kind": "seven_day", "utilization": utilization, "resets_at": int(time.time() + resets_in_s)}
+
+
+async def test_ao82_ac1_weekly_warning_at_76_percent_keeps_every_slot(make_office: Callable[..., Any]) -> None:
+    office = await make_office(max_runs=4)
+
+    office.scheduler.observe_rate_limit(_weekly_warning(0.76))
+
+    assert office.scheduler.capacity == 4
+
+
+async def test_ao82_ac1_weekly_warning_at_76_percent_shows_no_band(make_office: Callable[..., Any]) -> None:
+    office = await make_office(max_runs=4)
+
+    office.scheduler.observe_rate_limit(_weekly_warning(0.76))
+
+    assert office.scheduler.quota_hold() is None
+
+
+async def test_ao82_ac1_weekly_warning_at_76_percent_starts_every_waiting_ticket(make_office: Callable[..., Any], runtime: FakeRuntime) -> None:
+    office = await make_office(max_runs=4)
+    runtime.hold = asyncio.Event()
+    office.scheduler.observe_rate_limit(_weekly_warning(0.76))
+    refund = await _ticket(office, "Hoàn tiền đơn hủy", stage=None)
+    invoice = await _ticket(office, "Xuất hoá đơn VAT", stage=None)
+
+    await office.scheduler.tick()
+
+    assert _running(office) == {refund.id, invoice.id}
+
+
+@pytest.mark.parametrize(("utilization", "runs"), [(0.849, 4), (0.85, 2), (0.899, 2), (0.90, 1), (0.94, 1)])
+async def test_ao82_ac1_weekly_warning_lowers_the_cap_near_the_limit(make_office: Callable[..., Any], utilization: float, runs: int) -> None:
+    office = await make_office(max_runs=4)
+
+    office.scheduler.observe_rate_limit(_weekly_warning(utilization))
+
+    assert office.scheduler.capacity == runs
+
+
+async def test_ao82_ac1_weekly_warning_near_the_limit_names_the_seven_day_limit(make_office: Callable[..., Any]) -> None:
+    office = await make_office(max_runs=4)
+    warning = _weekly_warning(0.88)
+    office.scheduler.observe_rate_limit(warning)
+
+    hold = office.scheduler.quota_hold()
+
+    assert hold == {"until": float(warning["resets_at"]), "utilization": 0.88, "kind": "seven_day"}
+
+
+async def test_ao82_ac1_weekly_warning_past_its_reset_no_longer_lowers_the_cap(make_office: Callable[..., Any]) -> None:
+    office = await make_office(max_runs=4)
+
+    office.scheduler.observe_rate_limit(_weekly_warning(0.92, resets_in_s=-60))
+
+    assert office.scheduler.capacity == 4
+
+
+async def test_ao82_ac2_five_hour_warning_at_93_percent_drops_the_cap_to_one(make_office: Callable[..., Any]) -> None:
+    office = await make_office(max_runs=4)
+
+    office.scheduler.observe_rate_limit(_quota_warning(0.93, int(time.time() + 3300)))
+
+    assert office.scheduler.capacity == 1
+
+
+async def test_ao82_ac2_rejected_pauses_every_run(make_office: Callable[..., Any]) -> None:
+    office = await make_office(max_runs=4)
+
+    office.scheduler.observe_rate_limit({"status": "rejected", "kind": "seven_day", "utilization": 1.0, "resets_at": int(time.time() + 3300)})
+
+    assert office.scheduler.capacity == 0
+
+
+async def test_ao82_ac2_five_hour_warning_holds_over_a_mild_weekly_one(make_office: Callable[..., Any]) -> None:
+    office = await make_office(max_runs=4)
+    office.scheduler.observe_rate_limit(_weekly_warning(0.76))
+    office.scheduler.observe_rate_limit(_quota_warning(0.93, int(time.time() + 3300)))
+
+    hold = office.scheduler.quota_hold()
+
+    assert (office.scheduler.capacity, hold["kind"]) == (1, "five_hour")
+
+
+async def test_ao82_ac2_five_hour_report_without_warning_keeps_the_weekly_warning(make_office: Callable[..., Any]) -> None:
+    office = await make_office(max_runs=4)
+    office.scheduler.observe_rate_limit(_weekly_warning(0.88))
+    office.scheduler.observe_rate_limit(_quota_warning(0.93, int(time.time() + 3300)))
+
+    office.scheduler.observe_rate_limit({"status": "allowed", "kind": "five_hour", "utilization": 0.4, "resets_at": int(time.time() + 3300)})
+
+    assert office.scheduler.capacity == 2

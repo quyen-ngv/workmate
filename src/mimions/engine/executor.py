@@ -22,7 +22,7 @@ from mimions.runtimes.router import is_kiro
 from mimions.services import pricing
 from mimions.services.chat import handle
 from mimions.services.checks import command_list, run_argv
-from mimions.services.models import pick_effort, pick_model, ticket_models
+from mimions.services.models import pick_effort, pick_model, ticket_models, with_stage_model
 from mimions.services.rules import inline_scoped
 from mimions.services.runs import LIVE_KEYS, ticket_session_key
 from mimions.tools import groups as tool_groups
@@ -327,8 +327,9 @@ class Executor:
             return _model_for(office, actor, position), effort
         team = await office.teams.get_team(ticket.team_id) if ticket.team_id else None
         chosen = ticket_models(ticket.models_json)
-        levels = [team.settings.model if team else None, office.settings.ai_model, actor.model, position.model]
-        return pick_model(chosen, ticket.stage, [*levels, office.settings.default_model]), pick_effort(chosen, ticket.stage, effort)
+        levels = [team.settings.model if team else None, office.settings.ai_model, actor.model, position.model, office.settings.default_model]
+        levels = with_stage_model(office.settings.stage_models.get(ticket.stage), levels)
+        return pick_model(chosen, ticket.stage, levels), pick_effort(chosen, ticket.stage, effort)
 
     def _runtime_suffix(self, model: str) -> str:
         """Sessions of each runtime live apart (Kiro, each model provider): one is never resumed on another."""
@@ -1088,6 +1089,7 @@ def _add(usage: Usage, cost: float, result: TurnResult) -> tuple[Usage, float]:
             output_tokens=usage.output_tokens + u.output_tokens,
             cache_read_tokens=usage.cache_read_tokens + u.cache_read_tokens,
             cache_write_tokens=usage.cache_write_tokens + u.cache_write_tokens,
+            cache_write_5m_tokens=usage.cache_write_5m_tokens + u.cache_write_5m_tokens,
             credits=round(usage.credits + u.credits, 4),
             model=u.model or usage.model,
             unmeasured=usage.unmeasured or u.unmeasured,  # one turn not measured: the run's total is not either

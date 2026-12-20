@@ -385,7 +385,7 @@ def build(
 ) -> StagePrompt:
     """`context`: the Context block the office built for a ticket in a pack flow (services/doccontext.py);
     `redo`: what a run after a rejection is told besides the reviewer's note; `directives`: the ticket's binding
-    directives (in the system prompt, so a resumed session has them too); `requirements_rev`: the approved revision
+    directives (in every message, so a resumed session gets those added after it started); `requirements_rev`: the approved revision
     of the requirements, which wins over the ticket's original description (AO-18)."""
     parts: dict[str, str] = {}
     team = f" of team {team_name}" if team_name else ""
@@ -420,19 +420,21 @@ def build(
     checks = ", ".join(stage.checks) or "none"
     parts["stage"] = "\n".join(
         [
-            f"# Current stage: {stage.id} (attempt {stage_run.attempt}) of workflow '{template.name}': {route}",
+            f"# Current stage: {stage.id} of workflow '{template.name}': {route}",
             f"Required documents: {outputs}. Checks before it can finish: {checks}. {gate}",
             "",
             _instructions(template, stage, office_runs_tests),
             stage.instructions.strip(),
-            "",
+        ]
+    ).strip()
+    parts["ticket"] = "\n".join(
+        [
             (
                 "Approved by people: " + ", ".join(approved) + ". Everything in these revisions, including the assumptions "
                 "they list, is confirmed: do not describe it as pending or waiting for confirmation."
             )
             if approved
             else "",
-            cd.render(directives or [], answer=cd.CHECK in stage.checks),
             "# Ticket",
             f"{ticket.key} — {ticket.title}" + (f" (Jira {ticket.jira_key})" if ticket.jira_key else ""),
             project_line,
@@ -443,24 +445,28 @@ def build(
             context.strip(),
         ]
     ).strip()
+    parts["directives"] = cd.render(directives or [], answer=cd.CHECK in stage.checks)
     parts["context"] = context.strip()
     body = dossier.strip()
     if len(body) > DOSSIER_LIMIT:
         body = body[:DOSSIER_LIMIT] + "\n…(truncated: read the full dossier with doc_get)"
     parts["dossier"] = f"# Dossier (current)\n{body}" if body else "# Dossier\n(empty: start it with dossier_update)"
-    # The system prompt holds only what stays the same for the whole stage session, so its cache is kept from turn to
-    # turn (AO-35). The dossier and what the team knows change: a fresh session reads them in its first message; a
-    # resumed one already has them in its transcript and reads the dossier again with doc_get when it needs to.
+    # The system prompt holds only what is the same for every ticket of the stage (how to work, safety, the stage and
+    # gate instructions), so tickets share its cache (AO-35, AO-77). What belongs to one ticket goes in the first
+    # message, which the transcript keeps for a resumed session; directives can be added at any time, so every message
+    # repeats them.
     system = "\n\n".join(p for p in (parts["base"], parts["rules"], parts["stage"]) if p)
 
     delta = [f"Now: {describe_now()}."]
     if not resumed:
-        delta += [p for p in (parts["known"], parts["dossier"]) if p]
+        delta += [p for p in (parts["known"], parts["dossier"], parts["ticket"]) if p]
+    if parts["directives"]:
+        delta.append(parts["directives"])
     reasons = wake.payload.get("reasons", [])
     redo_told = False
     if not resumed:
         delta += [
-            f"You start stage {stage.id} of {ticket.key} in a fresh session.",
+            f"You start stage {stage.id} (attempt {stage_run.attempt}) of {ticket.key} in a fresh session.",
             "",
             *([f"The approved requirements (rev {requirements_rev}) are the source of truth where the description below says otherwise."] if requirements_rev else []),
             "Ticket description:",

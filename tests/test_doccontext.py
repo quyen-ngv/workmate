@@ -257,7 +257,7 @@ async def test_a_pack_stage_reads_code_through_the_index_and_writes_from_templat
     base = prompt.parts["base"]
     assert "the code (Read/Grep/Glob)" not in base and "not a template" not in base and "## Shared environments" not in base
     assert "code_pack to start" in base and "comes only from\ndoc_template(<type>)" in base and "## Work in proportion" in base and "## Safety" in base
-    assert "# Context (worked out by the office)" in prompt.parts["stage"] and prompt.parts["context"].endswith("- x")
+    assert "# Context (worked out by the office)" in prompt.turn and prompt.parts["context"].endswith("- x")
     assert "Lines marked [doc] are the documents this stage is written from" in prompt.system and "code_read, code_outline or Read for a file" in prompt.system
 
     code = default_templates()["code"]

@@ -37,6 +37,7 @@ from mimions.domain.run import Run, RunKind, RunStatus, TurnStatus
 from mimions.domain.stage import StageDef, StageRun
 from mimions.domain.work import Ticket
 from mimions.runtimes.base import GateDecision, GateResult, TurnSpec
+from mimions.services.models import reviewer_model
 from mimions.tools.code_tools import CODE_TOOLS
 from mimions.tools.registry import BoundTool, ToolCtx
 
@@ -693,7 +694,7 @@ class CrossCheckService:
             prompt=prompt,
             cwd=cwd,
             system_prompt=part.system + language,
-            model=office.settings.ai_model or office.settings.default_model,
+            model=reviewer_model(ticket.models_json, office.settings.stage_models, [office.settings.ai_model, office.settings.default_model]),
             effort=office.settings.ai_effort,
             tools=["Read", "Grep", "Glob"],
             internal_tools=[BoundTool(t, ToolCtx(office, ai, position, run_id, ticket_id=ticket.id, workspace=cwd)) for t in CODE_TOOLS],

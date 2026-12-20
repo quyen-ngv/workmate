@@ -9,7 +9,7 @@ import { addUsage, lineText, nextWaiting, nowText, quotaText, restartView, waitV
 import { globList, ruleFiles, withFiles, withPaths } from "./rules.js";
 import { priorityLabel, priorityOptions } from "./priority.js";
 import { reasonRows, ticketRows } from "./waits.js";
-import { formatCost, isUnmeasured, usageText } from "./usage.js";
+import { cacheHitText, formatCost, isUnmeasured, usageText } from "./usage.js";
 import { catalogList, catalogOptions, filterCatalog, modelCatalog, PROVIDER_USE } from "./picker.js";
 
 const HEADERS = { "X-Requested-With": "mimions", "Content-Type": "application/json" };
@@ -1285,7 +1285,7 @@ function renderPane(key) {
       <div class="pane-meta">
         ${st.who?.length ? `<span>chờ ${esc(st.who.join(", "))}</span>` : ""}
         ${steps.length ? `<span>bước ${st.steps_done}/${steps.length}</span>` : ""}
-        <span>lần ${st.attempt || 1}</span><span title="stage: lần chạy hiện tại của giai đoạn · ticket: mọi lần chạy của ticket, kể cả review (cùng phạm vi với $)">stage ${usageText(st.usage)} · ticket ${usageText(st.ticket_usage)}${st.usage?.credits ? ` · ${Number(st.usage.credits).toFixed(2)} credit` : ""}${unmeasuredNote(st.ticket_usage)}</span>
+        <span>lần ${st.attempt || 1}</span><span title="stage: lần chạy hiện tại của giai đoạn · ticket: mọi lần chạy của ticket, kể cả review (cùng phạm vi với $)">stage ${usageText(st.usage)} · ticket ${usageText(st.ticket_usage)}${cacheHitText(st.ticket_usage) ? ` · ${cacheHitText(st.ticket_usage)}` : ""}${st.usage?.credits ? ` · ${Number(st.usage.credits).toFixed(2)} credit` : ""}${unmeasuredNote(st.ticket_usage)}</span>
         ${budgetChip(d.stage?.budget)}
         ${t.jira_url ? `<a href="${esc(t.jira_url)}" target="_blank" rel="noreferrer">${esc(t.jira_key)}</a>` : ""}
         ${t.pr_url ? `<a href="${esc(t.pr_url)}" target="_blank" rel="noreferrer">PR</a>` : ""}
@@ -2136,6 +2136,19 @@ function aiForm(ai) {
     <p class="hint">Kiro tính phí theo credit: số credit mỗi lượt hiện cạnh số token. Effort chỉ áp khi model hỗ trợ mức đó; mức không hỗ trợ thì giữ mặc định.${ai.kiro?.model ? ` Phiên Kiro gần nhất chạy model <code>${esc(ai.kiro.model)}</code>.` : ""}</p>`;
 }
 
+const STAGE_MODEL_TITLES = { reviewer: "Reviewer (review code, đối chiếu tài liệu)", close: "Bước close", pr: "Bước pr" };
+
+// The office's model of some stages (AO-77): under the ticket's own choice, over the team and the model above. Each
+// row saves alone; "Theo Cài đặt › AI" clears it.
+function stageModelsForm(ai) {
+  const row = ([stage, model]) => `<tr><td>${esc(STAGE_MODEL_TITLES[stage] || stage)}</td>
+      <td><select data-stage-model="${esc(stage)}" aria-label="Model · ${esc(stage)}">${modelOptions(ai, model || "", `Theo Cài đặt › AI (${ai.model})`)}</select>${browseButton()}</td>
+      <td><button class="btn small primary" data-save-stage-model="${esc(stage)}">Lưu</button></td></tr>`;
+  return `<h4>Model theo stage</h4>
+    <table class="list" data-stage-models>${Object.entries(ai.stage_models || {}).map(row).join("")}</table>
+    <p class="hint">Ticket chọn model riêng thì theo ticket. Chỉ áp khi model ở trên là Claude: office chạy Kiro hay nhà cung cấp khác thì giữ nguyên.</p>`;
+}
+
 async function pageSetup() {
   const [s, teamList, self, restart] = await Promise.all([aiSetup(), api("/api/team"), api("/api/self-improve"), api("/api/restart")]);
   state.restart = restart;
@@ -2150,6 +2163,7 @@ async function pageSetup() {
   sheet("Cài đặt", `
     <h3>AI</h3>
     ${aiForm(s.ai)}
+    ${stageModelsForm(s.ai)}
 
     <h3>Kiểm tra</h3>
     <div class="form"><label>Test chạy ở mỗi vòng kiểm tra<select data-test-scope>
@@ -2390,6 +2404,12 @@ document.addEventListener("click", (e) => {
     const model = other ? `kiro:${other.replace(/^kiro:/, "")}` : $('[data-ai="model"]').value;
     await api("/api/setup/ai", { method: "POST", body: { model, effort: $('[data-ai="effort"]').value } });
     toast("Đã lưu model và effort");
+    await pageSetup();
+  });
+  if (ds.saveStageModel) return act(async () => {
+    const stage = ds.saveStageModel;
+    await api("/api/setup/stage-models", { method: "POST", body: { stage_models: { [stage]: $(`[data-stage-model="${stage}"]`).value } } });
+    toast(`Đã lưu model của ${STAGE_MODEL_TITLES[stage] || stage}`);
     await pageSetup();
   });
   if (ds.kiroModels !== undefined) return act(async () => {

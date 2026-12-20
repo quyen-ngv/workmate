@@ -791,6 +791,10 @@ class AiBody(BaseModel):
     effort: str | None = None  # "" = the model's default
 
 
+class StageModelsBody(BaseModel):
+    stage_models: dict[str, str]  # stage → model; only the stages sent change
+
+
 def _argv(text: str) -> list[str] | list[list[str]] | None:
     """The commands of a form field, one per line, quotes respected: one line → an argv list (as before), several
     → a list of argv lists (run in order). None when empty; 422 for a quote that is never closed."""
@@ -922,6 +926,7 @@ def register_setup(app: FastAPI, office: Office) -> None:
             "ai": {
                 "name": office.settings.ai_name, "model": office.settings.ai_model or office.settings.default_model,
                 "effort": office.settings.ai_effort or "", "efforts": list(EFFORTS), "kiro": KiroAcpRuntime.options(),
+                "stage_models": office.settings.stage_models,
             },
             "tests": _tests_setup(office.settings),
             "budget": {"ticket_usd": office.settings.cost_cap_ticket_usd, "stage_usd": office.settings.cost_cap_stage_usd},
@@ -1084,6 +1089,23 @@ def register_setup(app: FastAPI, office: Office) -> None:
         data["ai_model"], data["ai_effort"] = model, effort
         path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
         return {"ok": True, "model": model, "effort": effort}
+
+    @app.post("/api/setup/stage-models")
+    async def setup_stage_models(body: StageModelsBody) -> dict[str, Any]:
+        """The office's model of some stages (AO-77 BR-1); "" = the stage follows the team and Settings › AI."""
+        import yaml
+
+        stage_models = {**office.settings.stage_models, **{stage.strip(): model.strip() for stage, model in body.stage_models.items()}}
+        if "" in stage_models:
+            raise HTTPException(422, "Thiếu tên stage")
+        before = office.settings.stage_models
+        office.settings.stage_models = stage_models
+        path = office.settings.config_path
+        data = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.exists() else {}
+        data["stage_models"] = stage_models
+        path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+        await office.audit.record("setup:stage_models", "changed", target="office", detail={"from": before, "to": stage_models})
+        return {"ok": True, "stage_models": stage_models}
 
     @app.post("/api/setup/tests")
     async def setup_tests(body: TestsBody) -> dict[str, Any]:

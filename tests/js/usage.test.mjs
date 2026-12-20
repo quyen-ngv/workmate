@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { costText, formatCost, formatTokens, usageText } from "../../src/mimions/web/static/team/usage.js";
+import { cacheHitText, costText, formatCost, formatTokens, usageText } from "../../src/mimions/web/static/team/usage.js";
 
 const CASES = JSON.parse(readFileSync(new URL("../fixtures/usage_format.json", import.meta.url), "utf-8"));
 
@@ -36,4 +36,16 @@ test("AC-10 a local model's turn costs '$0'", () => {
 
 test("AC-8 a provider without a price reads its cost 'không đo được'", () => {
   assert.equal(costText({ input_tokens: 1200, cost_unmeasured: true }, null), "không đo được");
+});
+
+test("AO-77 AC-12 read 967, write 23, input 10 reads 'cache 96,7%'", () => {
+  assert.equal(cacheHitText({ cache_read_tokens: 967, cache_write_tokens: 23, input_tokens: 10, output_tokens: 400 }), "cache 96,7%");
+});
+
+test("AO-77 AC-12 a ticket without tokens shows no cache hit", () => {
+  assert.equal(cacheHitText({}), "");
+});
+
+test("AO-77 AC-12 only output tokens shows no cache hit", () => {
+  assert.equal(cacheHitText({ output_tokens: 500 }), "");
 });

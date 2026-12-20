@@ -5,7 +5,10 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from mimions.domain.run import is_kiro, split_model
+
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
+REVIEWER = "reviewer"  # the key of review and cross-check runs in Settings › AI › Model theo stage
 
 
 def clean_choice(model: str | None, effort: str | None) -> dict[str, str]:
@@ -56,6 +59,14 @@ def with_choice(models: dict[str, Any], stage: str | None, choice: dict[str, str
     return updated
 
 
+def with_stage_model(stage_model: str | None, fallbacks: list[str | None]) -> list[str | None]:
+    """`fallbacks` (team > Settings › AI > …) with the office's model of the stage in front (AO-77 BR-1). It counts only
+    when the level it overrides is a Claude model: a stage never moves an office on Kiro or a model provider to Claude."""
+    following = next((m for m in fallbacks if m), "")
+    on_claude = not is_kiro(following) and not split_model(following)[0]
+    return [stage_model if on_claude else None, *fallbacks]
+
+
 def pick_model(models: dict[str, Any], stage: str, fallbacks: list[str | None]) -> str:
     """The model of a turn of `stage`: the stage's, the ticket's, then the first of `fallbacks` that is set (team >
     Settings › AI > actor > position > default)."""
@@ -64,6 +75,12 @@ def pick_model(models: dict[str, Any], stage: str, fallbacks: list[str | None]) 
         if model:
             return model
     return ""
+
+
+def reviewer_model(models_json: str | None, stage_models: dict[str, str], fallbacks: list[str | None]) -> str:
+    """The model of a review or cross-check run of a ticket: the ticket's choice, the office's model for "reviewer",
+    then `fallbacks` (AO-77 AC-8)."""
+    return pick_model(ticket_models(models_json), REVIEWER, with_stage_model(stage_models.get(REVIEWER), fallbacks))
 
 
 def pick_effort(models: dict[str, Any], stage: str, office_effort: str | None) -> str | None:

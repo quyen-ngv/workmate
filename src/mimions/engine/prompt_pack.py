@@ -25,7 +25,7 @@ from mimions.domain.run import WakeRequest
 from mimions.domain.stage import StageDef, StageRun, StageTemplate
 from mimions.domain.work import Comment, Interaction, InteractionKind, Ticket
 from mimions.engine import failures
-from mimions.engine.context import active_first, skill_line, thinking_line
+from mimions.engine.context import CONTINUATION_NOTE, active_first, skill_line, thinking_line
 
 DOSSIER_LIMIT = 12_000
 RULES_LIMIT = 14_000  # the guideline budget of services/rules.py fits in it: no rule is cut halfway
@@ -525,6 +525,8 @@ def build(
             delta += ["", f"Direction from {reason.get('by') or 'a person'}: {reason['steer']}"]
         if reason.get("retry") == "network":
             delta += ["", failures.resume_prompt(reason.get("command"))]
+        if reason.get("continuation"):
+            delta += ["", CONTINUATION_NOTE]
     if changes:
         delta += ["", "Requirement changes recorded on this ticket (newest last; they override the description):"]
         delta += [f"- {c.body}" for c in changes]

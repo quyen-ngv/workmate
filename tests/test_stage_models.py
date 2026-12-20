@@ -76,6 +76,15 @@ async def test_ao77_ac6_office_on_kiro_stays_on_kiro_at_close(office: Office) ->
     assert model == "kiro"  # TC-14
 
 
+@pytest.mark.parametrize("cli_model", ["codex", "gemini-cli", "codex:gpt-5-codex"])
+async def test_ao77_ac6_office_on_another_cli_agent_stays_on_it_at_close(office: Office, cli_model: str) -> None:
+    office.settings.ai_model = cli_model
+
+    model = await stage_model(office, "close")
+
+    assert model == cli_model  # TC-14
+
+
 async def test_ao77_ac6_office_on_a_model_provider_stays_on_it_at_close(office: Office) -> None:
     office.settings.ai_model = "ollama:qwen2.5-coder:32b"
 

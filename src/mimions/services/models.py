@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from mimions.domain.run import is_kiro, split_model
+from mimions.domain.cli_agents import profile_of
+from mimions.domain.run import split_model
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 REVIEWER = "reviewer"  # the key of review and cross-check runs in Settings › AI › Model theo stage
@@ -61,9 +62,10 @@ def with_choice(models: dict[str, Any], stage: str | None, choice: dict[str, str
 
 def with_stage_model(stage_model: str | None, fallbacks: list[str | None]) -> list[str | None]:
     """`fallbacks` (team > Settings › AI > …) with the office's model of the stage in front (AO-77 BR-1). It counts only
-    when the level it overrides is a Claude model: a stage never moves an office on Kiro or a model provider to Claude."""
+    when the level it overrides is a Claude model: a stage never moves an office on a CLI agent or a model provider to
+    Claude."""
     following = next((m for m in fallbacks if m), "")
-    on_claude = not is_kiro(following) and not split_model(following)[0]
+    on_claude = profile_of(following) is None and not split_model(following)[0]
     return [stage_model if on_claude else None, *fallbacks]
 
 

@@ -50,7 +50,7 @@ class Project(BaseModel):
     # How much the AI may do without a click (security/policy.py): read_only | workspace | full.
     permission_mode: str = "workspace"
     allow_rules: list[str] = Field(default_factory=list)  # "always allow" rules chosen on approval cards
-    # "Chạy từng ticket một" (SI-31): None = the default, on for code projects people work in (worktree/direct).
+    # "Chạy từng ticket một" (SI-31): None = not chosen, off (AO-47): only code stages on the same lines wait for each other.
     one_at_a_time: bool | None = None
     # "Tạo ticket khi CI nhánh chính đỏ" (AO-39): a red check on `main_branch` becomes a quick ticket. Off by default.
     ci_tickets: bool = False
@@ -71,9 +71,7 @@ class Project(BaseModel):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def runs_one_at_a_time(self) -> bool:
-        if self.one_at_a_time is not None:
-            return self.one_at_a_time
-        return self.kind == "code" and self.access in (ProjectAccess.WORKTREE, ProjectAccess.DIRECT)
+        return bool(self.one_at_a_time)
 
     @property
     def workspace_kind(self) -> WorkspaceKind:

@@ -41,6 +41,11 @@ def _quota_hold(info: dict[str, Any]) -> float:
     return float(resets)
 
 
+def _came_first(mine: str | None, theirs: str | None) -> bool:
+    """This ticket started its code stage before the other one (or the other never did): it does not wait for it."""
+    return mine is not None and (theirs is None or mine < theirs)
+
+
 def _slot(wake: WakeRequest) -> str:
     return "chat" if wake.ticket_id is None else f"ticket:{wake.ticket_id}"
 
@@ -55,7 +60,8 @@ class Scheduler:
         self._busy: dict[tuple[str, str], str] = {}  # (actor_id, slot) → run_id; slot is "ticket:<id>" or "chat"
         self._direct_busy: dict[str, str] = {}  # run_id → project_id, for projects edited in place
         self.waiting: dict[int, tuple[str, str]] = {}  # ticket_id → (ticket key it waits for, why): same files
-        self._prints: dict[int, tuple[float, tuple[dict[str, overlap.Ranges], dict[str, int]]]] = {}  # ticket_id → (read at, (parts of files it touches, their sizes))
+        # (ticket_id, reader) → (read at, (parts of files it touches, their sizes))
+        self._prints: dict[tuple[int, str], tuple[float, tuple[dict[str, overlap.Ranges], dict[str, int]]]] = {}
         self._paused_until = 0.0
         self._tickets_held_until = 0.0  # the quota is almost used up: no new ticket run before this (AO-49 BR-4)
         self.hold: str | None = None  # why no new ticket run starts now (a restart waits for the runs in progress)
@@ -147,12 +153,15 @@ class Scheduler:
         for wake in await self.office.wakes.pending(due_only=True):
             kind = "chat" if wake.ticket_id is None else "ticket"
             if self.hold and kind == "ticket":
+                await self._wait(wake, "restart")
                 continue  # stays in the store: it runs after the restart; a chat is still answered (AO-41)
             if kind == "ticket" and time.time() < self._tickets_held_until:
+                await self._wait(wake, "capacity")
                 continue  # a run started now would be rejected midway; runs in progress and chats go on (AO-49 BR-4)
             # One extra slot is reserved for chat so the user always gets an answer.
             limit = self.capacity + (1 if kind == "chat" and self.capacity > 0 else 0)
             if len(self._running) >= limit and not (self.capacity > 0 and len(self._running) < self.capacity + FINISH_SLOTS and await self._finishing(wake)):
+                await self._wait(wake, "capacity")
                 continue
             if (wake.actor_id, _slot(wake)) in self._busy:
                 continue  # that ticket (or the actor's chat) already has a run: never two on the same work
@@ -167,12 +176,19 @@ class Scheduler:
             async with self.office.db.tx() as tx:
                 if not await self.office.wakes.claim(wake.id, run_id, tx):
                     continue
+            if wake.ticket_id is not None:
+                await self.office.waits.end(wake.ticket_id)
             self._busy[(wake.actor_id, _slot(wake))] = run_id
             if direct_project:
                 self._direct_busy[run_id] = direct_project
             self._running[run_id] = asyncio.create_task(self._execute(wake, run_id, kind), name=run_id)
             started.append(run_id)
         return started
+
+    async def _wait(self, wake: WakeRequest, reason: str, cause_key: str | None = None) -> None:
+        """A ticket's wake is held now for `reason`: the stretch of waiting is kept for the numbers (AO-47)."""
+        if wake.ticket_id is not None:
+            await self.office.waits.track(wake.ticket_id, reason, cause_key)
 
     async def _direct_project(self, wake: WakeRequest) -> str | None:
         if wake.ticket_id is None:
@@ -202,6 +218,7 @@ class Scheduler:
         office = self.office
         actor = await office.org.get_actor(wake.actor_id)
         if actor.status != ActorStatus.ACTIVE:
+            await self._wait(wake, "paused")
             return False  # stays pending until the actor is resumed
         if wake.ticket_id is None:
             if wake.conversation_id is None:
@@ -217,61 +234,105 @@ class Scheduler:
             await office.wakes.drop(wake.id, f"ticket is {ticket.status.value} / reassigned")
             return False
         if ticket.paused:
+            await self._wait(wake, "paused")
             return False  # stays pending until someone resumes the ticket
         if await office.budget.over(ticket):
+            await self._wait(wake, "budget")
             return False  # a cost cap is reached (AO-24): paused again until a person raises the cap
-        if ticket.status == TicketStatus.BLOCKED and await office.tickets.queue_blockers(ticket.id):
+        if ticket.status == TicketStatus.BLOCKED and (fronts := await office.tickets.queue_blockers(ticket.id)):
             # waits its turn in the project's queue (SI-31): no run may make its worktree before the ticket in front
             # is closed; the wake runs when BLOCKERS_RESOLVED is coalesced into it
+            await self._wait(wake, "queue", fronts[0])
             return False
         # The stage is done and its gate card is open: the comments reach the AI after the answer.
         if ticket.stage and only_comments(wake.payload.get("reasons", [])) and await office.stages.waits_for_card(ticket):
+            return False  # a wait for a person: counted from the card itself (interactions)
+        if await self._collides(ticket):
+            await self._wait(wake, "overlap", self.waiting[ticket.id][0])
             return False
-        return not await self._collides(ticket)
+        return True
 
     async def _collides(self, ticket: Ticket) -> bool:
-        """A code stage waits while another ticket's code stage that touches one of the same files is running."""
-        why = await self._collision(ticket)
+        """A code stage waits while another ticket that came to its code stage first edits the same part of a file."""
+        found = await self._collision(ticket)
         before = self.waiting.get(ticket.id)
         # set or cleared in one step, after the answer is known: the status page reads it between two ticks
-        if why is None:
+        if found is None:
             self.waiting.pop(ticket.id, None)
-        else:
-            self.waiting[ticket.id] = why
-            if before is None or before[0] != why[0]:  # said once on the ticket, when the wait begins
-                await self.office.tickets.add_comment(
-                    ticket.id, f"⏸ Tạm {why[1]}. Mimions tự chạy tiếp khi {why[0]} xong lượt đang chạy, bạn không cần làm gì.", author_kind="system", author_id=None
-                )
-        return why is not None
+            return False
+        key, why, until = found
+        self.waiting[ticket.id] = (key, why)
+        if before is None or before[0] != key:  # said once on the ticket, when the wait begins
+            await self.office.tickets.add_comment(
+                ticket.id, f"⏸ Tạm {why}. Mimions tự chạy tiếp khi {key} {until}, bạn không cần làm gì.", author_kind="system", author_id=None
+            )
+        return True
 
-    async def _collision(self, ticket: Ticket) -> tuple[str, str] | None:
-        office = self.office
+    async def _collision(self, ticket: Ticket) -> tuple[str, str, str] | None:
+        """(key waited for, why, until when) of the first ticket this one must wait for, or None.
+
+        Rivals: the tickets running a code stage (what their plan names and their worktree changed), then the open
+        tickets of the project that already had a code stage and whose worktree still differs from main (not merged
+        yet). Of two tickets on the same lines, the one that came to its code stage first goes on (CD-3): a ticket that
+        finished its build is never held behind one that just started."""
         if not ticket.stage or not await self._edits_code(ticket):
             return None
-        others = [int(slot.split(":", 1)[1]) for (_, slot) in self._busy if slot.startswith("ticket:")]
-        for other_id in others:
-            if other_id == ticket.id:
+        since = await self._code_since(ticket)
+        running = {int(slot.split(":", 1)[1]) for (_, slot) in self._busy if slot.startswith("ticket:")} - {ticket.id}
+        for other_id in sorted(running):
+            other = await self.office.tickets.get(other_id)
+            if not other.stage or not await self._edits_code(other) or _came_first(since, await self._code_since(other)):
                 continue
-            other = await office.tickets.get(other_id)
-            if not other.stage or not await self._edits_code(other):
+            if files := await self._clash(ticket, other, overlap.footprint_lines):
+                return other.key, self._why(ticket, other, files), "xong lượt đang chạy"
+        for other in await self._unmerged_rivals(ticket, running):
+            theirs = await self._code_since(other)
+            if theirs is None or _came_first(since, theirs):
                 continue
-            mine, size = await self._footprint(ticket)
-            theirs, size2 = await self._footprint(other)
-            files = overlap.clashing(mine, theirs, {**size2, **size})
-            if files:
-                shown = ", ".join(files[:3]) + (f" (+{len(files) - 3})" if len(files) > 3 else "")
-                if self.waiting.get(ticket.id, ("", ""))[0] != other.key:
-                    log.warning("%s waits for %s: both edit %s", ticket.key, other.key, shown)
-                return other.key, f"chờ {other.key} vì cùng sửa một đoạn code trong {shown}"
+            if files := await self._clash(ticket, other, overlap.worktree_lines):
+                return other.key, self._why(ticket, other, files), "được merge vào nhánh chính"
         return None
 
-    async def _footprint(self, ticket: Ticket) -> tuple[dict[str, overlap.Ranges], dict[str, int]]:
+    async def _unmerged_rivals(self, ticket: Ticket, running: set[int]) -> list[Ticket]:
+        """The other open root tickets of the same project that have no run now (AO-47 AC-7)."""
+        if not ticket.project_id:
+            return []
+        rows = await self.office.db.fetchall(
+            "SELECT id FROM tickets WHERE project_id = ? AND id <> ? AND parent_id IS NULL AND stage IS NOT NULL "
+            "AND status NOT IN ('done', 'cancelled') ORDER BY id",
+            (ticket.project_id, ticket.id),
+        )
+        return [await self.office.tickets.get(r["id"]) for r in rows if r["id"] not in running]
+
+    async def _clash(self, ticket: Ticket, other: Ticket, read: overlap.FootprintReader) -> list[str]:
+        mine, size = await self._footprint(ticket, overlap.footprint_lines)
+        theirs, size2 = await self._footprint(other, read)
+        return overlap.clashing(mine, theirs, {**size2, **size})
+
+    def _why(self, ticket: Ticket, other: Ticket, files: list[str]) -> str:
+        shown = ", ".join(files[:3]) + (f" (+{len(files) - 3})" if len(files) > 3 else "")
+        if self.waiting.get(ticket.id, ("", ""))[0] != other.key:
+            log.warning("%s waits for %s: both edit %s", ticket.key, other.key, shown)
+        return f"chờ {other.key} vì cùng sửa một đoạn code trong {shown}"
+
+    async def _code_since(self, ticket: Ticket) -> str | None:
+        """When the ticket first started a stage that edits code (None: never)."""
+        tpl = await self.office.teams.template(ticket)
+        stages = [s.id for s in tpl.stages if overlap.edits_code(tpl, s.id)] if tpl else []
+        if not stages:
+            return None
+        row = await self.office.db.fetchone(
+            f"SELECT MIN(started_at) AS at FROM stage_runs WHERE ticket_id = ? AND stage IN ({','.join('?' * len(stages))})", (ticket.id, *stages)
+        )
+        return row["at"] if row else None
+
+    async def _footprint(self, ticket: Ticket, read: overlap.FootprintReader) -> tuple[dict[str, overlap.Ranges], dict[str, int]]:
         """The parts of files a ticket touches and their sizes, read again at most every FOOTPRINT_TTL_S (it asks
         git: not on every tick)."""
-        at, found = self._prints.get(ticket.id, (0.0, ({}, {})))
+        at, found = self._prints.get((ticket.id, read.__name__), (0.0, ({}, {})))
         if time.monotonic() - at > FOOTPRINT_TTL_S:
-            found = await overlap.footprint_lines(self.office, ticket)
-            self._prints[ticket.id] = (time.monotonic(), found)
+            found = await read(self.office, ticket)
+            self._prints[(ticket.id, read.__name__)] = (time.monotonic(), found)
         return found
 
     async def _edits_code(self, ticket: Ticket) -> bool:

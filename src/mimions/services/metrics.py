@@ -10,8 +10,11 @@ from statistics import median
 from typing import Any
 
 from mimions.core.schedule import from_iso
+from mimions.services.stages import WAITING_KINDS
+from mimions.services.waits import REASONS
 
 MAX_DAYS = 3650
+WAIT_TICKETS_SHOWN = 30
 
 
 async def outcome(db: Any, *, project_id: str | None = None, days: float = 30) -> dict[str, Any]:
@@ -136,6 +139,41 @@ async def outcome(db: Any, *, project_id: str | None = None, days: float = 30) -
     review["fix_rate"] = _rate(review["fixed"], review["findings"])
     out["review"] = review
     return out
+
+
+async def waits(db: Any, *, project_id: str | None = None, days: float = 30) -> dict[str, Any]:
+    """Time tickets waited in the last `days` days, by reason and by ticket (AO-47): the stretches of `ticket_waits`
+    plus the cards that waited for a person. Only the part of a stretch inside the window counts; one still open
+    counts up to now. Seconds."""
+    days = min(max(days, 1), MAX_DAYS)
+    now = datetime.now(UTC)
+    since = (now - timedelta(days=days)).isoformat(timespec="seconds")
+    until = now.isoformat(timespec="seconds")
+    scope, params = ("AND t.project_id = ?", [project_id]) if project_id else ("", [])
+    rows = await db.fetchall(
+        "SELECT t.key, w.reason, w.started_at, w.ended_at FROM ticket_waits w JOIN tickets t ON t.id = w.ticket_id "
+        f"WHERE (w.ended_at IS NULL OR w.ended_at > ?) {scope}",
+        [since, *params],
+    )
+    cards = await db.fetchall(
+        "SELECT t.key, 'human' AS reason, i.created_at AS started_at, i.resolved_at AS ended_at FROM interactions i "
+        f"JOIN tickets t ON t.id = i.ticket_id WHERE i.kind IN ({','.join('?' * len(WAITING_KINDS))}) "
+        f"AND (i.resolved_at IS NULL OR i.resolved_at > ?) {scope}",
+        [*WAITING_KINDS, since, *params],
+    )
+    by_reason = {reason: {"reason": reason, "seconds": 0.0, "count": 0} for reason in REASONS}
+    by_ticket: dict[str, dict[str, Any]] = {}
+    for row in [*rows, *cards]:
+        seconds = _seconds(max(row["started_at"], since), min(row["ended_at"] or until, until))
+        if not seconds:
+            continue
+        by_reason[row["reason"]]["seconds"] += seconds
+        by_reason[row["reason"]]["count"] += 1
+        ticket = by_ticket.setdefault(row["key"], {"key": row["key"], "seconds": 0.0, "reasons": {}})
+        ticket["seconds"] += seconds
+        ticket["reasons"][row["reason"]] = ticket["reasons"].get(row["reason"], 0.0) + seconds
+    tickets = sorted(by_ticket.values(), key=lambda t: -t["seconds"])
+    return {"since": since, "reasons": list(by_reason.values()), "tickets": tickets[:WAIT_TICKETS_SHOWN]}
 
 
 def _rate(part: int, whole: int) -> float | None:

@@ -20,7 +20,7 @@ from mimions.domain.errors import NotFound, OfficeError
 from mimions.domain.queue import order_board
 from mimions.domain.stage import TEMPLATE_TITLES, default_templates, stage_marks
 from mimions.domain.team import LOCAL_OWNER_ID, MCP_DEFAULT_ALLOWED, TeamSettings
-from mimions.domain.work import TicketStatus
+from mimions.domain.work import Priority, TicketStatus
 from mimions.engine.activity import doing
 from mimions.runtimes import kiro_acp
 from mimions.runtimes.kiro_acp import KiroAcpRuntime
@@ -52,6 +52,11 @@ class TaskBody(BaseModel):
     mode: str | None = None
     model: str | None = None  # None / "" = Settings › AI
     effort: str | None = None
+    priority: Priority = Priority.MEDIUM
+
+
+class PriorityBody(BaseModel):
+    priority: Priority
 
 
 class ModelsBody(BaseModel):
@@ -307,7 +312,8 @@ def register(app: FastAPI, office: Office) -> None:
         chosen = clean_choice(body.model, body.effort)  # before the ticket exists: a wrong effort creates nothing
         by = await acting_user(request, office)
         ticket = await office.tickets.create(
-            title[:200], description=body.description or title, project_id=body.project_id or office.chat.default_project_id, created_by=by
+            title[:200], description=body.description or title, project_id=body.project_id or office.chat.default_project_id, created_by=by,
+            priority=body.priority,
         )
         if chosen:
             await office.tickets.set_models(ticket.id, chosen)
@@ -1105,9 +1111,10 @@ def register_setup(app: FastAPI, office: Office) -> None:
     @app.get("/api/metrics")
     async def metrics(project: str = "", days: float = 30) -> dict[str, Any]:
         """Outcome numbers of the stage-flow tickets (services/metrics.py): merges, cost, gates sent back, failing checks."""
-        from mimions.services.metrics import outcome
+        from mimions.services.metrics import outcome, waits
 
         data = await outcome(office.db, project_id=project or None, days=days)
+        data["waits"] = await waits(office.db, project_id=project or None, days=days)
         data["projects"] = [{"id": p.id, "name": p.name} for p in await office.projects.list() if not p.is_default]
         return data
 
@@ -1146,6 +1153,15 @@ def register_setup(app: FastAPI, office: Office) -> None:
         ticket = await office.tickets.set_check_options(key, clean_options(chosen))
         await office.audit.record("ticket:checks", "changed", target=ticket.key, detail={"from": ticket_options(before), "to": ticket_options(ticket)})
         return {"ticket": ticket.model_dump(), "options": ticket_options(ticket), "office": _tests_setup(office.settings)}
+
+    @app.post("/api/tickets/{key}/priority")
+    async def ticket_priority(key: str, body: PriorityBody) -> dict[str, Any]:
+        """The ticket's priority: a higher one runs first when a slot frees (AO-47); a run in progress is not cut."""
+        before = await office.tickets.get(key)
+        ticket = await office.tickets.set_priority(key, body.priority)
+        await office.audit.record("ticket:priority", "changed", target=ticket.key, detail={"from": before.priority.value, "to": ticket.priority.value})
+        office.scheduler.kick()
+        return ticket.model_dump()
 
     @app.post("/api/tickets/{key}/models")
     async def ticket_model(key: str, body: ModelsBody) -> dict[str, Any]:

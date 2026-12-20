@@ -85,6 +85,7 @@ GIT_WORKTREE_ADD_REASON = (
 )
 FOLDER_MODE_RULE = "mode:folder"  # offered on a card: switch the project to the folder mode
 CHECK_LOG = "check-*.txt"  # the full log of a check the office ran (CheckRunner._save)
+CLAUDE_TOOL_RESULTS = "tool-results"  # where Claude Code saves a tool output too long to show, per session
 
 
 READ_TOOLS = {"Read", "Glob", "Grep", "LS", "NotebookRead"}
@@ -230,6 +231,11 @@ def _home_sensitive() -> list[Path]:
     return paths
 
 
+def _claude_project_dir(workspace: Path) -> str:
+    """The folder Claude Code keeps a workspace's sessions in: every character but a letter or digit becomes '-'."""
+    return re.sub(r"[^A-Za-z0-9]", "-", str(workspace))
+
+
 def _protected_forms(prot: Path) -> list[str]:
     """The ways a shell command can spell a protected location, lowercase with forward slashes."""
     # AO-49 read office.db through `py -c "sqlite3.connect('C:/Users/.../office.db')"`: on Windows str(prot) has
@@ -251,6 +257,7 @@ class PolicyEngine:
         # protected_dirs: our own data dir (db, config, secrets) — never reachable by actors.
         self.protected = [p.resolve() for p in [*_home_sensitive(), *(protected_dirs or [])]]
         self._protected_spellings = [form for prot in self.protected for form in _protected_forms(prot)]
+        self._claude_projects = (Path.home() / ".claude" / "projects").resolve()
 
     def decide(self, tool: str, args: dict[str, Any], ctx: ToolCallContext, *, external: bool = False) -> Verdict:
         """external: one of our own tools that acts outside the machine (Jira comment, pull request…)."""
@@ -302,6 +309,9 @@ class PolicyEngine:
             # Glob/Grep without a path search the cwd, which is the workspace.
             return Verdict(Decision.ALLOW if ctx.workspace else Decision.ASK, risk)
         target = self._resolve(str(raw), ctx.workspace)
+        if not write and self._own_tool_result(target, ctx.workspace):
+            # Claude Code saves a long tool output there and tells the AI to Read it; ~/.claude stays protected (AO-75).
+            return Verdict(Decision.ALLOW, risk)
         if self._is_protected(target):
             return Verdict(Decision.DENY, risk, f"{raw} is a protected location")
         if ctx.workspace and _within(target, ctx.workspace):
@@ -326,6 +336,16 @@ class PolicyEngine:
 
     def _is_protected(self, target: Path) -> bool:
         return any(_within(target, p) for p in self.protected)
+
+    def _own_tool_result(self, target: Path, workspace: Path | None) -> bool:
+        """`target` (resolved) is under ~/.claude/projects/<this workspace>/<session>/tool-results/."""
+        if workspace is None:
+            return False
+        try:
+            parts = target.relative_to(self._claude_projects / _claude_project_dir(workspace)).parts
+        except ValueError:
+            return False
+        return len(parts) >= 2 and parts[1] == CLAUDE_TOOL_RESULTS
 
     @staticmethod
     def _resolve(raw: str, workspace: Path | None) -> Path:

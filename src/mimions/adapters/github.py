@@ -430,5 +430,17 @@ class GitHub:
             return WebhookEvent(kind="pr_comment", repo=repo, ref=str(head.get("ref") or ""), commit=str(head.get("sha") or ""), pr_id=pr_id, raw=payload)
         if event in CI_EVENTS:
             subject = payload.get("check_run") or payload.get("check_suite") or {}
-            return WebhookEvent(kind="ci", repo=repo, commit=str(subject.get("head_sha") or payload.get("sha") or ""), raw=payload)
+            commit = str(subject.get("head_sha") or payload.get("sha") or "")
+            if event == "check_run" and subject:
+                branch = str((subject.get("check_suite") or {}).get("head_branch") or "")
+                return WebhookEvent(kind="ci", repo=repo, ref=branch, commit=commit, check=self._check_run(subject), raw=payload)
+            if event == "status":  # a commit status names no single branch: `ref` stays empty
+                check = CiCheck(
+                    name=str(payload.get("context") or ""),
+                    state=STATUS_STATES.get(str(payload.get("state") or ""), "running"),
+                    description=str(payload.get("description") or ""),
+                    url=str(payload.get("target_url") or ""),
+                )
+                return WebhookEvent(kind="ci", repo=repo, commit=commit, check=check, raw=payload)
+            return WebhookEvent(kind="ci", repo=repo, commit=commit, raw=payload)
         return WebhookEvent(kind="other", repo=repo, raw=payload)

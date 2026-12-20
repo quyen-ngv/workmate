@@ -7,10 +7,17 @@ Everything outside the office (Jira, Confluence, Bitbucket, GitHub…) is reache
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import contextlib
+import os
+import re
 from collections.abc import Awaitable, Iterable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from mimions.codeintel.sync import auth_env
+from mimions.core.http import git_tls_config
 from mimions.domain.errors import OfficeError
 from mimions.ports.code import CiCheck, CloneAuth, RepoRef
 from mimions.ports.connection import Capability, ConnectionSpec, ConnectorError, Scope
@@ -97,6 +104,13 @@ class ConnectedCodeHost:
         pr = await self._do(self.adapter.pr_get(self._ref(repo), pr_id))
         return {"id": pr.id, "state": pr.state.upper(), "title": pr.title, "url": pr.url, "approvals": None, "head": pr.head_commit}
 
+    async def head(self, repo: str, branch: str) -> str:
+        """The head commit of a branch; "" when the adapter cannot tell."""
+        read = getattr(self.adapter, "head", None)
+        if read is None:
+            return ""
+        return str(await self._do(read(self._ref(repo), branch)) or "")
+
     async def ci(self, repo: str, commit: str) -> list[dict[str, Any]]:
         """The checks and builds of a commit as {name, state, description, url, ref}. [] when the adapter reads no CI."""
         read = getattr(self.adapter, "ci_checks", None)
@@ -165,3 +179,56 @@ async def pr_host(office: Office, scope: Scope | None, url: str, *, write: bool 
         if parsed is not None:
             return host, parsed[0], parsed[1]
     return None
+
+
+async def run_git(cwd: Path, *args: str, timeout: float = 120, env: dict[str, str] | None = None) -> tuple[int, str]:
+    """`env`: extra variables for this one git process (credentials and TLS settings never go into argv or .git/config)."""
+    proc = await asyncio.create_subprocess_exec(
+        "git", "-C", str(cwd), *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env={**os.environ, **env} if env else None
+    )
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout)
+    except TimeoutError:
+        proc.kill()
+        return 124, "timeout"
+    return proc.returncode or 0, out.decode("utf-8", "replace").strip()
+
+
+async def push_branch(office: Office, ticket_id: int, workspace: Path, hosts: list[Any], *, repo: str = "", destination: str = "") -> str:
+    """Push the ticket's branch to its remote (before a pull request, and before an external check at stage build,
+    AO-37). Returns the branch; raises OfficeError when it cannot."""
+    ticket = await office.tickets.get(ticket_id)
+    project = await office.projects.get(ticket.project_id) if ticket.project_id else None
+    if project is not None and project.code_connection and not hosts:
+        raise OfficeError(f"The code host connection «{project.code_connection}» is off, missing its secret or cannot write: a person fixes it in Cài đặt › Kết nối.")
+    bound = hosts[0] if project is not None and project.code_connection else None  # the project's own code host
+    if bound is not None and not repo:
+        raise OfficeError("The project has a code host connection but no repository: a person sets it in Cài đặt › Repo / dự án.")
+    code, branch = await run_git(workspace, "rev-parse", "--abbrev-ref", "HEAD")
+    if code != 0 or branch in ("HEAD", ""):
+        raise OfficeError("The workspace is not on a branch.")
+    destination = destination or (project.main_branch if project else "main")
+    if branch == destination:
+        raise OfficeError(f"You are on {destination}; work on the ticket branch.")
+    auth = await bound.git_auth(repo, write=True) if bound is not None else None
+    if auth is not None:
+        # The branch goes to the connection's repository with the connection's credential, handed to git through its
+        # environment only: nothing is written to .git/config and the token is redacted from whatever git prints.
+        for secret in (auth.password, auth.bearer, base64.b64encode(f"{auth.username}:{auth.password}".encode()).decode() if auth.password else ""):
+            office.redact.register(secret)
+        code, out = await run_git(workspace, "push", auth.url, f"HEAD:refs/heads/{branch}", env=auth_env(auth, git_tls_config()))
+        out = office.redact(out)
+        _code, origin = await run_git(workspace, "remote", "get-url", "origin")
+        if code == 0 and _code == 0 and origin and bound.same_repo(origin) is False:
+            await office.tickets.add_comment(
+                ticket.id,
+                f"⚠️ origin của thư mục làm việc ({re.sub(r'://[^/@]+@', '://', origin)[:200]}) không phải repo «{bound.repo.slug}» của kết nối "
+                f"«{bound.spec.id}». Nhánh {branch} đã được push lên repo của kết nối, pull request mở ở đó.",
+                author_kind="system",
+                author_id=None,
+            )
+    else:  # no connection bound to the project: the folder's own remote and whatever credential git has on this machine
+        code, out = await run_git(workspace, "push", "-u", "origin", branch)
+    if code != 0:
+        raise OfficeError(f"git push failed: {out[-800:]}")
+    return branch

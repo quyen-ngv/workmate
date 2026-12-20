@@ -26,7 +26,7 @@ from mimions.runtimes import kiro_acp
 from mimions.runtimes.kiro_acp import KiroAcpRuntime
 from mimions.services.docflow import pack_templates
 from mimions.services.models import EFFORTS, clean_choice, ticket_models, with_choice
-from mimions.services.stages import stage_title
+from mimions.services.stages import WAITING_KINDS, stage_title
 
 
 class LinkBody(BaseModel):
@@ -265,9 +265,12 @@ def register(app: FastAPI, office: Office) -> None:
                 "cancelled_count": cancelled_count,
             }
         statuses = [s for s in TicketStatus if s not in CLOSED]
+        # a ticket without stages is listed too while a card waits on it, or nobody sees its question (AO-52)
         rows = await office.db.fetchall(
-            f"SELECT id FROM tickets WHERE stage IS NOT NULL AND status IN ({','.join('?' * len(statuses))}) ORDER BY updated_at DESC LIMIT 300",
-            [s.value for s in statuses],
+            f"SELECT id FROM tickets t WHERE status IN ({','.join('?' * len(statuses))}) AND (stage IS NOT NULL OR EXISTS ("
+            "SELECT 1 FROM interactions i WHERE i.ticket_id = t.id AND i.status = 'pending'"
+            f" AND i.kind IN ({','.join('?' * len(WAITING_KINDS))}))) ORDER BY updated_at DESC LIMIT 300",
+            [*(s.value for s in statuses), *WAITING_KINDS],
         )
         queue = await office.tickets.queue_positions()
         items = []
@@ -694,6 +697,7 @@ class SetupProject(BaseModel):
     repo_url: str | None = None  # slug or link of the repository; with a connection it is saved as the canonical slug
     code_connection: str | None = None  # id of the code-host connection; "" unbinds, None leaves it
     main_branch: str = ""  # empty: leave it
+    ci_tickets: bool | None = None  # "Tạo ticket khi CI nhánh chính đỏ" (AO-39); None: leave it
     test: str = ""
     build: str = ""
     lint: str = ""
@@ -962,7 +966,7 @@ def register_setup(app: FastAPI, office: Office) -> None:
         try:
             project = await office.projects.configure(
                 project.id, team_id=body.team_id or None, repo=body.repo_url or None, profile=profile, code_connection=body.code_connection,
-                main_branch=body.main_branch or None, warnings=warnings,
+                main_branch=body.main_branch or None, ci_tickets=body.ci_tickets, warnings=warnings,
             )  # fmt: skip
         except OfficeError:
             if not body.id:  # the repository was refused: a project created by this very request is taken back

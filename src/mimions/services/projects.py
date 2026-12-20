@@ -81,6 +81,7 @@ class ProjectService:
         code_connection: str | None = None,
         repo: str | None = None,
         main_branch: str | None = None,
+        ci_tickets: bool | None = None,
         warnings: list[str] | None = None,
     ) -> Project:
         """Team copilot fields: which team owns the project, code or reference repo, its build/test profile, and which
@@ -97,7 +98,9 @@ class ProjectService:
             from .checks import check_profile  # every way a profile is saved: no secret-looking variable names, sane timeouts
 
             check_profile(profile)
-        updates: dict[str, Any] = {k: v for k, v in {"team_id": team_id, "kind": kind, "profile": profile, "test_command": test_command}.items() if v is not None}
+        updates: dict[str, Any] = {
+            k: v for k, v in {"team_id": team_id, "kind": kind, "profile": profile, "test_command": test_command, "ci_tickets": ci_tickets}.items() if v is not None
+        }
         wanted = repo if repo is not None else repo_url
         if main_branch is not None and main_branch.strip():
             branch = main_branch.strip()

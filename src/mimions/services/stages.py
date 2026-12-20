@@ -1340,6 +1340,8 @@ class StageService:
         if running:  # the tokens of the turn going now, before its end adds them to the stage (AO-16)
             for key, n in (await office.runs.live_usage(ticket.id)).items():
                 usage[key] = int(usage.get(key) or 0) + n
+        # every run of the ticket, review runs too: the same runs whose cost_usd the budget chip adds up (AO-46)
+        ticket_usage = await office.runs.usage_summary(ticket_ids=[ticket.id])
         return {
             "ticket": ticket.key,
             "title": ticket.title,
@@ -1357,6 +1359,7 @@ class StageService:
             "steps": [s.model_dump() for s in steps],
             "steps_done": sum(1 for s in steps if s.done),
             "usage": usage,
+            "ticket_usage": ticket_usage,
             "paused": ticket.paused,
             "jira_key": ticket.jira_key,
             "pr_url": ticket.pr_url,

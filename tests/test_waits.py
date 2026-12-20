@@ -16,7 +16,7 @@ from mimions.app import Office
 from mimions.config import Settings
 from mimions.domain.ids import new_id, utcnow
 from mimions.domain.run import WakeSource
-from mimions.domain.work import Priority, Project, ProjectAccess, Ticket, TicketStatus
+from mimions.domain.work import InteractionKind, Priority, Project, ProjectAccess, Ticket, TicketStatus
 from mimions.engine import scheduler as scheduler_module
 from mimions.services.metrics import waits
 
@@ -530,6 +530,47 @@ async def test_ac8_one_slot_left_goes_to_the_high_ticket_and_the_medium_one_wait
 
     assert _running(office) == {high.id}
     assert await _waits_of(office, medium) == [{"reason": "capacity", "cause_key": None, "ended_at": None}]
+
+
+async def test_ac8_running_ticket_with_another_wake_does_not_wait_for_capacity(make_office: Callable[..., Any], runtime: FakeRuntime) -> None:
+    # review F1: a comment on a ticket that is running adds a wake; the run is not a wait
+    office = await make_office(max_runs=1)
+    runtime.hold = asyncio.Event()
+    running = await _ticket(office, "đang chạy", stage=None)
+    await office.scheduler.tick()
+    await office.wakes.enqueue(await _ai(office), WakeSource.COMMENT, ticket_id=running.id, payload={"comment_id": 1})
+
+    await office.scheduler.tick()
+
+    assert await _waits_of(office, running) == []
+
+
+async def test_r1_wait_ends_when_the_ticket_only_waits_for_its_gate_card(office: Office) -> None:
+    # review F2: the time a gate card is open is counted as `human` from the card, never twice
+    ticket = await _ticket(office, "chờ duyệt", stage="plan")
+    await _drop_wakes(office, ticket)
+    await _entered(office, ticket, "plan", _ago(hours=1))
+    await office.db.execute("UPDATE stage_runs SET outcome = 'completed', finished_at = ? WHERE ticket_id = ?", (_ago(minutes=30), ticket.id))
+    await office.interactions.create(InteractionKind.APPROVE_STAGE, {"stage": "plan"}, ticket_id=ticket.id)
+    await office.wakes.enqueue(await _ai(office), WakeSource.COMMENT, ticket_id=ticket.id, payload={"comment_id": 1})
+    await office.waits.track(ticket.id, "capacity")
+
+    await office.scheduler.tick()
+
+    rows = await _waits_of(office, ticket)
+    assert [r["reason"] for r in rows] == ["capacity"] and rows[0]["ended_at"] is not None
+
+
+async def test_r1_wait_ends_when_the_wake_of_a_reassigned_ticket_is_dropped(office: Office) -> None:
+    # review F2: a dropped wake leaves no wait open for ever
+    ticket = await _ticket(office, "giao lại", stage=None)
+    await office.waits.track(ticket.id, "capacity")
+    await office.db.execute("UPDATE tickets SET assignee_actor_id = NULL WHERE id = ?", (ticket.id,))
+
+    await office.scheduler.tick()
+
+    rows = await _waits_of(office, ticket)
+    assert [r["reason"] for r in rows] == ["capacity"] and rows[0]["ended_at"] is not None
 
 
 async def test_ac8_critical_ticket_never_cuts_a_run_in_progress(make_office: Callable[..., Any], runtime: FakeRuntime) -> None:

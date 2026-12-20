@@ -158,13 +158,13 @@ class Scheduler:
             if kind == "ticket" and time.time() < self._tickets_held_until:
                 await self._wait(wake, "capacity")
                 continue  # a run started now would be rejected midway; runs in progress and chats go on (AO-49 BR-4)
+            if (wake.actor_id, _slot(wake)) in self._busy:
+                continue  # that ticket (or the actor's chat) already has a run: never two on the same work, and no wait
             # One extra slot is reserved for chat so the user always gets an answer.
             limit = self.capacity + (1 if kind == "chat" and self.capacity > 0 else 0)
             if len(self._running) >= limit and not (self.capacity > 0 and len(self._running) < self.capacity + FINISH_SLOTS and await self._finishing(wake)):
                 await self._wait(wake, "capacity")
                 continue
-            if (wake.actor_id, _slot(wake)) in self._busy:
-                continue  # that ticket (or the actor's chat) already has a run: never two on the same work
             if not await self._eligible(wake):
                 continue
             direct_project = await self._direct_project(wake)
@@ -232,6 +232,7 @@ class Scheduler:
         ticket = await office.tickets.get(wake.ticket_id)
         if ticket.status in CLOSED or ticket.assignee_actor_id != wake.actor_id:
             await office.wakes.drop(wake.id, f"ticket is {ticket.status.value} / reassigned")
+            await office.waits.end(ticket.id)  # nothing is left to wait for: the new assignee's wake opens its own
             return False
         if ticket.paused:
             await self._wait(wake, "paused")
@@ -246,7 +247,8 @@ class Scheduler:
             return False
         # The stage is done and its gate card is open: the comments reach the AI after the answer.
         if ticket.stage and only_comments(wake.payload.get("reasons", [])) and await office.stages.waits_for_card(ticket):
-            return False  # a wait for a person: counted from the card itself (interactions)
+            await office.waits.end(ticket.id)  # a wait for a person: counted from the card itself, never twice
+            return False
         if await self._collides(ticket):
             await self._wait(wake, "overlap", self.waiting[ticket.id][0])
             return False

@@ -28,7 +28,7 @@ from mimions.engine import failures
 from mimions.engine.context import active_first, skill_line, thinking_line
 
 DOSSIER_LIMIT = 12_000
-RULES_LIMIT = 8_000
+RULES_LIMIT = 14_000  # the guideline budget of services/rules.py fits in it: no rule is cut halfway
 
 BASE = """\
 # How you work

@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 EDIT_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
+FILE_TOOLS = ("Read", *EDIT_TOOLS)  # the tools that give the AI a rule scoped to the file (AO-34)
 DEFAULT_TIMEOUT_S = 20.0
 NOTE_LIMIT = 1500  # characters of the command's output that reach the AI
 PLACEHOLDER = "{file}"
@@ -24,7 +25,12 @@ PLACEHOLDER = "{file}"
 
 def edited_file(tool: str, args: dict[str, Any]) -> str | None:
     """The path an editing tool was given, as the AI wrote it (None for any other tool)."""
-    if tool not in EDIT_TOOLS:
+    return touched_file(tool, args) if tool in EDIT_TOOLS else None
+
+
+def touched_file(tool: str, args: dict[str, Any]) -> str | None:
+    """The path a tool that reads or edits one file was given, as the AI wrote it (None for any other tool)."""
+    if tool not in FILE_TOOLS:
         return None
     value = args.get("notebook_path") if tool == "NotebookEdit" else args.get("file_path")
     return value if isinstance(value, str) and value.strip() else None

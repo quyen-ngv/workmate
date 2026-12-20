@@ -5,7 +5,7 @@ import { answeredText, cardList, inboxTickets, sideOrder, systemLine } from "./c
 import { icon } from "./icons.js";
 import { mountIde } from "./ide.js";
 import { ciLink, ciView } from "./ci.js";
-import { addUsage, lineText, nextWaiting, nowText, quotaText, restartView, waitView, waitingOf } from "./live.js";
+import { addUsage, lineText, nextWaiting, nowText, quotaText, restartHoldText, restartView, waitView, waitingOf } from "./live.js";
 import { globList, ruleFiles, withFiles, withPaths } from "./rules.js";
 import { priorityLabel, priorityOptions } from "./priority.js";
 import { reasonRows, ticketRows } from "./waits.js";
@@ -397,6 +397,12 @@ function quotaLine() {
   return text ? `<div class="quota-line">${icon("clock")} ${esc(text)}</div>` : "";
 }
 
+// New ticket runs wait for the restart on a merged change of the office's code (AO-83), like the quota band.
+function restartHoldLine() {
+  const text = restartHoldText(state.board.restart_hold);
+  return text ? `<div class="quota-line">${icon("clock")} ${esc(text)}</div>` : "";
+}
+
 function renderSidebar() {
   const { closed_count } = state.board;
   const needsYou = inboxTickets(state.board.tickets).length;  // the number "Cần tôi" lists (AO-52)
@@ -419,6 +425,7 @@ function renderSidebar() {
     <div class="brand"><img class="logo" src="/static/team/logo.svg" alt=""> Mimions
       ${needsYou ? `<span class="badge" title="Việc đang chờ bạn">${needsYou} cần bạn</span>` : ""}</div>
     ${restartLine()}
+    ${restartHoldLine()}
     ${quotaLine()}
     <div class="side-scroll">
       <button class="space chat-home ${state.focus ? "" : "on"}" data-chat-home><span class="ico">${icon("chat-bubble-left-right")}</span><span class="name">Trò chuyện với ${esc(state.chat.ai?.name || "Mimions")}</span>${state.chat.pending.length ? `<span class="badge">${state.chat.pending.length}</span>` : ""}</button>

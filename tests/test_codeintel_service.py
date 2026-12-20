@@ -4,6 +4,7 @@ repository's pass (AO-13), the order of passes, and the upkeep of index.db (chec
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -13,7 +14,9 @@ from typing import Any
 import pytest
 
 import mimions.services.codeintel as codeintel_mod
-from mimions.codeintel.index import state_of
+from mimions.codeintel.index import index_repo, state_of
+from mimions.codeintel.query import CodeQuery
+from mimions.codeintel.store import IndexStore
 from mimions.codeintel.sync import SyncError, local_source
 from mimions.ports.intel import IndexState
 from mimions.services.codeintel import CodeIntelService, Repo
@@ -384,3 +387,207 @@ async def test_ac7_drop_vacuums_and_keeps_the_other_repo(tmp_path: Path) -> None
 
 async def test_ac7_drop_of_an_unknown_repo_is_false(tmp_path: Path) -> None:
     assert await service_in(tmp_path).drop("nope") is False
+
+
+# ---- AO-86: a tool never runs a pass itself and waits for one INDEX_WAIT_S at most; a pass stops at shutdown ---------
+
+
+def gated_source(service: CodeIntelService) -> tuple[asyncio.Event, list[str]]:
+    """Passes wait for the gate before they read their source (a big repo after a restart); the list counts them."""
+    gate, started = asyncio.Event(), []
+    real = service.source
+
+    async def source(repo: Repo) -> Any:
+        started.append(repo.slug)
+        await gate.wait()
+        return await real(repo)
+
+    service.source = source  # type: ignore[method-assign]
+    return gate, started
+
+
+async def left_indexing(tmp_path: Path, service: CodeIntelService) -> Repo:
+    """What a killed office leaves (20/12 09:33): a repo indexed once, behind its source, its row stuck 'indexing'."""
+    a = git_repo(tmp_path, "a")
+    await service.index(a)
+    add_function(a)
+    service.store.ensure_repo("a", state="indexing")
+    return a
+
+
+async def ready_soon(service: CodeIntelService, repo: Repo) -> None:
+    async def ready() -> bool:
+        state = (await service.status([repo]))[0]
+        return state.state == "ready" and not state.updating
+
+    end = time.monotonic() + 15
+    while not await ready():
+        assert time.monotonic() < end, "timed out"
+        await asyncio.sleep(0.05)
+
+
+async def test_ac2_code_outline_on_a_repo_left_indexing_answers_from_its_index(tmp_path: Path) -> None:
+    service = service_in(tmp_path)
+    a = await left_indexing(tmp_path, service)
+    gate, _ = gated_source(service)
+
+    text = await asyncio.wait_for(code_tools.code_outline({"path": "gen/m1.py"}, tool_ctx(service, [a])), timeout=5)
+
+    gate.set()
+    assert "f_1" in text and "added" not in text
+    assert "đang cập nhật" in text
+
+
+async def test_ac2_a_repo_left_indexing_gets_one_background_pass_for_two_calls(tmp_path: Path) -> None:
+    service = service_in(tmp_path)
+    a = await left_indexing(tmp_path, service)
+    gate, started = gated_source(service)
+    ctx = tool_ctx(service, [a])
+    await asyncio.wait_for(code_tools.code_outline({"path": "gen/m1.py"}, ctx), timeout=5)
+    await asyncio.wait_for(code_tools.code_outline({"path": "gen/m1.py"}, ctx), timeout=5)
+
+    gate.set()
+    await ready_soon(service, a)
+
+    assert started == ["a"]
+    assert service.store.repo("a")["indexed_commit"] == git(a.path, "rev-parse", "HEAD")  # type: ignore[arg-type,index]
+
+
+async def test_ac2_repo_list_on_a_repo_left_indexing_answers_at_once(tmp_path: Path) -> None:
+    """AO-87 (20/12 10:32): repo_list right after a restart waited 8 minutes for a pass."""
+    service = service_in(tmp_path)
+    a = await left_indexing(tmp_path, service)
+    gate, _ = gated_source(service)
+
+    text = await asyncio.wait_for(code_tools.repo_list({}, tool_ctx(service, [a])), timeout=5)
+
+    gate.set()
+    assert text.startswith("- a: indexing (đang cập nhật)")
+
+
+async def test_ac3_a_tool_on_a_repo_never_indexed_says_use_read_grep_after_the_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(code_tools, "INDEX_WAIT_S", 0.2)
+    service = service_in(tmp_path)
+    a = git_repo(tmp_path, "a")
+    gate, _ = gated_source(service)
+
+    with pytest.raises(code_tools.ToolError, match="Chỉ mục đang cập nhật, dùng Read/Grep"):
+        await asyncio.wait_for(code_tools.code_outline({"path": "gen/m1.py"}, tool_ctx(service, [a])), timeout=5)
+
+    gate.set()
+
+
+async def test_ac3_the_first_pass_goes_on_after_the_tool_gave_up(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(code_tools, "INDEX_WAIT_S", 0.2)
+    service = service_in(tmp_path)
+    a = git_repo(tmp_path, "a")
+    gate, _ = gated_source(service)
+    with pytest.raises(code_tools.ToolError):
+        await code_tools.code_search({"query": "f_1"}, tool_ctx(service, [a]))
+
+    gate.set()
+    await ready_soon(service, a)
+
+    assert service.store.repo("a")["indexed_commit"] == git(a.path, "rev-parse", "HEAD")  # type: ignore[arg-type,index]
+
+
+async def test_ac3_a_first_pass_done_within_the_limit_answers_as_usual(tmp_path: Path) -> None:
+    service = service_in(tmp_path)
+    a = git_repo(tmp_path, "a")
+
+    text = await code_tools.code_outline({"path": "gen/m1.py"}, tool_ctx(service, [a]))
+
+    assert "f_1" in text and "Read/Grep" not in text and "đang cập nhật" not in text
+
+
+async def test_ac3_repo_list_answers_within_the_limit_while_a_first_pass_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(code_tools, "INDEX_WAIT_S", 0.2)
+    service = service_in(tmp_path)
+    a = git_repo(tmp_path, "a")
+    gate, _ = gated_source(service)
+
+    text = await asyncio.wait_for(code_tools.repo_list({}, tool_ctx(service, [a])), timeout=5)
+
+    gate.set()
+    assert "- a:" in text and "(đang cập nhật)" in text
+
+
+def change_modules(repo: Repo, n: int) -> None:
+    assert repo.path is not None
+    for i in range(n):
+        target = repo.path / f"gen/m{i}.py"
+        target.write_text(target.read_text(encoding="utf-8") + f"\n\ndef added_{i}() -> int:\n    return {i}\n", encoding="utf-8")
+    git(repo.path, "add", "-A")
+    git(repo.path, *IDENT, "commit", "-q", "-m", "change every module")
+
+
+def stop_on_read(source: Any, stop: threading.Event, at: int) -> list[str]:
+    """The office starts to shut down while the pass reads its `at`-th file; returns the files it read."""
+    read = source.read_many
+    seen: list[str] = []
+
+    def read_many(files: Any) -> Any:
+        for f, data in read(files):
+            seen.append(f.path)
+            if len(seen) == at:
+                stop.set()
+            yield f, data
+
+    source.read_many = read_many
+    return seen
+
+
+def index_stopped_at_second_file(tmp_path: Path) -> tuple[IndexStore, Repo, str, list[str]]:
+    store = IndexStore(tmp_path / "index.db")
+    a = git_repo(tmp_path, "a", 5)
+    index_repo(store, "a", local_source(a.path))  # type: ignore[arg-type]
+    old = git(a.path, "rev-parse", "HEAD")  # type: ignore[arg-type]
+    change_modules(a, 5)
+    source, stop = local_source(a.path), threading.Event()  # type: ignore[arg-type]
+    seen = stop_on_read(source, stop, 2)
+    index_repo(store, "a", source, stop=stop)
+    return store, a, old, seen
+
+
+def test_ac6_a_pass_told_to_stop_reads_no_file_after_the_current_one(tmp_path: Path) -> None:
+    _, _, _, seen = index_stopped_at_second_file(tmp_path)
+
+    assert len(seen) == 2
+
+
+def test_ac6_a_stopped_pass_keeps_the_commit_and_the_files_it_had(tmp_path: Path) -> None:
+    store, _, old, _ = index_stopped_at_second_file(tmp_path)
+
+    row = store.repo("a")
+    assert (row["indexed_commit"], row["state"]) == (old, "ready")  # type: ignore[index]
+    assert CodeQuery(store).search("added_", ["a"]) == []
+
+
+async def test_ac7_stop_ends_a_running_pass_within_two_seconds(tmp_path: Path) -> None:
+    service = service_in(tmp_path)
+    big = git_repo(tmp_path, "big", 300)
+    in_tx = slow_passes(service, {"big": 0.05})  # ~15 s of writing
+    running = asyncio.create_task(service.index(big))
+    await wait_until(in_tx["big"].is_set)
+
+    started = time.monotonic()
+    service.stop()
+    service.close()
+    state = await asyncio.wait_for(running, timeout=2)
+
+    assert time.monotonic() - started <= 2
+    assert state.indexed_commit is None
+
+
+async def test_ac7_a_locked_checkpoint_after_a_pass_is_only_logged(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    service = service_in(tmp_path)
+
+    def locked() -> None:
+        raise sqlite3.OperationalError("database table is locked")
+
+    service.store.checkpoint = locked  # type: ignore[method-assign]
+
+    state = await service.index(git_repo(tmp_path, "a"))
+
+    assert state.state == "ready"
+    assert "checkpoint of index.db failed: database table is locked" in caplog.text

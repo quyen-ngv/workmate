@@ -45,6 +45,7 @@ SUPERVISED_ENV = "MIMIONS_SUPERVISED"
 HOLD_PREFIX = "restart sau "  # the scheduler's hold while a merged change waits for its restart
 MARKER = "self_restart.json"  # written before the exit: which ticket, main before and after the merge
 RESULT = "self_restart_result.json"  # written by the supervisor when it rolled back
+EXIT_REQUESTED = "exit-requested.json"  # written when the office asks to exit: the supervisor kills it if it does not (AO-86)
 MAX_ROLLBACKS = 2  # a change rolled back this many times is given up
 DIGEST_LIMIT = 9000
 OPEN_STATES = ("open", "merged", "restarting")

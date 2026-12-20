@@ -30,9 +30,11 @@ from typing import IO, Any
 
 from mimions.config import load_settings
 from mimions.proctree import kill_tree
-from mimions.services.selfimprove import MARKER, RESTART_EXIT, RESULT, SUPERVISED_ENV
+from mimions.services.selfimprove import EXIT_REQUESTED, MARKER, RESTART_EXIT, RESULT, SUPERVISED_ENV
 
 HEALTH_TIMEOUT_S = 120  # a new version must answer /healthz within this long
+RESTART_WAIT_S = 60  # the office asked to exit and is still alive this long after: its tree is killed (Owner, AO-86 Q4)
+POLL_S = 1.0
 CRASH_DELAYS_S = (2, 5, 15, 30, 60, 120, 300)  # the pause before each start after a crash, growing while it repeats
 STABLE_S = 600  # running this long resets the crash pause
 DEPENDENCY_FILES = ("pyproject.toml", "uv.lock")
@@ -116,7 +118,10 @@ class Child:
 
 
 class Supervisor:
-    def __init__(self, args: argparse.Namespace, *, health_timeout_s: float = HEALTH_TIMEOUT_S, crash_delays_s: tuple[float, ...] = CRASH_DELAYS_S) -> None:
+    def __init__(
+        self, args: argparse.Namespace, *, health_timeout_s: float = HEALTH_TIMEOUT_S, crash_delays_s: tuple[float, ...] = CRASH_DELAYS_S,
+        restart_wait_s: float = RESTART_WAIT_S,
+    ) -> None:  # fmt: skip
         self.settings = load_settings(Path(args.home) if args.home else None)
         self.data = self.settings.data_dir
         host = args.host or self.settings.web_host
@@ -128,6 +133,7 @@ class Supervisor:
         self.env = {**os.environ, SUPERVISED_ENV: "1", "PYTHONIOENCODING": "utf-8"}
         self.health_timeout_s = health_timeout_s
         self.crash_delays_s = crash_delays_s
+        self.restart_wait_s = restart_wait_s
         self.current: Child | None = None
 
     # ---- the marker the office leaves before a restart -----------------------------------------------------
@@ -160,8 +166,31 @@ class Supervisor:
     def start(self) -> Child:
         argv = [*self.base, *([] if self.browser else ["--no-browser"])]
         self.browser = False  # the browser opens once, not at every restart
+        (self.data / EXIT_REQUESTED).unlink(missing_ok=True)  # one left by an earlier process is not this one's
         self.current = Child(argv, self.env, self.data / "logs" / "serve.log")
         return self.current
+
+    def exit_requested(self) -> tuple[int, float] | None:
+        """(the exit code the office asked for, when it asked as a time.time()), or None while it has not."""
+        path = self.data / EXIT_REQUESTED
+        try:
+            code = int(json.loads(path.read_text(encoding="utf-8")).get("code", RESTART_EXIT))
+            return code, path.stat().st_mtime
+        except (OSError, ValueError, AttributeError):
+            return None
+
+    def wait(self, child: Child) -> int:
+        """The child's exit code. Once the office asked to exit it has restart_wait_s to do so; a process still alive
+        after that (20/12 10:09: an index thread kept it 10 minutes) is killed with its tree, as if it had exited."""
+        while True:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                child.proc.wait(timeout=POLL_S)
+                return child.wait()
+            asked = self.exit_requested()
+            if asked is not None and time.time() - asked[1] > self.restart_wait_s:
+                say(f"office xin thoát (mã {asked[0]}) nhưng sau {self.restart_wait_s:.0f}s vẫn chạy: dừng cả cây tiến trình")
+                child.stop()
+                return asked[0]
 
     def healthy(self, child: Child) -> bool:
         deadline = time.monotonic() + self.health_timeout_s
@@ -198,7 +227,7 @@ class Supervisor:
                     continue
             else:
                 say(f"office đang chạy (pid {child.proc.pid})")
-                code = child.wait()
+                code = self.wait(child)
             if code == RESTART_EXIT:
                 say("office xin khởi động lại trên code mới")
                 crashes, updating = 0, True

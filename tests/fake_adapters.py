@@ -10,13 +10,14 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Awaitable, Callable
 from typing import Any, ClassVar
 
 from pydantic import BaseModel
 
 from mimions.adapters import registry
 from mimions.app import Office
-from mimions.ports.code import PrComment, PullRequest, RepoRef
+from mimions.ports.code import CiCheck, PrComment, PullRequest, RepoRef
 from mimions.ports.connection import Capability, ConnectionSpec, ConnectorError, Health
 from mimions.ports.docs import Issue, Page, PageRef
 
@@ -53,6 +54,11 @@ class FakeCodeHost(_Base):
     state: ClassVar[str] = "open"
     comments: ClassVar[list[PrComment]] = []
     replies: ClassVar[list[tuple[int | None, str]]] = []
+    head: ClassVar[str] = ""  # the pull request's head commit
+    checks: ClassVar[dict[str, list[CiCheck]]] = {}  # commit → its CI checks
+    errors: ClassVar[dict[str, str]] = {}  # check name → what `ci_errors` tells
+    ci_failure: ClassVar[ConnectorError | None] = None  # raised by `ci_checks` when set
+    on_ci: ClassVar[Callable[[], Awaitable[Any]] | None] = None  # awaited once inside `ci_checks`: what happens meanwhile
 
     def parse_pr_url(self, url: str) -> tuple[RepoRef, int] | None:
         m = re.match(r"^https://git\.test/([\w-]+/[\w-]+)/pull/(\d+)", url)
@@ -64,7 +70,18 @@ class FakeCodeHost(_Base):
         return PullRequest(id=7, title=title, state="open", url=f"https://git.test/{repo.slug}/pull/7", source=source, destination=destination)
 
     async def pr_get(self, repo: RepoRef, pr_id: int) -> PullRequest:
-        return PullRequest(id=pr_id, title="x", state=FakeCodeHost.state, merged=FakeCodeHost.state == "merged")
+        return PullRequest(id=pr_id, title="x", state=FakeCodeHost.state, merged=FakeCodeHost.state == "merged", head_commit=FakeCodeHost.head)
+
+    async def ci_checks(self, repo: RepoRef, commit: str) -> list[CiCheck]:
+        if FakeCodeHost.ci_failure is not None:
+            raise FakeCodeHost.ci_failure
+        meanwhile, FakeCodeHost.on_ci = FakeCodeHost.on_ci, None
+        if meanwhile is not None:
+            await meanwhile()
+        return list(FakeCodeHost.checks.get(commit, []))
+
+    async def ci_errors(self, repo: RepoRef, check: CiCheck) -> str:
+        return FakeCodeHost.errors.get(check.name, "")
 
     async def pr_comments(self, repo: RepoRef, pr_id: int) -> list[PrComment]:
         return list(FakeCodeHost.comments)
@@ -129,6 +146,7 @@ def install() -> None:
     for name, cls in FAKES.items():
         registry.register(name, cls)
     FakeCodeHost.created, FakeCodeHost.state, FakeCodeHost.comments, FakeCodeHost.replies = [], "open", [], []
+    FakeCodeHost.head, FakeCodeHost.checks, FakeCodeHost.errors, FakeCodeHost.ci_failure, FakeCodeHost.on_ci = "", {}, {}, None, None
     FakeTracker.issues, FakeTracker.searches, FakeTracker.comments = {}, [], []
     FakeWiki.published = []
 

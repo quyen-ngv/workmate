@@ -1,0 +1,28 @@
+# AO-13: code tools still hung while a long pass held its write transaction, and between two passes.
+title: Tool code đọc qua kết nối riêng; lượt đang chờ khoá cũng tính là bận
+description: |
+  `CodeIntelService` (src/mimions/services/codeintel.py) đọc chỉ mục qua cùng kết nối mà lượt index ghi. Khi một lượt
+  của repo lớn đang mở giao dịch ghi, `code_outline` của repo khác vẫn treo hoặc đọc phải phần chưa commit. Thêm nữa,
+  giữa lúc một lượt nhả khoá và lượt đang chờ được đánh thức, `self._lock.locked()` là False nên tool xếp hàng sau
+  lượt đang chờ.
+
+  Cần:
+  - Tool (`query`, `ensure`, `status`) đọc qua một kết nối `IndexStore` riêng cho việc đọc (WAL): chỉ thấy phần đã
+    commit, không bị câu lệnh dài của lượt đang chạy giữ. Với store ":memory:" thì dùng chung store. `close()` đóng cả hai.
+  - Thuộc tính `busy`: True khi khoá đang bị giữ hoặc còn lượt `index()` đang chạy hay đang chờ khoá.
+  - Mọi chỗ trước đây xét `self._lock.locked()` để quyết định đọc chỉ mục đang có thì xét `busy`.
+  - Repo có chỉ mục (đã có indexed_commit, state "ready" hoặc "indexing") mà lượt của chính nó đang xếp hàng hoặc đang
+    chạy thì `ensure` trả ngay trạng thái đã commit với `updating=True`.
+  - Kiểm bằng một lượt thật của repo 300 file đang ghi: `code_outline` của repo khác trả lời trong 5 giây, có
+    "đang cập nhật", và không thấy phần chưa commit.
+base_commit: 2bb39efbdb16f7a847d1a87165fab405f20068dc
+fix_commit: 0b65a397b3dea1d6da254782ccbc89d554e37f46
+tests:
+  - tests/test_codeintel_service.py::test_ac12_ac1_code_outline_answers_while_a_real_pass_of_a_big_repo_writes_the_db
+  - tests/test_codeintel_service.py::test_ac1_a_pass_waiting_for_the_lock_counts_as_busy
+must_change:
+  - src/mimions/services/codeintel.py
+profile:
+  setup: uv sync
+  test: uv run pytest
+  lint: uv run ruff check

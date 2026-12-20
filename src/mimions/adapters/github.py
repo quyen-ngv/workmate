@@ -14,7 +14,7 @@ import httpx
 from pydantic import BaseModel, Field, field_validator
 
 from mimions.adapters._http import TIMEOUT_S, Http, host_of, now_iso, owner_repo, tls
-from mimions.ports.code import ChangedFile, CloneAuth, PrComment, PullRequest, RepoRef, TreeEntry, WebhookEvent
+from mimions.ports.code import ChangedFile, CiCheck, CloneAuth, PrComment, PullRequest, RepoRef, TreeEntry, WebhookEvent
 from mimions.ports.connection import Capability, ConnectorError, Health
 
 LABEL = "GitHub"
@@ -48,6 +48,25 @@ COMMENT_EVENTS = frozenset({"pull_request_review", "pull_request_review_comment"
 CONVERSATION_EVENT = "issue_comment"  # a comment in the conversation of a pull request arrives as a comment on an issue
 
 FILE_STATUS = {"added": "added", "removed": "removed", "modified": "modified", "renamed": "renamed", "copied": "added", "changed": "modified"}
+
+# ---- CI (AO-26), checked on 2026-12-20 against docs.github.com/en/rest: checks/runs ("List check runs for a Git
+# reference", "List check run annotations"), commits/statuses ("Get the combined status for a specific reference"),
+# actions/workflow-jobs ("Download job logs for a workflow run": a 302 to a short-lived link on another host).
+CI_EVENTS = frozenset({"check_run", "check_suite", "status"})
+FAILED_CONCLUSIONS = frozenset({"failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"})
+STATUS_STATES = {"success": "passed", "failure": "failed", "error": "failed", "pending": "running"}
+ACTIONS_APP = "github-actions"  # a check run of GitHub Actions has the id of its job
+LOG_LINES = 200  # error lines kept from the end of a job's log
+LOG_TAIL_BYTES = 2 * 1024 * 1024  # only the end of a long log is read
+ANNOTATION_LEVELS = frozenset({"failure", "warning"})
+_LOG_ERROR_RE = re.compile(r"##\[error\]|\berror\b|\bfail|exception|traceback|\bassert", re.IGNORECASE)
+_LOG_STAMP_RE = re.compile(r"^\d{4}-\d\d-\d\dT[\d:.]+Z ")  # each line of a job's log starts with its time
+
+
+def log_errors(text: str, limit: int = LOG_LINES) -> str:
+    """The last `limit` lines of a job's log that mark an error, without their timestamps."""
+    found = [_LOG_STAMP_RE.sub("", line) for line in text.splitlines() if _LOG_ERROR_RE.search(line)]
+    return "\n".join(found[-limit:])
 
 
 class GitHubConfig(BaseModel):
@@ -93,6 +112,7 @@ class GitHub:
         self.config = config
         self._token = secret.get("token", "")
         self._webhook_secret = secret.get("webhook_secret", "")
+        self._transport = transport
         api_host = host_of(config.base_url)
         self.web_host = PUBLIC_WEB_HOST if api_host == PUBLIC_API_HOST else api_host
         headers = {"Accept": JSON_ACCEPT, "X-GitHub-Api-Version": API_VERSION}
@@ -230,6 +250,7 @@ class GitHub:
             destination=str((data.get("base") or {}).get("ref") or ""),
             author=str((data.get("user") or {}).get("login") or ""),
             merged=merged,
+            head_commit=str((data.get("head") or {}).get("sha") or ""),
         )
 
     async def pr_create(self, repo: RepoRef, source: str, destination: str, title: str, body: str) -> PullRequest:
@@ -288,6 +309,89 @@ class GitHub:
             return None
         return RepoRef(slug=f"{self.config.org}/{name}", url=self._web(name)), int(number)
 
+    # ---- CI
+
+    async def ci_checks(self, repo: RepoRef, commit: str) -> list[CiCheck]:
+        """The check runs (GitHub Actions, apps) and the commit statuses (older CI services) of a commit."""
+        sha = quote(commit, safe="")
+        out: list[CiCheck] = []
+        for page in range(1, MAX_PAGES + 1):
+            data = await self.http.json("GET", self._path(repo, f"/commits/{sha}/check-runs"), params={"per_page": PER_PAGE, "page": page}) or {}
+            runs = data.get("check_runs") or []
+            out += [self._check_run(run) for run in runs]
+            if len(runs) < PER_PAGE:
+                break
+        combined = await self.http.json("GET", self._path(repo, f"/commits/{sha}/status"), params={"per_page": PER_PAGE}) or {}
+        for status in combined.get("statuses") or []:
+            out.append(
+                CiCheck(
+                    name=str(status.get("context") or ""),
+                    state=STATUS_STATES.get(str(status.get("state") or ""), "running"),
+                    description=str(status.get("description") or ""),
+                    url=str(status.get("target_url") or ""),
+                )
+            )
+        return out
+
+    @staticmethod
+    def _check_run(run: dict[str, Any]) -> CiCheck:
+        state = "running"
+        if run.get("status") == "completed":
+            state = "failed" if run.get("conclusion") in FAILED_CONCLUSIONS else "passed"
+        output = run.get("output") or {}
+        app = str((run.get("app") or {}).get("slug") or "")
+        return CiCheck(
+            name=str(run.get("name") or ""),
+            state=state,
+            description=str(output.get("title") or output.get("summary") or run.get("conclusion") or ""),
+            url=str(run.get("html_url") or run.get("details_url") or ""),
+            ref=f"{'job' if app == ACTIONS_APP else 'run'}:{int(run.get('id') or 0)}",
+        )
+
+    async def ci_errors(self, repo: RepoRef, check: CiCheck) -> str:
+        """The failure and warning annotations of a check run, then for a GitHub Actions job the error lines at the end of
+        its log. A part GitHub will not give (no permission, log expired) is left out."""
+        kind, _, number = check.ref.partition(":")
+        if not number.isdigit() or int(number) == 0:
+            return ""
+        parts: list[str] = []
+        try:
+            notes = await self.http.json("GET", self._path(repo, f"/check-runs/{number}/annotations"), params={"per_page": PER_PAGE}) or []
+        except ConnectorError:
+            notes = []
+        for note in notes:
+            if note.get("annotation_level") in ANNOTATION_LEVELS:
+                where = f"{note.get('path') or ''}:{note.get('start_line') or ''}".strip(":")
+                parts.append(f"{where}: {note.get('message') or note.get('title') or ''}".strip(": "))
+        if kind == "job":
+            log = await self._job_log(repo, number)
+            if log:
+                parts.append(log)
+        return "\n".join(parts)
+
+    async def _job_log(self, repo: RepoRef, job: str) -> str:
+        """The error lines at the end of a job's log. GitHub answers with a redirect to a signed link on another host: it is
+        fetched by a client of its own, which never carries the token."""
+        try:
+            response = await self.http.request("GET", self._path(repo, f"/actions/jobs/{job}/logs"), allow_redirect=True)
+        except ConnectorError:
+            return ""
+        location = response.headers.get("location", "")
+        if response.status_code < 300:
+            body = response.content
+        elif location.startswith("https://"):
+            async with httpx.AsyncClient(timeout=TIMEOUT_S, transport=self._transport, verify=tls(self._transport)) as plain:
+                try:
+                    fetched = await plain.get(location)
+                except httpx.HTTPError:
+                    return ""
+            if fetched.status_code >= 300:
+                return ""
+            body = fetched.content
+        else:
+            return ""
+        return log_errors(body[-LOG_TAIL_BYTES:].decode("utf-8", errors="replace"))
+
     # ---- events
 
     def verify_webhook(self, headers: dict[str, str], body: bytes) -> WebhookEvent | None:
@@ -324,4 +428,7 @@ class GitHub:
             return WebhookEvent(kind=kind, repo=repo, ref=str(head.get("ref") or ""), commit=str(head.get("sha") or ""), pr_id=pr_id, raw=payload)
         if event in COMMENT_EVENTS:
             return WebhookEvent(kind="pr_comment", repo=repo, ref=str(head.get("ref") or ""), commit=str(head.get("sha") or ""), pr_id=pr_id, raw=payload)
+        if event in CI_EVENTS:
+            subject = payload.get("check_run") or payload.get("check_suite") or {}
+            return WebhookEvent(kind="ci", repo=repo, commit=str(subject.get("head_sha") or payload.get("sha") or ""), raw=payload)
         return WebhookEvent(kind="other", repo=repo, raw=payload)

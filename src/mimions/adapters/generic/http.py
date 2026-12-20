@@ -287,13 +287,14 @@ class GenericHttp:
         if self.http.blocked is not None:
             raise self.http.blocked
         token = await self._bearer()
+        headers = kwargs.pop("headers", None) or {}
         try:
-            return await self.http.request(method, path, headers={"Authorization": f"Bearer {token}"}, **kwargs)
+            return await self.http.request(method, path, headers={**headers, "Authorization": f"Bearer {token}"}, **kwargs)
         except ConnectorError as exc:
             if exc.kind != "auth":
                 raise
         token = await self._bearer(not_this=token)
-        return await self.http.request(method, path, headers={"Authorization": f"Bearer {token}"}, **kwargs)
+        return await self.http.request(method, path, headers={**headers, "Authorization": f"Bearer {token}"}, **kwargs)
 
     # ---- references
 
@@ -312,7 +313,7 @@ class GenericHttp:
 
     # ---- reading
 
-    async def _send(self, request: HttpRequest, values: dict[str, Any]) -> httpx.Response:
+    async def _send(self, request: HttpRequest, values: dict[str, Any], headers: dict[str, str] | None = None) -> httpx.Response:
         """One configured request. A value goes into the path percent-encoded, so it stays one path segment."""
         path = fill(request.path, {name: quote(str(value), safe="") for name, value in values.items()})
         kwargs: dict[str, Any] = {}
@@ -320,7 +321,14 @@ class GenericHttp:
             kwargs["params"] = fill(dict(request.query), values)
         if request.body is not None:
             kwargs["json"] = fill(request.body, values)
+        if headers:
+            kwargs["headers"] = headers
         return await self._request(request.method, path, **kwargs)
+
+    async def ask(self, request: HttpRequest, values: dict[str, Any], headers: dict[str, str]) -> tuple[str, Any]:
+        """The answer to a check's request (services/external_checks.py) as text and as JSON (None when it is not JSON)."""
+        response = await self._send(request, values, headers)
+        return response.text, parse_json(response.text)
 
     async def fetch(self, ref: DocRef, scope: Scope) -> DocContent:
         value = self._ref(ref.ref)

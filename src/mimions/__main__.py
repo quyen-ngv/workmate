@@ -93,6 +93,41 @@ async def cmd_serve(office: Office, args: argparse.Namespace) -> None:
         watcher.cancel()
 
 
+def cmd_restart(args: argparse.Namespace) -> int:
+    """Ask the running office to restart (AO-41): --graceful waits for the runs in progress, without it they are cut.
+    Talks to the office's web API on the loopback port with the sign-in token of the data dir; opens no database."""
+    import httpx
+
+    from mimions.web.server import COOKIE
+
+    settings = load_settings(Path(args.home) if args.home else None)
+    port = args.port or settings.web_port
+    try:
+        token = (settings.data_dir / "secrets" / "web_token").read_text(encoding="utf-8").strip()
+    except OSError:
+        out(f"error: office không chạy (chưa có {settings.data_dir / 'secrets' / 'web_token'})")
+        return 1
+    try:
+        response = httpx.post(
+            f"http://127.0.0.1:{port}/api/restart", json={"mode": "graceful" if args.graceful else "now"},
+            cookies={COOKIE: token}, headers={"X-Requested-With": "mimions"}, timeout=30,
+        )
+    except httpx.HTTPError:
+        out(f"error: office không chạy (không có office nào nghe ở cổng {port})")
+        return 1
+    data = response.json()
+    if response.status_code != 200:
+        out(f"error: {data.get('error') or data.get('detail') or response.status_code}")
+        return 1
+    if not args.graceful:
+        out("Office đang khởi động lại ngay; lượt bị cắt sẽ làm tiếp từ điểm dừng.")
+    elif data["waiting"]:
+        out(f"Chờ {data['waiting']} lượt xong để khởi động lại")
+    else:
+        out("Không còn lượt nào: khởi động lại ngay")
+    return 0
+
+
 async def cmd_telegram(office: Office, args: argparse.Namespace) -> None:
     """Save, check or remove the Telegram bot token (secrets/telegram_token)."""
     from mimions.channels.telegram import TOKEN_RE, BotApi, TelegramError, load_token, token_path
@@ -285,7 +320,43 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--port", type=int)
     p.add_argument("--no-browser", action="store_true")
     p.set_defaults(fn=None)
+
+    p = sub.add_parser("restart", help="restart the office running under `mimions supervise`: --graceful waits for the runs in progress, "
+                                       "without it they are cut and pick up where they stopped")
+    p.add_argument("--graceful", action="store_true", help="no new ticket run starts; restart once the runs in progress end")
+    p.add_argument("--port", type=int, help="the office's web port (default web_port of the config)")
+    p.set_defaults(fn=None)
+
+    p = sub.add_parser("eval", help="run eval cases, each in a temporary office (not the data directory, no Telegram), and print "
+                                    "a table: passed, USD, seconds, check rounds")
+    p.add_argument("cases", nargs="*", default=["evals/cases"], help="case files or folders of them (default: evals/cases)")
+    p.add_argument("--verify", action="store_true", help="only check the cases, without the AI: hidden tests fail at the base "
+                                                         "commit and pass at the fix")
+    p.add_argument("--model", default="sonnet", help="the model the cases run with (default: sonnet)")
+    p.set_defaults(fn=None)
     return parser
+
+
+async def cmd_eval(args: argparse.Namespace) -> int:
+    """`mimions eval`: never opens the data directory; every case gets its own temporary office."""
+    from mimions.domain.evalcase import EvalCaseError, case_files, format_table
+    from mimions.services.evals import EvalConfig, EvalRunner
+
+    logging.getLogger("mimions.services.evals").setLevel(logging.INFO)  # one line per case while a long run goes on
+    runner = EvalRunner(EvalConfig(model=args.model))
+    paths = case_files([Path(p) for p in args.cases])
+    try:
+        if args.verify:
+            reports = await runner.verify_files(paths)
+            for report in reports:
+                out(f"{report.case}: {'hợp lệ' if report.ok else 'KHÔNG hợp lệ — ' + report.reason}")
+            return 0 if all(report.ok for report in reports) else 1
+        results = await runner.run_files(paths)
+    except EvalCaseError as exc:
+        out(f"error: {exc}")
+        return 1
+    out(format_table(results))
+    return 0
 
 
 async def _main(args: argparse.Namespace) -> int:
@@ -312,6 +383,10 @@ def main() -> None:
         from mimions.supervise import supervise
 
         sys.exit(supervise(args))
+    if args.command == "restart":
+        sys.exit(cmd_restart(args))
+    if args.command == "eval":
+        sys.exit(asyncio.run(cmd_eval(args)))
     try:
         sys.exit(asyncio.run(_main(args)))
     except KeyboardInterrupt:

@@ -53,6 +53,7 @@ class StageStatus(StrEnum):
 
     NOT_STARTED = "not_started"
     QUEUED = "queued"
+    WAITING_NETWORK = "waiting_network"  # out of retries for the network: runs again once the API answers (AO-36)
     WORKING = "working"
     NEEDS_YOU = "needs_you"
     WAITING_EXTERNAL = "waiting_external"
@@ -67,6 +68,7 @@ class StageStatus(StrEnum):
 STAGE_STATUS_VI = {
     StageStatus.NOT_STARTED: "chưa bắt đầu",
     StageStatus.QUEUED: "đang xếp hàng",
+    StageStatus.WAITING_NETWORK: "chờ mạng",
     StageStatus.WORKING: "đang làm",
     StageStatus.NEEDS_YOU: "cần người",
     StageStatus.WAITING_EXTERNAL: "chờ bên ngoài",
@@ -133,6 +135,7 @@ class StageRun(BaseModel):
     review: dict[str, Any] = Field(default_factory=dict)  # review findings with ids and replies (services/review.py)
     waivers: list[dict[str, Any]] = Field(default_factory=list)  # checks people waived in this run (services/stages.py waive)
     rounds: list[dict[str, Any]] = Field(default_factory=list)  # failed stage_complete rounds since the last reset (AO-23)
+    ci: dict[str, Any] = Field(default_factory=dict)  # CI of the pull request at stage pr (domain/ci.py, AO-26)
 
 
 STAGE_TITLES = {

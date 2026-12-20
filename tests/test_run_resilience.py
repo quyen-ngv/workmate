@@ -539,7 +539,7 @@ async def test_ac9_network_error_retries_30_120_300(office: Office, runtime: Fak
     assert len(runtime.specs) == 4 and waits == [30, 120, 300]
     assert run.status == RunStatus.FAILED and run.error_kind == "network"
     text = await comments(office, ticket.id)
-    assert "Lượt chạy lỗi: Claude · mạng/API: đã thử lại 3 lần; kiểm tra kết nối" in text and CERT in text
+    assert "Claude · mạng/API: đã thử lại 3 lần; office chờ mạng rồi tự chạy lại" in text and CERT in text  # AO-36
     titles = [e["activity"]["title"] for e in await events(office, run.id, "retry")]
     assert titles == [
         "Claude · mạng/API: tự thử lại lần 1/3 sau 30s, không cần làm gì",
@@ -701,7 +701,7 @@ async def ai_error(ctx: TurnCtx) -> TurnResult:
 @pytest.mark.parametrize(
     ("scripts", "kind", "hint"),
     [
-        ([error(CERT)] * 4, "network", "đã thử lại 3 lần; kiểm tra kết nối mạng/API rồi bấm Thử lại"),
+        ([error(CERT)] * 4, "network", "đã thử lại 3 lần; office chờ mạng rồi tự chạy lại; muốn chạy ngay thì bấm Thử lại"),
         ([error(INIT_TIMEOUT)] * 4, "runtime_start", "đã thử lại 3 lần; kiểm tra Claude trên máy"),
         ([command_timeout], "command_timeout", "cần bạn xem: lệnh của AI chạy quá giới hạn"),
         ([ai_error], "ai", "cần bạn xem tiến độ"),

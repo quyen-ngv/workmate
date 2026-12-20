@@ -76,6 +76,16 @@ export function addUsage(usage, delta) {
   return out;
 }
 
+// The restart a person asked for (AO-41), from GET /api/restart (null before it loads): the sidebar's status line
+// with its buttons (cmd: what the click sends) and the Settings button.
+export function restartView(status) {
+  const button = { disabled: !status?.supervised || Boolean(status?.pending), hint: status && !status.supervised ? "chạy office bằng mimions supervise để dùng" : "" };
+  if (!status?.pending) return { line: null, button };
+  const cancel = { label: "Huỷ", cmd: "cancel" };
+  const buttons = status.overdue ? [{ label: `Chờ thêm ${Number(status.wait_min)} phút`, cmd: "extend" }, { label: "Cắt luôn", cmd: "now" }, cancel] : [cancel];
+  return { line: { text: `Chờ ${status.waiting} lượt xong để khởi động lại`, buttons }, button };
+}
+
 // The text of a timeline line: the AI's reasoning folds to one short line, a click opens it whole (AO-16 AC-13).
 export function lineText(a) {
   return a.kind === "thinking" ? "Suy nghĩ" : a.title;

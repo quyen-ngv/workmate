@@ -1,0 +1,44 @@
+{
+  "note": "SonarQube: quality gate và issue mới trên PR. Kết nối lưu ở Cài đặt › Kết nối (token nhập vào ô bí mật, không ghi ở đây); hai check ghi vào profile project, khoá external_checks.",
+  "connection": {
+    "id": "sonar",
+    "use": "http",
+    "config": {
+      "base_url": "https://sonar.acme.example/api",
+      "auth": "bearer",
+      "recognize": ["https://sonar\\.acme\\.example/project/issues\\?[^\\s]*open=(?P<ref>[\\w-]+)"],
+      "fetch": {
+        "path": "/issues/search",
+        "query": {"issues": "{ref}"},
+        "text": "$.issues.0.message",
+        "title": "$.issues.0.rule"
+      },
+      "health": "/system/status"
+    }
+  },
+  "external_checks": [
+    {
+      "name": "sonar-gate",
+      "connection": "sonar",
+      "request": {
+        "path": "/qualitygates/project_status",
+        "query": {"projectKey": "acme-shop", "pullRequest": "{pr}"}
+      },
+      "status_path": "$.projectStatus.status",
+      "pass_values": ["OK"],
+      "replaces": ["review_clean"]
+    },
+    {
+      "name": "sonar-issues",
+      "connection": "sonar",
+      "request": {
+        "path": "/issues/search",
+        "query": {"componentKeys": "acme-shop", "pullRequest": "{pr}", "resolved": "false", "ps": "100"}
+      },
+      "status_path": "$.total",
+      "pass_values": ["0"],
+      "issues_path": "$.issues",
+      "issue": {"message": "$.message", "file": "$.component", "line": "$.line"}
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+# AO-22: the AI recommends "A" for an option written "A. ..." and ask_human rejected it.
+title: ask_human nhận nhãn của phương án làm recommended
+description: |
+  Tool `ask_human` (src/mimions/tools/stage_tools.py) từ chối `recommended` không trùng nguyên văn một phương án.
+  AI hay đề xuất "A" cho phương án viết "A. Trả ngay", bị lỗi trơn "recommended must be one of the options" và phải
+  hỏi lại (run_0ec9416c094d hỏi ba lần).
+
+  Cần:
+  - `recommended` là nhãn của đúng một phương án (chữ hoặc số 1–2 ký tự đứng đầu, theo sau là `.`, `)`, `:` hoặc `-`
+    rồi khoảng trắng; không phân biệt hoa thường, vd "a" hay "A." khớp "A. Trả ngay") thì câu hỏi lưu nguyên văn
+    phương án đó trong payload `recommended`.
+  - Không khớp phương án nào (vd "C" khi chỉ có A, B) thì ToolError có câu "copied exactly" và liệt kê mọi phương án,
+    mỗi phương án trong nháy kép, vd: `recommended must be one of the options, copied exactly. Options: "A. Trả ngay"; "B. Đợi"`.
+  - `recommended` trùng nguyên văn một phương án vẫn nhận như cũ.
+base_commit: 7421f016bdbce07f73f7476a90d846d881460e07
+fix_commit: 2473dec272d5483b2b1fdb1a760d8716e4ef3a00
+tests:
+  - tests/test_stages.py::test_ask_human_takes_the_label_of_an_option_as_recommended
+must_change:
+  - src/mimions/tools/stage_tools.py
+profile:
+  setup: uv sync
+  test: uv run pytest
+  lint: uv run ruff check

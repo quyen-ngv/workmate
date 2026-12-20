@@ -47,7 +47,7 @@ class Scheduler:
         self.waiting: dict[int, tuple[str, str]] = {}  # ticket_id → (ticket key it waits for, why): same files
         self._prints: dict[int, tuple[float, tuple[dict[str, overlap.Ranges], dict[str, int]]]] = {}  # ticket_id → (read at, (parts of files it touches, their sizes))
         self._paused_until = 0.0
-        self.hold: str | None = None  # why no new run starts now (a restart waits for the runs in progress)
+        self.hold: str | None = None  # why no new ticket run starts now (a restart waits for the runs in progress)
         self._quota_file = office.settings.data_dir / "quota.json"
         self.last_rate_limit: dict[str, Any] | None = self._load_quota()
         self._throttled = False
@@ -93,8 +93,12 @@ class Scheduler:
                 out[actor_id] = run_id
         return out
 
-    def busy(self) -> list[dict[str, str]]:
-        return [{"actor_id": a, "kind": "chat" if s == "chat" else "ticket", "run_id": r} for (a, s), r in self._busy.items()]
+    def busy(self) -> list[dict[str, Any]]:
+        """The runs in progress: actor_id, kind ("ticket" | "chat"), run_id, ticket_id (None for a chat)."""
+        return [
+            {"actor_id": a, "kind": "chat" if s == "chat" else "ticket", "run_id": r, "ticket_id": None if s == "chat" else int(s.split(":", 1)[1])}
+            for (a, s), r in self._busy.items()
+        ]
 
     # ---- loop -----------------------------------------------------------------------------
 
@@ -122,10 +126,10 @@ class Scheduler:
 
     async def tick(self) -> list[str]:
         started: list[str] = []
-        if self.hold:
-            return started  # the queue stays in the store: it runs after the restart
         for wake in await self.office.wakes.pending(due_only=True):
             kind = "chat" if wake.ticket_id is None else "ticket"
+            if self.hold and kind == "ticket":
+                continue  # stays in the store: it runs after the restart; a chat is still answered (AO-41)
             # One extra slot is reserved for chat so the user always gets an answer.
             limit = self.capacity + (1 if kind == "chat" and self.capacity > 0 else 0)
             if len(self._running) >= limit and not (self.capacity > 0 and len(self._running) < self.capacity + FINISH_SLOTS and await self._finishing(wake)):

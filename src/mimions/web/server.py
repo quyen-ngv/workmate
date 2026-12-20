@@ -27,7 +27,7 @@ from mimions.app import Office
 from mimions.config import Settings
 from mimions.domain.errors import OfficeError
 
-from . import intel_api, mcp_api, selfimprove_api, team_api, workspace_api
+from . import intel_api, mcp_api, restart_api, selfimprove_api, team_api, workspace_api
 
 STATIC = Path(__file__).parent / "static"
 COOKIE = "ao_session"
@@ -84,6 +84,7 @@ def create_app(office: Office, token: str) -> FastAPI:
     mcp_api.register(app, office)
     workspace_api.register(app, office)
     selfimprove_api.register(app, office)
+    restart_api.register(app, office)
 
     def authed(request: Request) -> bool:
         return secrets.compare_digest(request.cookies.get(COOKIE, ""), token)

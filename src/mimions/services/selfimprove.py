@@ -39,6 +39,7 @@ log = logging.getLogger(__name__)
 BY = "self-improve"
 RESTART_EXIT = 75  # the office asks its supervisor for a restart on the new code
 SUPERVISED_ENV = "MIMIONS_SUPERVISED"
+HOLD_PREFIX = "restart sau "  # the scheduler's hold while a merged change waits for its restart
 MARKER = "self_restart.json"  # written before the exit: which ticket, main before and after the merge
 RESULT = "self_restart_result.json"  # written by the supervisor when it rolled back
 MAX_ROLLBACKS = 2  # a change rolled back this many times is given up
@@ -413,18 +414,18 @@ class SelfImproveService:
         office = self.office
         pending = await self.rows("merged")
         if not pending or not self.config.auto_restart:
-            office.scheduler.hold = None
+            self._release_hold()
             return
         row = pending[0]
         ticket = await office.tickets.get(row["ticket_id"])
         if not supervised():
-            office.scheduler.hold = None
+            self._release_hold()
             if row["note"] != "chờ restart":
                 await self._set(ticket.id, "merged", note="chờ restart")
                 await office.tickets.add_comment(ticket.id, "Đã merge. Office không chạy dưới `mimions supervise` nên không tự restart: "
                                                  "khởi động lại office để chạy bản mới.", author_kind="system", author_id=None)
             return
-        office.scheduler.hold = f"restart sau {ticket.key}"  # no new run: the ones in progress finish first
+        office.scheduler.hold = f"{HOLD_PREFIX}{ticket.key}"  # no new run: the ones in progress finish first
         if office.scheduler.running:
             return
         marker = {"ticket_id": ticket.id, "key": ticket.key, "before": row["before_sha"], "after": row["after_sha"],
@@ -433,6 +434,11 @@ class SelfImproveService:
         await self._set(ticket.id, "restarting")
         await office.tickets.add_comment(ticket.id, f"Đã merge {row['after_sha'][:8]}: office khởi động lại để chạy bản mới.", author_kind="system", author_id=None)
         office.request_exit(RESTART_EXIT)
+
+    def _release_hold(self) -> None:
+        """Clear the hold only when it is this service's: a restart a person asked for keeps its own (AO-41)."""
+        if (self.office.scheduler.hold or "").startswith(HOLD_PREFIX):
+            self.office.scheduler.hold = None
 
     async def after_start(self) -> None:
         """Once the office is up: how the last restart went. A rollback sends the ticket back to build."""
@@ -477,7 +483,7 @@ class SelfImproveService:
 
     async def tick(self) -> None:
         if not self.config.enabled:
-            self.office.scheduler.hold = None
+            self._release_hold()
             return
         await self._drive()
         await self._restart_if_due()

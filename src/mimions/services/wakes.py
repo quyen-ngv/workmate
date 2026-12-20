@@ -63,11 +63,51 @@ class WakeService:
         )
         return int(cur.lastrowid or 0)
 
+    async def wait_network(self, actor_id: str, ticket_id: int, *, api: str, command: str | None, not_before: str) -> int:
+        """Hold the ticket's wake until the network is back (AO-36): only NetworkWaitService lets it go, `not_before`
+        is the time of the next probe. A wake already pending for the ticket is held with it."""
+        async with self.db.tx() as tx:
+            wake_id = await self._enqueue(tx, actor_id, WakeSource.MANUAL, ticket_id, None, {"retry": "network", "command": command}, not_before)
+            await tx.execute(
+                "UPDATE wake_requests SET not_before = ?, payload_json = json_set(payload_json, '$.network', json(?)) WHERE id = ?",
+                (not_before, json.dumps({"api": api, "since": utcnow()}), wake_id),
+            )
+        return wake_id
+
+    async def network_waits(self) -> list[WakeRequest]:
+        """The pending wakes held until the network is back, oldest first."""
+        rows = await self.db.fetchall(
+            "SELECT * FROM wake_requests WHERE status = 'pending' AND json_extract(payload_json, '$.network') IS NOT NULL ORDER BY id"
+        )
+        return [_wake(r) for r in rows]
+
+    async def release_network(self, wake_ids: list[int]) -> None:
+        """The network is back: the wakes are due now."""
+        for wake_id in wake_ids:
+            await self.db.execute(
+                "UPDATE wake_requests SET not_before = NULL, payload_json = json_remove(payload_json, '$.network') WHERE id = ? AND status = 'pending'",
+                (wake_id,),
+            )
+
+    async def delay_network(self, wake_ids: list[int], not_before: str) -> None:
+        """Still no network: the next probe is at `not_before`."""
+        for wake_id in wake_ids:
+            await self.db.execute("UPDATE wake_requests SET not_before = ? WHERE id = ? AND status = 'pending'", (not_before, wake_id))
+
+    async def drop_network(self, ticket_id: int, reason: str) -> None:
+        """A person took the ticket over (paused it, asked to redo the stage): it no longer waits for the network."""
+        await self.db.execute(
+            "UPDATE wake_requests SET status = 'dropped', payload_json = json_set(payload_json, '$.dropped', ?) "
+            "WHERE ticket_id = ? AND status = 'pending' AND json_extract(payload_json, '$.network') IS NOT NULL",
+            (reason, ticket_id),
+        )
+
     async def pending(self, limit: int = 100, *, due_only: bool = False) -> list[WakeRequest]:
         sql = "SELECT * FROM wake_requests WHERE status = 'pending'"
         params: list[Any] = []
         if due_only:
-            sql += " AND (not_before IS NULL OR not_before <= ?)"
+            # a wake held for the network is due only once NetworkWaitService lets it go
+            sql += " AND (not_before IS NULL OR not_before <= ?) AND json_extract(payload_json, '$.network') IS NULL"
             params.append(utcnow())
         rows = await self.db.fetchall(sql + " ORDER BY id LIMIT ?", (*params, limit))
         return [_wake(r) for r in rows]
@@ -128,5 +168,6 @@ def _wake(row: dict[str, Any]) -> WakeRequest:
         payload=json.loads(row["payload_json"]),
         status=row["status"],
         coalesced=row["coalesced"],
+        not_before=row["not_before"],
         created_at=row["created_at"],
     )

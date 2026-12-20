@@ -34,7 +34,7 @@ from mimions.domain.work import Project, Ticket
 from mimions.engine.workspace import drop_worktree
 from mimions.proctree import kill_tree
 
-from . import check_errors, test_scope
+from . import check_errors, external_checks, test_scope
 from .doccontext import CHANGE_KIND, IMPACT_TOOLS, KIND_VI
 
 if TYPE_CHECKING:
@@ -159,9 +159,12 @@ class CheckRunner:
         ctx.results = results
         not_synced = False
         check_ids = self._derived(ticket, stage, list(only if only is not None else stage.checks))
+        replaced = await self._replaced(ctx)
         for n, check_id in enumerate(check_ids, 1):
             call_id = None
             off = test_scope.check_off(office.settings, ticket, check_id)
+            if not off and check_id in replaced:  # the client's tool gives this verdict instead (AO-37)
+                off = f"thay bằng {replaced[check_id]}"
             if off:  # an optional test check the settings or this ticket turned off: it says so, and holds nothing
                 results.append(CheckResult(id=check_id, status="skipped", summary=off))
                 if run_id:
@@ -247,10 +250,64 @@ class CheckRunner:
             return await self._repo(check_id, ctx)
         if check_id.startswith("rule:"):
             return await self._rule(check_id, ctx)
+        if check_id.startswith(external_checks.PREFIX):
+            return await self._external(check_id, ctx)
         fn = BUILTIN.get(check_id)
         if fn is None:
             return CheckResult(id=check_id, status="skipped", summary="chưa hỗ trợ check này")
         return await fn(ctx)
+
+    async def _replaced(self, ctx: CheckContext) -> dict[str, str]:
+        """Office checks an external check replaces (`replaces`) → its id, for the ones whose connection is configured."""
+        replaced: dict[str, str] = {}
+        for check in external_checks.checks_of(ctx.project.profile if ctx.project else {}):
+            if await external_checks.connection_of(self.office, check) is not None:
+                for check_id in check.replaces:
+                    replaced.setdefault(check_id, check.check_id)
+        return replaced
+
+    async def _external(self, check_id: str, ctx: CheckContext) -> CheckResult:
+        """The verdict of the client's tool (services/external_checks.py). At stage build the branch is pushed first,
+        so the tool sees the commit it is asked about."""
+        found = [c for c in external_checks.checks_of(ctx.project.profile if ctx.project else {}) if c.check_id == check_id]
+        if not found:
+            return CheckResult(id=check_id, status="skipped", summary="profile của project không khai check này")
+        check = found[0]
+        spec = await external_checks.connection_of(self.office, check)
+        if spec is None:
+            verdict = external_checks.not_configured(check)
+        elif check.stage == "build" and (problem := await self._push(ctx)):
+            verdict = external_checks.tool_error(check, f"office không push được nhánh trước khi hỏi: {problem}")
+        else:
+            verdict = await external_checks.ask(self.office, check, spec, await self._values(ctx))
+        ref = self._save(ctx, check_id, verdict.output) if verdict.output else None
+        return CheckResult(id=check_id, status=verdict.status, summary=verdict.summary, output_ref=ref, data=verdict.data, detail=verdict.detail)
+
+    async def _push(self, ctx: CheckContext) -> str | None:
+        """Push the ticket's branch to its remote; None when done, else why it could not."""
+        from mimions.tools.atlassian_tools import push_branch
+        from mimions.tools.registry import ToolError
+
+        from .atlassian import code_hosts
+
+        if ctx.workspace is None or not (ctx.workspace / ".git").exists():
+            return "không có worktree git"
+        hosts = await code_hosts(self.office, self.office.sourcehub.scope(ctx.ticket), write=True)
+        try:
+            await push_branch(self.office, ctx.ticket.id, ctx.workspace, hosts, repo=ctx.project.repo_url if ctx.project else "")
+        except ToolError as exc:
+            return self.office.redact(str(exc))[-500:]
+        return None
+
+    async def _values(self, ctx: CheckContext) -> dict[str, str]:
+        """What `{branch}`, `{commit}` and `{pr}` stand for: the ticket's branch, its last commit, its pull request."""
+        branch = commit = ""
+        if ctx.workspace is not None and (ctx.workspace / ".git").exists():
+            code, out, _ = await run_argv(["git", "rev-parse", "--abbrev-ref", "HEAD"], ctx.workspace, timeout=30)
+            branch = out.strip() if code == 0 else ""
+            code, out, _ = await run_argv(["git", "rev-parse", "HEAD"], ctx.workspace, timeout=30)
+            commit = out.strip() if code == 0 else ""
+        return {"branch": branch, "commit": commit, "pr": external_checks.pr_number(ctx.ticket.pr_url)}
 
     async def _repo(self, check_id: str, ctx: CheckContext) -> CheckResult:
         key = check_id.split(":", 1)[1]
@@ -418,7 +475,7 @@ def _hide_proxy_passwords(office: Office, env: dict[str, str]) -> None:
 
 def check_profile(profile: dict[str, Any]) -> None:
     """What a profile may hold beside its commands, checked when it is saved: `env` (names → plain strings, no
-    secret) and `timeouts` (command → seconds). Raises OfficeError (422) with what to change."""
+    secret), `timeouts` (command → seconds) and `external_checks` (AO-37). Raises OfficeError (422) with what to change."""
     env = profile.get("env")
     if env is not None:
         if not isinstance(env, dict):
@@ -442,6 +499,10 @@ def check_profile(profile: dict[str, Any]) -> None:
         for key, seconds in timeouts.items():
             if isinstance(seconds, bool) or not isinstance(seconds, int | float) or seconds <= 0:
                 raise ProfileError(f"Timeout của '{key}' phải là số giây lớn hơn 0")
+    try:
+        external_checks.parse(profile)
+    except ValueError as exc:
+        raise ProfileError(f"Check ngoài không hợp lệ: {exc}") from exc
     scopes = [profile]
     if isinstance(profile.get("os"), dict):
         scopes += [v for v in profile["os"].values() if isinstance(v, dict)]

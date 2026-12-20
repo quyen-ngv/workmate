@@ -1,24 +1,35 @@
 // Team copilot UI: teams and tickets on the left (herdr-like), tabs on top, one or two ticket panes, and a side
 // panel with Files / Changes / Dossier / Nguồn / Rules / Access. Everything is live through the office's WebSocket.
 
+import { icon } from "./icons.js";
 import { mountIde } from "./ide.js";
-import { addUsage, lineText, nextWaiting, nowText, waitView, waitingOf } from "./live.js";
+import { ciLink, ciView } from "./ci.js";
+import { addUsage, lineText, nextWaiting, nowText, restartView, waitView, waitingOf } from "./live.js";
 import { globList, ruleFiles, withFiles, withPaths } from "./rules.js";
 
 const HEADERS = { "X-Requested-With": "mimions", "Content-Type": "application/json" };
-const ICON = {
-  narration: "›", thinking: "∴", read: "📖", search: "🔎", source: "🌐", edit: "✎", command: "$", office: "▪",
-  question: "?", step: "☑", check: "✓", deviation: "↪", stage: "◆", usage: "⏱", health: "⚠", error: "✕", rule: "§", compacted: "≈",
-};
+const icons = (names) => Object.fromEntries(Object.entries(names).map(([k, name]) => [k, icon(name)]));
+const ICON = icons({  // the icon of a timeline line, by its kind
+  narration: "chat-bubble-bottom-center-text", thinking: "light-bulb", read: "book-open", search: "magnifying-glass", source: "globe-alt",
+  edit: "pencil", command: "command-line", office: "building-office", question: "question-mark-circle", step: "check-circle", check: "check",
+  deviation: "arrow-uturn-right", stage: "flag", usage: "clock", health: "exclamation-triangle", error: "x-circle", rule: "scale",
+  compacted: "arrows-pointing-in",
+});
 const STATUS_LABEL = {
   not_started: "chưa bắt đầu", queued: "đang xếp hàng", working: "đang làm", needs_you: "cần người", waiting_external: "chờ bên ngoài",
   paused: "tạm dừng", in_line: "xếp hàng", blocked: "bị chặn", failed: "lỗi", idle: "đang chờ", done: "xong", cancelled: "đã huỷ",
+  waiting_network: "chờ mạng",
 };
 // What a status dot means, on hover: waiting in line says its place (grey), never "bị chặn" (red).
 function dotTitle(t) {
   if (t.status === "in_line") return t.queue_position ? `xếp hàng #${t.queue_position}` : "xếp hàng";
   if (t.status === "working") return "đang chạy";
+  if (t.status === "waiting_network") return t.status_label || STATUS_LABEL.waiting_network;
   return STATUS_LABEL[t.status] || t.status || "";
+}
+// The office's own label says more than the status name: what the ticket waits for, or when it retries (AO-36).
+function labelSaysMore(t) {
+  return Boolean(t.waiting_for) || t.status === "waiting_network";
 }
 
 const state = {
@@ -44,6 +55,7 @@ const state = {
   acts: {}, // run id → activities
   views: {}, // "run:call" → the opened view under an activity line
   runTicket: {}, // run id → ticket key
+  restart: null, // GET /api/restart: a restart a person asked for, waiting for the runs in progress (AO-41)
 };
 
 // ---- helpers -------------------------------------------------------------------------------------------------
@@ -129,7 +141,7 @@ function mdSpecial(raw, ctx) {
     const to = loc[3] || loc[5];
     const path = /^[\w.-]+:[^\\/]/.test(loc[1]) ? loc[1].slice(loc[1].indexOf(":") + 1) : loc[1]; // "repo:path" → path
     if (!/[\\/.]/.test(path)) return mdInline(token); // a ticket key or a word, not a file
-    return `<a href="#" class="src-btn" data-src-file="${esc(path)}" data-src-key="${esc(ctx.key)}" data-src-loc="${from ? esc(`:${from}${to ? `-${to}` : ""}`) : ""}" title="Mở file ở đúng dòng">📄 ${esc(token)}</a>`;
+    return `<a href="#" class="src-btn" data-src-file="${esc(path)}" data-src-key="${esc(ctx.key)}" data-src-loc="${from ? esc(`:${from}${to ? `-${to}` : ""}`) : ""}" title="Mở file ở đúng dòng">${icon("document-text")} ${esc(token)}</a>`;
   });
   return `<span class="md-key">${esc(m[1])}:</span> ${parts.join(", ")}`;
 }
@@ -154,7 +166,7 @@ function md(text, ctx = {}) {
       const m = MD_LIST.exec(lines[at]);
       if (!m || indent(lines[at]) !== base || /\d/.test(m[2]) !== ordered) break;
       const box = /^\[( |x|X)\]\s+(.*)$/.exec(m[3]);
-      let body = box ? `${box[1] === " " ? "☐" : "☑"} ${rich(box[2])}` : rich(m[3]);
+      let body = box ? `${icon(box[1] === " " ? "stop" : "check-circle")} ${rich(box[2])}` : rich(m[3]);
       const mark = anchor(m[3]);
       at++;
       while (at < lines.length) {
@@ -224,7 +236,7 @@ function save() {
 // ---- data ----------------------------------------------------------------------------------------------------
 
 async function loadBoard() {
-  state.board = await api(`/api/board?viewer=${encodeURIComponent(state.me)}`);
+  [state.board, state.restart] = await Promise.all([api(`/api/board?viewer=${encodeURIComponent(state.me)}`), api("/api/restart")]);
   renderSidebar();
   renderTabs();
 }
@@ -328,7 +340,7 @@ function closedSection(kind, count) {
   const box = closedBox(kind);
   if (!count) return "";
   return `
-      <button class="side-title closed-head" data-closed-toggle="${kind}" aria-expanded="${box.open}">${box.open ? "▾" : "▸"} ${kind === "cancelled" ? "Đã huỷ" : "Đã xong"} (${count})</button>
+      <button class="side-title closed-head" data-closed-toggle="${kind}" aria-expanded="${box.open}">${icon(box.open ? "chevron-down" : "chevron-right")} ${kind === "cancelled" ? "Đã huỷ" : "Đã xong"} (${count})</button>
       ${box.open ? `
         ${box.items.map((t) => `
           <button class="tk closed ${state.focus === t.ticket ? "on" : ""}" data-open="${esc(t.ticket)}" title="${esc(t.title)}">
@@ -355,6 +367,14 @@ function dotWaitAttrs(t) {
   return wait ? ` data-wait-tool="${esc(wait.tool)}" data-wait-since="${esc(wait.since)}"` : "";
 }
 
+// The office waits for the runs in progress before it restarts (AO-41): what is left and the buttons.
+function restartLine() {
+  const { line } = restartView(state.restart);
+  if (!line) return "";
+  return `<div class="restart-line"><span>${icon("clock")} ${esc(line.text)}</span>
+    ${line.buttons.map((b) => `<button class="btn small" data-restart-cmd="${esc(b.cmd)}">${esc(b.label)}</button>`).join("")}</div>`;
+}
+
 function renderSidebar() {
   const { tickets, needs_you, closed_count } = state.board;
   const closedSections = closedSection("done", state.board.done_count) + closedSection("cancelled", state.board.cancelled_count);
@@ -371,21 +391,22 @@ function renderSidebar() {
   $("#sidebar").innerHTML = `
     <div class="brand"><img class="logo" src="/static/team/logo.svg" alt=""> Mimions
       ${needs_you ? `<span class="badge" title="Việc đang chờ bạn">${needs_you} cần bạn</span>` : ""}</div>
+    ${restartLine()}
     <div class="side-scroll">
-      <button class="space chat-home ${state.focus ? "" : "on"}" data-chat-home><span class="ico">💬</span><span class="name">Trò chuyện với ${esc(state.chat.ai?.name || "Mimions")}</span>${state.chat.pending.length ? `<span class="badge">${state.chat.pending.length}</span>` : ""}</button>
-      <div class="side-title">Việc <button data-new title="Việc mới">+</button></div>
+      <button class="space chat-home ${state.focus ? "" : "on"}" data-chat-home><span class="ico">${icon("chat-bubble-left-right")}</span><span class="name">Trò chuyện với ${esc(state.chat.ai?.name || "Mimions")}</span>${state.chat.pending.length ? `<span class="badge">${state.chat.pending.length}</span>` : ""}</button>
+      <div class="side-title">Việc <button data-new title="Việc mới">${icon("plus")}</button></div>
       ${tickets.map((t) => `
           <button class="tk ${state.focus === t.ticket ? "on" : ""}" data-open="${esc(t.ticket)}" title="${esc(t.title)}">
             <span class="dot ${esc(t.status)}${dotWarn(t)}" title="${esc(dotTitle(t))}"${dotWaitAttrs(t)}></span>
             <span class="col"><span class="name">${esc(t.title)}</span>
-              <span class="sub">${esc(t.ticket)} · ${esc(t.stage_title)}${t.waiting_for ? " · " + esc(t.status_label) : t.doing ? " · " + esc(t.doing) : ""}</span></span>
+              <span class="sub">${esc(t.ticket)} · ${esc(t.stage_title)}${labelSaysMore(t) ? " · " + esc(t.status_label) : t.doing ? " · " + esc(t.doing) : ""}</span></span>
             ${t.needs_viewer ? `<span class="badge">Cần bạn</span>` : `<span class="meta">${ago(t.activity?.at || t.updated_at)}</span>`}
           </button>`).join("") || (closed_count ? `<div class="empty">Không có việc đang làm.</div>` : `<div class="empty">Chưa có việc. Bấm + để giao việc cho AI.</div>`)}
       ${backlogSection}
       ${closedSections}
     </div>
     <div class="side-foot">
-      <button class="me" data-me title="Tên ghi vào lịch sử cho thao tác trên trình duyệt này. Bấm để đổi (để trống = Owner, chủ máy).">👤 ${esc(meName())}${state.me === "user" ? " (chủ máy)" : ""}</button>
+      <button class="me" data-me title="Tên ghi vào lịch sử cho thao tác trên trình duyệt này. Bấm để đổi (để trống = Owner, chủ máy).">${icon("user-circle")} ${esc(meName())}${state.me === "user" ? " (chủ máy)" : ""}</button>
       <button data-page="inbox">Cần tôi ${needs_you ? `(${needs_you})` : ""}</button>
       <button data-page="metrics">Số đo</button><button data-page="rules">Rules</button><button data-page="kb">Kiến thức</button><button data-page="connections">Kết nối</button><button data-page="standard">Chuẩn tài liệu</button><button data-page="setup">Cài đặt</button>
     </div>`;
@@ -397,12 +418,13 @@ const CHAT = "chat";
 // Pages a chat message may point to (tools/chat_tools.py UI_PAGES) → the attribute that opens them.
 const CHAT_PAGES = { new_task: "data-new", repo: 'data-page="setup"', connections: 'data-page="connections"', rules: 'data-page="rules"', kb: 'data-page="kb"',
   standard: 'data-page="standard"', team: 'data-page="setup"', setup: 'data-page="setup"' };
-const CHAT_STARTERS = [["new_task", "📝 Giao việc bằng form"], ["repo", "📁 Thêm repo"], ["connections", "🔌 Kết nối"], ["rules", "📏 Rules"], ["kb", "📚 Kiến thức"], ["standard", "📐 Chuẩn tài liệu"]];
-const chatAction = (page, label) => `<button class="btn small" ${CHAT_PAGES[page] || 'data-page="setup"'}>${esc(label)}</button>`;
+const CHAT_STARTERS = [["new_task", "Giao việc bằng form", "pencil-square"], ["repo", "Thêm repo", "folder-plus"], ["connections", "Kết nối", "link"], ["rules", "Rules", "scale"],
+  ["kb", "Kiến thức", "academic-cap"], ["standard", "Chuẩn tài liệu", "clipboard-document-check"]];
+const chatAction = (page, label, ic = "") => `<button class="btn small" ${CHAT_PAGES[page] || 'data-page="setup"'}>${ic ? icon(ic) + " " : ""}${esc(label)}</button>`;
 
 function chatShell() {
   return `<section class="pane focus chat" data-pane="${CHAT}">
-    <div class="chat-head"><b>💬 ${esc(state.chat.ai?.name || "Mimions")}</b><span class="rev">Kể việc bạn cần: AI hỏi lại cho rõ rồi đề xuất ticket để bạn duyệt.</span></div>
+    <div class="chat-head"><b>${icon("chat-bubble-left-right")} ${esc(state.chat.ai?.name || "Mimions")}</b><span class="rev">Kể việc bạn cần: AI hỏi lại cho rõ rồi đề xuất ticket để bạn duyệt.</span></div>
     <div class="chat-log"><div id="welcome"></div><div data-chat-log></div><div class="cards" data-chat-cards></div></div>
     <div class="composer"><textarea data-chat-input placeholder="Ví dụ: Thêm hạn mức hoàn tiền theo loại khách cho repo pay-api… (Enter để gửi, Shift+Enter xuống dòng)"></textarea><button class="btn primary" data-chat-send>Gửi</button></div>
   </section>`;
@@ -420,15 +442,15 @@ function chatMessage(m) {
   }
   if (m.author_kind === "system") return `<div class="chat-sys">${esc(m.body)}</div>`;
   const actions = (m.meta?.actions || []).map((a) => chatAction(a.page, a.label)).join("");
-  return `<div class="chat-ai"><div class="when">🤖 ${esc(state.chat.ai?.name || "AI")} · ${esc(fmtTime(m.created_at))}</div>
+  return `<div class="chat-ai"><div class="when">${icon("sparkles")} ${esc(state.chat.ai?.name || "AI")} · ${esc(fmtTime(m.created_at))}</div>
     <div class="doc">${md(m.body)}</div>${actions ? `<div class="opts">${actions}</div>` : ""}</div>`;
 }
 
-const draftDoing = (c) => `🤖 ${esc(c.ai?.name || "AI")} ${c.tool ? `đang dùng ${esc(c.tool.replace(/^mcp__office__/, ""))}…` : "đang trả lời…"}`;
+const draftDoing = (c) => `${icon("sparkles")} ${esc(c.ai?.name || "AI")} ${c.tool ? `đang dùng ${esc(c.tool.replace(/^mcp__office__/, ""))}…` : "đang trả lời…"}`;
 
 function draftHtml() {
   const c = state.chat;
-  return `<span class="when" data-draft-when>${draftDoing(c)}</span> <button class="btn small" data-chat-stop title="Dừng câu trả lời; phần đã viết được giữ lại">■ Dừng</button>
+  return `<span class="when" data-draft-when>${draftDoing(c)}</span> <button class="btn small" data-chat-stop title="Dừng câu trả lời; phần đã viết được giữ lại">${icon("stop")} Dừng</button>
     <div class="doc" data-draft-body>${c.draft ? md(c.draft) : ""}</div>`;
 }
 
@@ -449,9 +471,9 @@ function renderChat() {
   if (!pane) return;
   const log = $("[data-chat-log]", pane);
   const c = state.chat;
-  const intro = `<div class="chat-ai"><div class="when">🤖 ${esc(c.ai?.name || "Mimions")}</div><div class="doc">Chào bạn. Kể cho tôi việc cần làm (một tính năng, một lỗi, một tài liệu, một câu hỏi về hệ thống).
+  const intro = `<div class="chat-ai"><div class="when">${icon("sparkles")} ${esc(c.ai?.name || "Mimions")}</div><div class="doc">Chào bạn. Kể cho tôi việc cần làm (một tính năng, một lỗi, một tài liệu, một câu hỏi về hệ thống).
 Tôi sẽ hỏi lại những điểm còn thiếu, rồi đề xuất ticket với quy trình phù hợp để bạn duyệt.</div>
-    <div class="opts">${CHAT_STARTERS.map(([page, label]) => chatAction(page, label)).join("")}</div></div>`;
+    <div class="opts">${CHAT_STARTERS.map((starter) => chatAction(...starter)).join("")}</div></div>`;
   log.innerHTML = intro + (c.messages || []).map(chatMessage).join("") + (c.thinking ? `<div class="chat-ai thinking" data-chat-draft>${draftHtml()}</div>` : "");
   $("[data-chat-cards]", pane).innerHTML = (c.pending || []).map((item) => card(item, CHAT)).join("");
   const box = $(".chat-log", pane);
@@ -466,12 +488,12 @@ function renderTabs() {
   $("#tabs").innerHTML = `
     <div class="tabs-scroll">${state.open.map((key) => {
       const t = ticketInfo(key);
-      const label = isIde(key) ? `💻 ${ides.get(key)?.ide.title() || key.slice(IDE.length).replace(/^(project|ticket):/, "")}` : t ? t.title : key;
+      const label = isIde(key) ? ides.get(key)?.ide.title() || key.slice(IDE.length).replace(/^(project|ticket):/, "") : t ? t.title : key;
       return `<button class="tab ${state.focus === key ? "on" : ""}" data-tab="${esc(key)}"><span class="dot ${esc(t?.status || "")}"></span>
-        <span class="name">${esc(label)}</span><span class="x" data-close="${esc(key)}">×</span></button>`;
+        <span class="name">${isIde(key) ? icon("code-bracket") + " " : ""}${esc(label)}</span><span class="x" data-close="${esc(key)}">${icon("x-mark")}</span></button>`;
     }).join("")}</div>
     <div class="tabs-right">
-      <button class="toggle ${state.split ? "on" : ""}" data-split title="Xem 2 việc cạnh nhau">⫴</button>
+      <button class="toggle ${state.split ? "on" : ""}" data-split title="Xem 2 việc cạnh nhau">${icon("view-columns")}</button>
       ${isIde(state.focus) ? "" : sides.map(([id, label]) => `<button class="toggle ${state.side === id ? "on" : ""}" data-side="${id}">${label}</button>`).join("")}
     </div>`;
 }
@@ -529,7 +551,7 @@ function timeline(key) {
   return [...merged, ...notes.slice(n)];
 }
 
-const COMMENT_ICON = { system: "▪", user: "💬", steer: "🧭", change: "⚠", actor: "🤖", edit: "✏️" };
+const COMMENT_ICON = icons({ system: "building-office", user: "chat-bubble-left-right", steer: "megaphone", change: "exclamation-triangle", actor: "sparkles", edit: "pencil-square" });
 const MINE = new Set(["user", "steer", "edit"]);  // comments people wrote (the AI's are "actor", the office's "system")
 
 function renderTimeline(items) {
@@ -541,7 +563,7 @@ function renderTimeline(items) {
       let j = i;
       while (j < items.length && (items[j].kind === "read" || items[j].kind === "search")) j++;
       if (j - i >= 3) {
-        out.push(`<div class="ev group" data-group><span class="ic">${ICON.read}</span><span class="tx">Đã xem ${j - i} file / kết quả tìm</span></div>
+        out.push(`<div class="ev group" data-group><span class="ic">${ICON.read}</span><span class="tx">${icon("chevron-right", "fold")} Đã xem ${j - i} file / kết quả tìm</span></div>
           <div class="group-items">${items.slice(i, j).map(line).join("")}</div>`);
         i = j;
         continue;
@@ -558,14 +580,14 @@ function renderTimeline(items) {
       if (MINE.has(a.by)) {  // what people wrote: on their side, like a chat
         return `<div class="ev comment mine ${esc(a.by)}"><div class="bubble"><div class="when">${esc(who || "Bạn")} · ${esc(fmtTime(a.at))}${a.by === "steer" ? " · chỉ dẫn cho AI" : ""}</div>${esc(a.title)}</div></div>`;
       }
-      return `<div class="ev comment ${esc(a.by)}"><span class="ic">${COMMENT_ICON[a.by] || "💬"}</span><span class="tx"><span class="when">${esc(fmtTime(a.at))}${who ? ` · ${esc(who)}` : ""}</span> ${esc(a.title)}</span></div>`;
+      return `<div class="ev comment ${esc(a.by)}"><span class="ic">${COMMENT_ICON[a.by] || COMMENT_ICON.user}</span><span class="tx"><span class="when">${esc(fmtTime(a.at))}${who ? ` · ${esc(who)}` : ""}</span> ${esc(a.title)}</span></div>`;
     }
     const cls = [a.kind, a.status === "running" ? "running" : "", a.status === "error" ? "error" : ""].join(" ");
     // a line opens on a click: the whole command, edit or text behind it, and what came back
     const id = a.run && a.seq ? `${a.run}:${a.call_id || a.seq}` : "";
     const view = id ? state.views[id] : null;
     if (view?.open && view.seq !== a.seq) loadView(id, a.run, a.seq);  // the call ended since: show its result too
-    return `<div class="ev ${cls} ${id ? "viewable" : ""} ${view?.open ? "open" : ""}" ${id ? `data-view="${esc(id)}" data-run="${esc(a.run)}" data-seq="${a.seq}"` : ""}><span class="ic">${a.status === "running" ? "◌" : ICON[a.kind] || "·"}</span><span class="tx">${esc(lineText(a))}</span></div>${view?.open ? viewBlock(view) : ""}`;
+    return `<div class="ev ${cls} ${id ? "viewable" : ""} ${view?.open ? "open" : ""}" ${id ? `data-view="${esc(id)}" data-run="${esc(a.run)}" data-seq="${a.seq}"` : ""}><span class="ic">${a.status === "running" ? icon("arrow-path") : ICON[a.kind] || icon("ellipsis-horizontal")}</span><span class="tx">${esc(lineText(a))}</span></div>${view?.open ? viewBlock(view) : ""}`;
   }
 }
 
@@ -618,7 +640,7 @@ function nowLine(key) {
   };
   const shown = nowText(line);
   return `<div class="ev now ${busy ? "busy" : "quiet"}${shown.warn ? " warn" : ""}" data-now="${esc(JSON.stringify(line))}">
-    <span class="ic spin">◌</span><span class="tx">${esc(shown.text)}</span></div>`;
+    <span class="ic spin">${icon("arrow-path")}</span><span class="tx">${esc(shown.text)}</span></div>`;
 }
 
 // The wait of a running ticket's turn for its header chip (AO-16 AC-1): from its timeline, like the last line.
@@ -675,12 +697,21 @@ function checkList(d, t) {
   const failed = run.finished_at ? [] : (run.checks || []).filter((c) => c.status === "failed" && !waived.has(c.id));
   if (!failed.length && !waived.size) return "";
   const form = state.bypass[t.key];
-  const rows = failed.map((c) => `<li class="check-failed">❌ <b>${esc(c.id)}</b> ${esc(c.summary)}
+  const rows = failed.map((c) => `<li class="check-failed">${icon("x-circle", "bad")} <b>${esc(c.id)}</b> ${esc(c.summary)}
       ${UNWAIVABLE.includes(c.id) ? `<span class="chip">không miễn được</span>` : form?.waive === c.id ? waiveForm(c.id, form.text) : `<button class="btn small" data-waive="${esc(c.id)}" title="Coi check này là đã qua trong lượt này (cần lý do)">Miễn</button>`}</li>`)
-    .concat([...waived.values()].map((w) => `<li class="check-waived">⚠️ <b>${esc(w.check)}</b> <span class="chip warn">đã miễn</span>
+    .concat([...waived.values()].map((w) => `<li class="check-waived">${icon("exclamation-triangle", "warn")} <b>${esc(w.check)}</b> <span class="chip warn">đã miễn</span>
       <div class="reply">bởi ${esc(w.by_name)} · ${esc(String(w.at || "").slice(0, 16).replace("T", " "))} · ${esc(w.reason)}</div></li>`));
   const round = roundText(run.rounds);
   return `<div class="review checks"><div class="who">Kiểm tra (lần ${esc(run.attempt)}${round ? ` · ${esc(round)}` : ""})</div><ul>${rows.join("")}</ul></div>`;
+}
+
+// CI of the pull request's head commit at stage pr (AO-26): status, red checks, rounds the AI used of 2.
+function ciPanel(ci) {
+  if (!ci) return "";
+  const v = ciView(ci);
+  const failed = v.failed.map((name) => `<code>${esc(name)}</code>`).join(" ");
+  return `<div class="doc-panel ci" data-ci><b>CI</b> <span class="chip ${esc(v.cls)}" data-ci-status>${esc(v.label)}</span> ${failed}
+    <span class="rev" title="Số commit CI đỏ AI đã được giao sửa trong lượt này của giai đoạn / tối đa">vòng sửa ${esc(v.rounds)}</span>${v.note ? ` <span class="chip warn">${esc(v.note)}</span>` : ""}</div>`;
 }
 
 // Failed stage_complete rounds of a stage run against its limit (AO-23): "vòng 2/3"; the latest round holds the limit
@@ -708,7 +739,7 @@ function forceForm(t) {
   const choices = TICKET_STATUSES.map(([v, l]) => `<option value="${v}" ${v === form.status ? "selected" : ""}>${esc(l)} (${v})</option>`).join("");
   return `<div class="review bypass-form" data-bypass-form><div class="who">Ép trạng thái (đang là ${esc(t.status)}; bỏ qua quy tắc chuyển, AI đang chạy sẽ bị dừng)</div>
     <label>Trạng thái mới <select data-bypass-status>${choices}</select></label>
-    ${form.status === "done" && t.stage ? `<div class="proposal-warn">⚠ Ép xong: các giai đoạn còn lại bị bỏ qua (skipped) và ticket đóng hẳn.</div>` : ""}
+    ${form.status === "done" && t.stage ? `<div class="proposal-warn">${icon("exclamation-triangle")} Ép xong: các giai đoạn còn lại bị bỏ qua (skipped) và ticket đóng hẳn.</div>` : ""}
     <textarea data-bypass-text rows="2" placeholder="Lý do ép trạng thái (bắt buộc)…">${esc(form.text)}</textarea>
     <div class="opts"><button class="btn small primary" data-force-send data-bypass-send ${form.text.trim() ? "" : "disabled"}>Ép</button>
       <button class="btn small" data-bypass-cancel>Huỷ</button></div></div>`;
@@ -750,7 +781,7 @@ function uiEvidenceList(items, key) {
       return `<button class="shot" data-shot="${esc(shotUrl(key, s.id))}" data-shot-title="${esc(`${a.id} · ${label}`)}" title="${esc(label)}"><img src="${esc(shotUrl(key, s.id))}" alt="${esc(label)}" loading="lazy"></button>`;
     }).join("");
     const missing = (a.reasons || []).length
-      ? `<div class="reply"><span class="chip warn">⚠ không chụp được</span> ${esc(a.reasons.join("; "))}</div>`
+      ? `<div class="reply"><span class="chip warn">${icon("exclamation-triangle")} không chụp được</span> ${esc(a.reasons.join("; "))}</div>`
       : `<div class="reply"><span class="chip warn">chưa có ảnh</span></div>`;
     return `<li><b>${esc(a.id)}</b> ${esc(a.title)}${shots ? `<div class="shots">${shots}</div>` : missing}</li>`;
   }).join("");
@@ -771,13 +802,13 @@ function cardDraft(id, key) {
 
 const pendingItem = (key, id) => (state.details[key]?.detail.pending || []).find((x) => x.id === id);
 
-// A small 💬 on a row: one line of feedback on that very item, sent with 👎 (or kept with 👍).
+// A small comment button on a row: one line of feedback on that very item, sent with "Trả lại" (or kept with "Duyệt").
 function rowRemark(draft, doc, item, locked) {
   if (locked) return { btn: "", box: "" };
   const k = `${doc}|${item}`;
   const on = draft.cm[k] || draft.comments[k];
   return {
-    btn: `<button class="cm ${on ? "on" : ""}" data-cm="${esc(k)}" title="Góp ý riêng cho ${esc(item)}">💬</button>`,
+    btn: `<button class="cm ${on ? "on" : ""}" data-cm="${esc(k)}" title="Góp ý riêng cho ${esc(item)}">${icon("chat-bubble-left-right")}</button>`,
     box: on ? `<input type="text" class="cm-box" data-d="comment" data-di="${esc(k)}" value="${esc(draft.comments[k] || "")}" placeholder="Góp ý cho ${esc(item)}…" aria-label="Góp ý cho ${esc(item)}">` : "",
   };
 }
@@ -793,10 +824,10 @@ function docCoreBlock(p, draft, opts) {
     return `<li class="finding open"><b>${findingWhere(f)}</b> ${esc(f.message)} ${r.btn}
       ${fixed ? "" : `<input type="text" data-d="accept" data-di="${esc(f.id)}" value="${esc(draft.accept[f.id] || "")}" placeholder="Lý do chấp nhận (để trống = chưa chấp nhận)" aria-label="Lý do chấp nhận ${esc(f.rule)}">`}${r.box}</li>`;
   }).join("");
-  const accepted = (v.accepted || []).map((f) => `<li class="finding"><b>${findingWhere(f)}</b> ${esc(f.message)}<div class="reply">☑ đã chấp nhận: ${esc(f.reason || "")}</div></li>`).join("");
+  const accepted = (v.accepted || []).map((f) => `<li class="finding"><b>${findingWhere(f)}</b> ${esc(f.message)}<div class="reply">${icon("check-circle")} đã chấp nhận: ${esc(f.reason || "")}</div></li>`).join("");
   const warnings = (v.warnings || []).map((f) => `<li class="finding"><b>${findingWhere(f)}</b> ${esc(f.message)}</li>`).join("");
   const trace = (v.trace || []).map((t) => {
-    const isTask = p.spawn && (v.tasks || []).some((x) => x.id === t.id); // its 💬 is on the task row below
+    const isTask = p.spawn && (v.tasks || []).some((x) => x.id === t.id); // its comment button is on the task row below
     const r = rowRemark(draft, t.doc, t.id, fixed || isTask);
     return `<tr><td><code>${esc(t.doc)}</code></td><td><b>${esc(t.id)}</b> ${esc(t.title || "")}${r.box}</td><td>${esc((t.traces || []).join(", "))}</td><td>${r.btn}</td></tr>`;
   }).join("");
@@ -814,8 +845,8 @@ function docCoreBlock(p, draft, opts) {
   const unchecked = v.crosscheck && v.crosscheck.ran === false;
   return `<div class="doc-core" data-doccore>
     ${states ? `<div class="doc-states">${states}</div>` : ""}
-    ${unchecked ? `<div class="proposal-warn">⚠ CHƯA đối chiếu được bằng AI${v.crosscheck.reason ? `: ${esc(v.crosscheck.reason)}` : ""}. Chưa ai so nghĩa các tài liệu với nhau: hãy đọc kỹ hơn.</div>` : ""}
-    ${part("open", `⚠ Điểm lệch chưa xử lý (${n}): sửa, hoặc chấp nhận kèm lý do`, open ? `<ul>${open}</ul>` : "", true)}
+    ${unchecked ? `<div class="proposal-warn">${icon("exclamation-triangle")} CHƯA đối chiếu được bằng AI${v.crosscheck.reason ? `: ${esc(v.crosscheck.reason)}` : ""}. Chưa ai so nghĩa các tài liệu với nhau: hãy đọc kỹ hơn.</div>` : ""}
+    ${part("open", `${icon("exclamation-triangle", "warn")} Điểm lệch chưa xử lý (${n}): sửa, hoặc chấp nhận kèm lý do`, open ? `<ul>${open}</ul>` : "", true)}
     ${part("warnings", `Cảnh báo (${(v.warnings || []).length})`, warnings ? `<ul>${warnings}</ul>` : "")}
     ${part("accepted", `Đã chấp nhận (${(v.accepted || []).length})`, accepted ? `<ul>${accepted}</ul>` : "")}
     ${part("changes", `Thay đổi so với hiện trạng (${(v.declared_changes || []).length})`, changes ? `<ul>${changes}</ul>` : "", true)}
@@ -862,14 +893,14 @@ function gateAnswer(p, draft) {
 
 const gateRemarks = (draft) => Object.entries(draft.comments).filter(([, text]) => text.trim()).map(([k, text]) => ({ doc: k.split("|")[0], item: k.split("|")[1], text: text.trim() }));
 
-// Why 👍 is not possible yet ("" = it is): every open difference needs a reason, or a fix.
+// Why approving is not possible yet ("" = it is): every open difference needs a reason, or a fix.
 function gateBlock(p, draft) {
   if (!p.doc_core) return "";
   const left = (p.doc_core.open || []).filter((f) => !(draft.accept[f.id] || "").trim()).length;
   return left ? `Còn ${left} điểm lệch chưa có lý do: ghi lý do chấp nhận cho từng điểm, hoặc trả lại để sửa.` : "";
 }
 
-// The 👍 button and the line next to it follow what is typed, without re-rendering the card.
+// The approve button and the line next to it follow what is typed, without re-rendering the card.
 function syncCard(c, key) {
   const item = pendingItem(key, c.dataset.card);
   const btn = c.querySelector('[data-approve="1"]');
@@ -890,11 +921,11 @@ function gateCard(item, key) {
   const rights = d.stage?.cards?.[item.id];
   const mine = rights?.approved || (p.approvals || []).some((a) => a.by === state.me);
   const locked = mine;
-  const checks = (p.checks || []).map((c) => `<li>${c.status === "passed" ? "✅" : c.status === "failed" ? "❌" : "⏭"} ${esc(c.id)}: ${esc(c.summary)}</li>`).join("");
+  const checks = (p.checks || []).map((c) => `<li>${c.status === "passed" ? icon("check-circle", "good") : c.status === "failed" ? icon("x-circle", "bad") : icon("forward")} ${esc(c.id)}: ${esc(c.summary)}</li>`).join("");
   const kb = (p.kb || []).map((k) => `<li>${esc(k)}</li>`).join("");
-  const head = `✋ ${esc(p.stage_title)} xong — cần duyệt (ai cũng duyệt được)`;
+  const head = `${icon("hand-raised")} ${esc(p.stage_title)} xong — cần duyệt (ai cũng duyệt được)`;
   const back = p.last_rejection;
-  const backNote = back ? `<div class="card-back">↩ ${back.by === state.me ? "Bạn" : esc(back.by_name || back.by || "Người duyệt")} đã trả lại${back.at ? ` (${esc(fmtTime(back.at))})` : ""}: ${esc(back.note || "(không ghi chú)")}
+  const backNote = back ? `<div class="card-back">${icon("arrow-uturn-left")} ${back.by === state.me ? "Bạn" : esc(back.by_name || back.by || "Người duyệt")} đã trả lại${back.at ? ` (${esc(fmtTime(back.at))})` : ""}: ${esc(back.note || "(không ghi chú)")}
       ${(back.comments || []).length ? `<ul>${back.comments.map((c) => `<li><code>${esc(c.doc)}</code> <b>${esc(c.item)}</b> ${esc(c.text)}</li>`).join("")}</ul>` : ""}</div>` : "";
   const stored = Object.fromEntries((d.detail?.documents || []).map((x) => [x.key, x]));
   const docs = (p.docs || []).map((x) => {
@@ -902,13 +933,13 @@ function gateCard(item, key) {
     const ok = stored[x.key]?.approved_revision;
     const diff = was && was < x.revision ? `<button class="link" data-doc-diff="${esc(x.key)}" data-from="${esc(was)}">thay đổi so với bản đã trả lại</button>`
       : ok && ok < x.revision ? `<button class="link" data-doc-diff="${esc(x.key)}" data-from="${esc(ok)}">thay đổi so với bản đã duyệt</button>` : "";
-    return `<button class="btn small" data-doc-open="${esc(x.key)}" title="Mở tài liệu để đọc">📄 ${esc(x.key)} bản ${esc(x.revision)}</button>${diff ? ` (${diff})` : ""}`;
+    return `<button class="btn small" data-doc-open="${esc(x.key)}" title="Mở tài liệu để đọc">${icon("document-text")} ${esc(x.key)} bản ${esc(x.revision)}</button>${diff ? ` (${diff})` : ""}`;
   }).join(" ");
   const why = locked ? "" : gateBlock(p, draft);
   const lockNote = mine ? "Bạn đã duyệt thẻ này." : "";
-  const yes = `👍 ${knowledge ? "Xác nhận" : "Duyệt"}`;
-  const no = `👎 ${knowledge ? "Bỏ (theo ghi chú)" : "Trả lại"}`;
-  const hint = knowledge ? "Bỏ mục sai: 'bỏ 2, 5'" : "Ghi chú khi trả lại, hoặc câu hỏi (bấm ❓ Hỏi)…";
+  const yes = `${icon("hand-thumb-up")} ${knowledge ? "Xác nhận" : "Duyệt"}`;
+  const no = `${icon("hand-thumb-down")} ${knowledge ? "Bỏ (theo ghi chú)" : "Trả lại"}`;
+  const hint = knowledge ? "Bỏ mục sai: 'bỏ 2, 5'" : "Ghi chú khi trả lại, hoặc câu hỏi (bấm Hỏi)…";
   return `<div class="card gate ${locked ? "locked" : ""}" data-card="${esc(item.id)}"><div class="who">${head}</div>
     ${backNote}
     <div class="q">${esc(p.summary)}</div>
@@ -916,12 +947,12 @@ function gateCard(item, key) {
     ${checks ? `<ul>${checks}</ul>` : ""}${docCoreBlock(p, draft, { locked })}${reviewList(p.review)}${reviewAcList(p.review_acs)}${uiEvidenceList(p.ui_evidence, p.ticket)}${kb ? `<div class="who">Kiến thức AI ghi lại:</div><ul>${kb}</ul>` : ""}
     ${(p.access || []).length ? `<div class="who">Duyệt kèm quyền: ${esc(p.access.join(", "))}</div>` : ""}
     <div class="gate-foot">
-      ${draft.error ? `<div class="card-error" role="alert">⚠ ${esc(draft.error)}</div>` : ""}
+      ${draft.error ? `<div class="card-error" role="alert">${icon("exclamation-triangle")} ${esc(draft.error)}</div>` : ""}
       ${lockNote ? `<div class="card-lock">${esc(lockNote)}</div>` : ""}
       <div class="composer inline"><textarea placeholder="${esc(hint)}" data-text data-d="note">${esc(draft.note)}</textarea></div>
       <div class="opts">${mine ? "" : `<button class="btn good" data-approve="1" ${why ? `disabled title="${esc(why)}"` : ""}>${yes}</button>
         <button class="btn bad" data-approve="0">${no}</button>`}
-        <button class="btn" data-ask title="Ghi nội dung ô trên lên ticket như một câu hỏi hay góp ý cho AI và người viết; thẻ vẫn mở, không bị trả lại">❓ Hỏi</button>
+        <button class="btn" data-ask title="Ghi nội dung ô trên lên ticket như một câu hỏi hay góp ý cho AI và người viết; thẻ vẫn mở, không bị trả lại">${icon("question-mark-circle")} Hỏi</button>
         <span class="why" data-why>${esc(why)}</span></div>
     </div></div>`;
 }
@@ -938,9 +969,9 @@ function docPanel(d, t) {
     <div class="doc-panel-head"><b>Tài liệu</b> ${docs || `<span class="rev">chưa có</span>`}
       ${open ? `<span class="chip bad">${open} điểm chưa đạt</span>` : ""}
       ${v.parent ? `<span class="rev">thuộc epic <button class="link" data-open-ticket="${esc(v.parent.key)}">${esc(v.parent.key)}</button> ${esc(v.parent.title)}</span>` : ""}
-      ${v.is_epic && !["done", "cancelled"].includes(t.status) ? `<button class="btn small" data-grow title="Thêm yêu cầu hoặc tài liệu vào epic: AI phân tích phần mới, task đã có giữ nguyên">➕ Bổ sung epic</button>` : ""}
-      ${(v.switch_to || []).map((s) => `<button class="btn small" data-flow="${esc(s.template)}" title="Đổi quy trình, giữ nguyên chỗ đang làm">⇄ ${esc(s.title)}</button>`).join("")}
-      ${v.is_epic ? `<button class="btn small" data-std="ticket:${esc(t.key)}" title="Chuẩn tài liệu riêng cho epic này và các task của nó">⚙ Chuẩn</button>` : ""}</div>
+      ${v.is_epic && !["done", "cancelled"].includes(t.status) ? `<button class="btn small" data-grow title="Thêm yêu cầu hoặc tài liệu vào epic: AI phân tích phần mới, task đã có giữ nguyên">${icon("plus")} Bổ sung epic</button>` : ""}
+      ${(v.switch_to || []).map((s) => `<button class="btn small" data-flow="${esc(s.template)}" title="Đổi quy trình, giữ nguyên chỗ đang làm">${icon("arrows-right-left")} ${esc(s.title)}</button>`).join("")}
+      ${v.is_epic ? `<button class="btn small" data-std="ticket:${esc(t.key)}" title="Chuẩn tài liệu riêng cho epic này và các task của nó">${icon("cog-6-tooth")} Chuẩn</button>` : ""}</div>
     ${kids ? `<ul class="doc-kids">${kids}</ul>` : ""}</div>`;
 }
 
@@ -950,9 +981,9 @@ function linkPanel(d, t) {
   if (!links.length && !d.stage?.docs) return "";
   const rows = links.map((l) => `<span class="link-chip ${esc(l.status)}" title="${esc(l.detail ? "ghi ở " + l.detail : l.origin === "manual" ? "thêm tay" : "")}">
       ${esc(l.label)}: <button class="link" data-open-ticket="${esc(l.ticket)}">${esc(l.ticket)}${l.item ? "/" + esc(l.item) : ""}</button> ${esc(l.title)}
-      <span class="rev">${esc(l.stage || l.status)}</span>${l.origin === "manual" && l.outgoing ? `<button class="x" data-link-rm="${esc(l.relation)}|${esc(l.ticket)}" title="Bỏ liên kết">×</button>` : ""}</span>`).join("");
+      <span class="rev">${esc(l.stage || l.status)}</span>${l.origin === "manual" && l.outgoing ? `<button class="x" data-link-rm="${esc(l.relation)}|${esc(l.ticket)}" title="Bỏ liên kết">${icon("x-mark")}</button>` : ""}</span>`).join("");
   return `<div class="doc-panel links"><b>Liên kết</b> ${rows || `<span class="rev">chưa có</span>`}
-    ${["done", "cancelled"].includes(t.status) ? "" : `<button class="btn small" data-link-add title="Ticket này phụ thuộc / liên quan / thay thế ticket nào">＋ Liên kết</button>`}</div>`;
+    ${["done", "cancelled"].includes(t.status) ? "" : `<button class="btn small" data-link-add title="Ticket này phụ thuộc / liên quan / thay thế ticket nào">${icon("plus")} Liên kết</button>`}</div>`;
 }
 
 const LINK_WORDS = { "phụ thuộc": "depends_on", "phu thuoc": "depends_on", "liên quan": "relates", "lien quan": "relates", "thay thế": "supersedes", "thay the": "supersedes" };
@@ -962,39 +993,47 @@ function card(item, key) {
   if (item.kind === "question") {
     return `<div class="card" data-card="${esc(item.id)}"><div class="who">${esc(p.asked_by || "AI")} hỏi</div>
       <div class="q">${esc(p.question)}</div>${p.context ? `<div class="who">${esc(p.context)}</div>` : ""}
-      <div class="opts">${(p.options || []).map((o) => `<button class="btn ${o === p.recommended ? "rec" : ""}" data-answer="${esc(o)}">${o === p.recommended ? "⭐ " : ""}${esc(o)}</button>`).join("")}</div>
+      <div class="opts">${(p.options || []).map((o) => `<button class="btn ${o === p.recommended ? "rec" : ""}" data-answer="${esc(o)}">${o === p.recommended ? icon("star") + " " : ""}${esc(o)}</button>`).join("")}</div>
       <div class="composer inline"><textarea placeholder="Hoặc trả lời bằng chữ… (Enter để gửi)" data-text data-d="note">${esc(cardDraft(item.id, key).note)}</textarea><button class="btn" data-answer-text>Trả lời</button></div></div>`;
   }
   if (item.kind === "approve_stage") return gateCard(item, key);
   if (item.kind === "propose_tickets") return proposalCard(item);
   if (item.kind === "env_access") {
-    return `<div class="card" data-card="${esc(item.id)}"><div class="who">🔑 AI xin quyền ${esc(p.level_label)} vào ${esc(p.resource)} (${esc(p.env)}) trong ${esc(p.ttl_h)}h — cần duyệt (ai cũng duyệt được)</div>
+    return `<div class="card" data-card="${esc(item.id)}"><div class="who">${icon("key")} AI xin quyền ${esc(p.level_label)} vào ${esc(p.resource)} (${esc(p.env)}) trong ${esc(p.ttl_h)}h — cần duyệt (ai cũng duyệt được)</div>
       <div class="q">${esc(p.reason)}</div><div class="opts"><button class="btn good" data-approve="1">Cho phép</button><button class="btn bad" data-approve="0">Không</button></div></div>`;
   }
   if (item.kind === "waive_check") {
-    const failed = (p.failed || []).map((c) => `<li>❌ ${esc(c.id)}: ${esc(c.summary)}</li>`).join("");
-    return `<div class="card" data-card="${esc(item.id)}"><div class="who">⚠️ AI xin miễn check <b>${esc(p.check)}</b> (${esc(p.stage_title)}) — ai cũng duyệt được</div>
+    const failed = (p.failed || []).map((c) => `<li>${icon("x-circle", "bad")} ${esc(c.id)}: ${esc(c.summary)}</li>`).join("");
+    return `<div class="card" data-card="${esc(item.id)}"><div class="who">${icon("exclamation-triangle", "warn")} AI xin miễn check <b>${esc(p.check)}</b> (${esc(p.stage_title)}) — ai cũng duyệt được</div>
       <div class="q">${esc(p.reason)}</div>${failed ? `<ul>${failed}</ul>` : ""}
       <div class="composer inline"><textarea placeholder="Ghi chú khi đồng ý / không đồng ý…" data-text></textarea></div>
       <div class="opts"><button class="btn good" data-approve="1">Đồng ý miễn</button><button class="btn bad" data-approve="0">Không, sửa đi</button></div></div>`;
   }
   if (item.kind === "round_limit") {
-    const rounds = (p.rounds || []).map((r) => `<li>Vòng ${esc(r.n)}/${esc(r.limit)}: ❌ ${esc((r.failed || []).join(", "))}
+    const rounds = (p.rounds || []).map((r) => `<li>Vòng ${esc(r.n)}/${esc(r.limit)}: ${icon("x-circle", "bad")} ${esc((r.failed || []).join(", "))}
       ${r.summary ? `<div class="reply">AI ghi: ${esc(r.summary)}</div>` : ""}</li>`).join("");
-    return `<div class="card" data-card="${esc(item.id)}"><div class="who">⛔ AI đã sửa check hết ${esc(p.limit)} vòng ở ${esc(p.stage_title)} mà vẫn fail — ai cũng trả lời được</div>
+    return `<div class="card" data-card="${esc(item.id)}"><div class="who">${icon("no-symbol", "bad")} AI đã sửa check hết ${esc(p.limit)} vòng ở ${esc(p.stage_title)} mà vẫn fail — ai cũng trả lời được</div>
       <ul>${rounds}</ul>
       <div class="composer inline"><textarea placeholder="Ghi chú cho AI khi cho thêm vòng (không bắt buộc)…" data-text></textarea></div>
       <div class="opts"><button class="btn good" data-approve="1" title="Số vòng về 0, AI chạy tiếp và đọc ghi chú">Cho thêm vòng</button>
         <button class="btn bad" data-approve="0" title="Đóng thẻ, ticket ở lại chờ người, AI không chạy lại">Tôi tự xử lý</button></div></div>`;
   }
+  if (item.kind === "ci_red") {
+    const failed = (p.failed || []).map((c) => `<li>❌ ${esc(c.name)}${c.description ? `: ${esc(c.description)}` : ""}${ciLink(c.url) ? ` <a href="${esc(ciLink(c.url))}" target="_blank" rel="noreferrer noopener">link</a>` : ""}</li>`).join("");
+    return `<div class="card" data-card="${esc(item.id)}"><div class="who">⛔ CI của PR vẫn đỏ trên commit <code>${esc(String(p.commit || "").slice(0, 10))}</code> sau ${esc(p.limit)} vòng AI sửa — ai cũng trả lời được</div>
+      <ul>${failed}</ul>
+      <div class="composer inline"><textarea placeholder="Ghi chú cho AI khi cho thêm vòng (không bắt buộc)…" data-text></textarea></div>
+      <div class="opts"><button class="btn good" data-approve="1" title="AI được đánh thức 1 lần với lỗi CI của commit này">Cho AI thêm 1 vòng</button>
+        <button class="btn bad" data-approve="0" title="CI đỏ không đánh thức AI nữa trong lượt này của giai đoạn PR">Người tự xử lý</button></div></div>`;
+  }
   if (item.kind === "approve_tool") {
     const where = p.project ? ` trong ${esc(p.project)}` : "";
     const remember = (p.suggestions || []).filter((s) => s.scope !== "exact" || (p.suggestions || []).length === 1).slice(0, 3);
-    return `<div class="card" data-card="${esc(item.id)}"><div class="who">🔐 AI xin chạy: ${esc(p.tool)}${p.reason ? ` · ${esc(p.reason)}` : ""}</div><pre>${esc(p.target || "")}</pre>
+    return `<div class="card" data-card="${esc(item.id)}"><div class="who">${icon("lock-closed")} AI xin chạy: ${esc(p.tool)}${p.reason ? ` · ${esc(p.reason)}` : ""}</div><pre>${esc(p.target || "")}</pre>
       <div class="opts"><button class="btn good" data-approve="1">Cho phép 1 lần</button>
         ${remember.map((s) => s.scope === "mode"
-          ? `<button class="btn" data-remember="${esc(s.rule)}" title="Đổi quyền của dự án sang: Toàn quyền trong thư mục code">♾ Cho phép mọi lệnh trong thư mục code${where}</button>`
-          : `<button class="btn" data-remember="${esc(s.rule)}" title="Không hỏi lại lệnh này${where}">♾ Luôn cho phép <code>${esc(s.rule.replace(/^\w+\(|\)$/g, ""))}</code>${where}</button>`).join("")}
+          ? `<button class="btn" data-remember="${esc(s.rule)}" title="Đổi quyền của dự án sang: Toàn quyền trong thư mục code">${icon("shield-check")} Cho phép mọi lệnh trong thư mục code${where}</button>`
+          : `<button class="btn" data-remember="${esc(s.rule)}" title="Không hỏi lại lệnh này${where}">${icon("shield-check")} Luôn cho phép <code>${esc(s.rule.replace(/^\w+\(|\)$/g, ""))}</code>${where}</button>`).join("")}
         <button class="btn bad" data-approve="0">Từ chối</button></div></div>`;
   }
   return `<div class="card"><div class="who">${esc(item.kind)}</div></div>`;
@@ -1033,11 +1072,11 @@ function proposalCard(item) {
         <select data-p="run_now" aria-label="Chạy ngay hay để backlog">${option("1", "Chạy ngay", d.run_now)}${option("0", "Để backlog", !d.run_now)}</select>
       </div>
       ${deps.length ? `<div class="why">Phụ thuộc: ${esc(deps.join(", "))}</div>` : ""}
-      ${d.selected && lost.length ? `<div class="proposal-warn">⚠ Bỏ phụ thuộc vào ${esc(lost.map((n) => `"${items[n - 1]?.title || n}"`).join(", "))} (không được chọn)</div>` : ""}
+      ${d.selected && lost.length ? `<div class="proposal-warn">${icon("exclamation-triangle")} Bỏ phụ thuộc vào ${esc(lost.map((n) => `"${items[n - 1]?.title || n}"`).join(", "))} (không được chọn)</div>` : ""}
     </div>`;
   }).join("");
   return `<div class="card proposals" data-card="${esc(item.id)}" data-proposal>
-    <div class="who">📋 ${esc(p.proposed_by)} đề xuất ${items.length} ticket — ai cũng duyệt được</div>${rows}
+    <div class="who">${icon("clipboard-document-list")} ${esc(p.proposed_by)} đề xuất ${items.length} ticket — ai cũng duyệt được</div>${rows}
     <div class="opts"><button class="btn good" data-propose-create ${chosen.size ? "" : "disabled"}>Tạo ${chosen.size} ticket</button><button class="btn bad" data-propose-drop>Bỏ hết</button></div></div>`;
 }
 
@@ -1087,10 +1126,10 @@ function renderPane(key) {
   el.innerHTML = `
     <div class="pane-head">
       <div class="pane-title"><span class="key">${esc(t.key)}</span><span class="title">${esc(t.title)}</span>
-        <button class="btn small" data-ide-open="ticket:${esc(t.key)}" title="Mở thư mục làm việc của ticket: xem, sửa, xem thay đổi">💻 Code</button>
+        <button class="btn small" data-ide-open="ticket:${esc(t.key)}" title="Mở thư mục làm việc của ticket: xem, sửa, xem thay đổi">${icon("code-bracket")} Code</button>
         ${closed ? `<span class="chip ${esc(t.status)}">${t.status === "cancelled" ? "Đã huỷ" : "Đã xong"} · ${esc(st.stage_title || "")}</span>`
-          : `<span class="chip ${esc(st.status)}">${esc(st.stage_title || "")} · ${esc(st.waiting_for ? st.status_label : STATUS_LABEL[st.status] || st.status || "")}</span>${waitChip(paneWait(key))}`}</div>
-      <div class="stepper">${stages.map((s) => `<span class="${marks[s.id] || ""}"${marks[s.id] === "skipped" ? ' title="bỏ qua"' : ""}>${esc(s.id)}${s.gate ? ' <b class="gate">✋</b>' : ""}</span>`).join("→")}</div>
+          : `<span class="chip ${esc(st.status)}">${esc(st.stage_title || "")} · ${esc(labelSaysMore(st) ? st.status_label : STATUS_LABEL[st.status] || st.status || "")}</span>${waitChip(paneWait(key))}`}</div>
+      <div class="stepper">${stages.map((s) => `<span class="${marks[s.id] || ""}"${marks[s.id] === "skipped" ? ' title="bỏ qua"' : ""}>${esc(s.id)}${s.gate ? ` <b class="gate">${icon("hand-raised")}</b>` : ""}</span>`).join("→")}</div>
       <div class="pane-meta">
         ${st.who?.length ? `<span>chờ ${esc(st.who.join(", "))}</span>` : ""}
         ${steps.length ? `<span>bước ${st.steps_done}/${steps.length}</span>` : ""}
@@ -1098,28 +1137,30 @@ function renderPane(key) {
         ${budgetChip(d.stage?.budget)}
         ${t.jira_url ? `<a href="${esc(t.jira_url)}" target="_blank" rel="noreferrer">${esc(t.jira_key)}</a>` : ""}
         ${t.pr_url ? `<a href="${esc(t.pr_url)}" target="_blank" rel="noreferrer">PR</a>` : ""}
-        ${closed ? `<span class="pane-controls"><button class="btn small primary" data-reopen title="Đưa ticket về một giai đoạn để AI làm tiếp">↩ Mở lại</button>
+        ${closed ? `<span class="pane-controls"><button class="btn small primary" data-reopen title="Đưa ticket về một giai đoạn để AI làm tiếp">${icon("arrow-uturn-left")} Mở lại</button>
           <button class="btn small" data-force title="Đặt trạng thái bất kỳ, bỏ qua quy tắc chuyển (cần lý do)">Ép trạng thái</button></span>` : `<span class="pane-controls">
-          ${st.status === "paused" ? `<button class="btn small" data-cmd="resume">▶ Tiếp</button>` : `<button class="btn small" data-cmd="pause">⏸ Dừng</button>`}
-          <button class="btn small" data-cmd="retry" title="Làm lại giai đoạn">↻</button>
-          ${st.queue_position >= 2 ? `<button class="btn small" data-cmd="front" title="Chạy việc này trước các việc khác trong hàng khi dự án rảnh (không ngắt việc đang chạy)">⏫ Đưa lên đầu hàng</button>` : ""}
+          ${st.status === "paused" ? `<button class="btn small" data-cmd="resume">${icon("play")} Tiếp</button>` : `<button class="btn small" data-cmd="pause">${icon("pause")} Dừng</button>`}
+          <button class="btn small" data-cmd="retry" title="Làm lại giai đoạn">${icon("arrow-path")}</button>
+          ${st.queue_position >= 2 ? `<button class="btn small" data-cmd="front" title="Chạy việc này trước các việc khác trong hàng khi dự án rảnh (không ngắt việc đang chạy)">${icon("chevron-double-up")} Đưa lên đầu hàng</button>` : ""}
           ${mergeButton(d.stage?.merge)}
           ${t.stage === "pr" ? `<button class="btn small" data-cmd="merged">PR đã merge</button>` : ""}
-          ${t.stage_template === "code" && ["understand", "plan"].includes(t.stage) ? `<button class="btn small" data-cmd="quick" title="Việc nhỏ: 1 ghi chú ngắn, 1 lần duyệt">⇄ Sửa nhỏ</button>` : ""}
-          ${t.stage_template === "quick" && ["scope", "build"].includes(t.stage) ? `<button class="btn small" data-cmd="full" title="Quy trình đầy đủ: requirements, plan, kiến thức">⇄ Đầy đủ</button>` : ""}
+          ${t.stage_template === "code" && ["understand", "plan"].includes(t.stage) ? `<button class="btn small" data-cmd="quick" title="Việc nhỏ: 1 ghi chú ngắn, 1 lần duyệt">${icon("arrows-right-left")} Sửa nhỏ</button>` : ""}
+          ${t.stage_template === "quick" && ["scope", "build"].includes(t.stage) ? `<button class="btn small" data-cmd="full" title="Quy trình đầy đủ: requirements, plan, kiến thức">${icon("arrows-right-left")} Đầy đủ</button>` : ""}
           <button class="btn small" data-ticket-checks title="Ticket này chạy test liên quan hay toàn bộ, có chạy check mutant và flaky không">Kiểm tra${t.checks_json ? " •" : ""}</button>
+          <button class="btn small" data-ticket-models title="Model và effort của ticket này và của từng bước; áp dụng từ lượt sau">${esc(modelChip(t.models_json))}</button>
           <button class="btn small" data-force title="Đặt trạng thái bất kỳ, bỏ qua quy tắc chuyển (cần lý do). Ép done: các giai đoạn còn lại được bỏ qua">Ép trạng thái</button>
         </span>`}
       </div>
     </div>
     ${forceForm(t)}
-    ${steps.length ? `<div class="steps">${steps.map((s, i) => `<div class="s ${s.done ? "done" : i === cur ? "cur" : ""}">${s.done ? "☑" : i === cur ? "▶" : "☐"} ${esc(s.text)}</div>`).join("")}</div>` : ""}
+    ${steps.length ? `<div class="steps">${steps.map((s, i) => `<div class="s ${s.done ? "done" : i === cur ? "cur" : ""}">${icon(s.done ? "check-circle" : i === cur ? "play" : "stop")} ${esc(s.text)}</div>`).join("")}</div>` : ""}
     ${closed ? "" : checkList(d, t)}
+    ${closed ? "" : ciPanel(d.stage?.ci)}
     ${t.stage === "pr" || closed ? reviewList(d.stage?.review) + reviewAcList(d.stage?.review_acs) + uiEvidenceList(d.stage?.ui_evidence, t.key) : ""}
     ${docPanel(d, t)}
     ${linkPanel(d, t)}
-    ${(state.docAlerts[key] || []).map((a, i) => `<div class="doc-alert" role="alert">⚠ Tài liệu <b>${esc(a.key)}</b> đã duyệt hiện <b>${esc(DOC_STATE_VI[a.state] || a.state)}</b>: ${esc(DOC_ACTION_VI[a.action] || DOC_ACTION_VI.notify_author)}
-      <button class="x" data-alert-x="${i}" title="Đã biết">×</button></div>`).join("")}
+    ${(state.docAlerts[key] || []).map((a, i) => `<div class="doc-alert" role="alert">${icon("exclamation-triangle", "warn")} <span>Tài liệu <b>${esc(a.key)}</b> đã duyệt hiện <b>${esc(DOC_STATE_VI[a.state] || a.state)}</b>: ${esc(DOC_ACTION_VI[a.action] || DOC_ACTION_VI.notify_author)}
+      </span><button class="x" data-alert-x="${i}" title="Đã biết">${icon("x-mark")}</button></div>`).join("")}
     ${closed ? "" : runError(d.detail.runs)}
     <div class="tl-head"><button class="toggle ${history ? "" : "on"}" data-tl="all">Hoạt động + lịch sử</button><button class="toggle ${history ? "on" : ""}" data-tl="history" title="Ai duyệt, ai gửi, ai trả lại, điểm lệch được chấp nhận, thông báo của hệ thống, lời mọi người viết">Lịch sử (${(d.detail.comments || []).length})</button></div>
     <div class="timeline">${renderTimeline(timeline(key)) || `<div class="empty">${history ? "Chưa có lịch sử." : "Chưa có hoạt động."}</div>`}${history || closed ? "" : nowLine(key)}</div>
@@ -1182,7 +1223,7 @@ async function renderSide() {
       const shown = docs.find((d) => d.key === state.docTab[key]) || docs[0];
       const tabs = docs.map((d) => `<button class="toggle ${d === shown ? "on" : ""}" data-doc-tab="${esc(d.key)}" data-doc-key="${esc(key)}">${esc(DOC_TITLE[d.key] || d.key)}</button>`).join("");
       body.innerHTML = shown ? `<div class="doc-tabs">${tabs}</div><div class="doc"><h2>${esc(DOC_TITLE[shown.key] || shown.key)} <span class="chip">bản ${shown.revision}${shown.approved_revision ? ` · duyệt bản ${shown.approved_revision}` : ""}</span>
-        <button class="btn small" data-doc-open="${esc(shown.key)}" data-doc-key="${esc(key)}" title="Đọc rộng hơn">⤢</button></h2>${md(shown.body, { key })}</div>` : `<div class="empty">Chưa có tài liệu.</div>`;
+        <button class="btn small" data-doc-open="${esc(shown.key)}" data-doc-key="${esc(key)}" title="Đọc rộng hơn">${icon("arrows-pointing-out")}</button></h2>${md(shown.body, { key })}</div>` : `<div class="empty">Chưa có tài liệu.</div>`;
     } else if (state.side === "sources") {
       const list = await api(`/api/tickets/${key}/sources`);
       body.innerHTML = list.map((s) => sourceRow(key, s)).join("") || `<div class="empty">Ticket không nhắc nguồn nào.</div>`;
@@ -1263,7 +1304,7 @@ async function openDocDiff(key, docKey, from) {
       : `<pre class="${it.change === "added" ? "new" : "old"}">${esc(it.new || it.old)}</pre>`}</div>`).join("");
   const rest = v.rest.length ? `<h3>Phần còn lại (theo dòng)</h3><pre class="diff">${v.rest.map((l) => `<span class="${l.startsWith("+") ? "a" : l.startsWith("-") ? "d" : l.startsWith("@@") ? "h" : ""}">${esc(l) || " "}</span>`).join("")}</pre>` : "";
   sheet(`${key} · ${docKey}: bản ${v.from} → bản ${v.to} (so với ${v.basis})`,
-    `<div class="opts"><button class="btn small" data-doc-open="${esc(docKey)}" data-doc-key="${esc(key)}">📄 Đọc bản ${esc(v.to)}</button></div>
+    `<div class="opts"><button class="btn small" data-doc-open="${esc(docKey)}" data-doc-key="${esc(key)}">${icon("document-text")} Đọc bản ${esc(v.to)}</button></div>
     ${v.same ? `<div class="empty">Hai bản giống nhau.</div>` : `${items ? `<h3>Mục thay đổi (${v.items.length})</h3>${items}` : `<div class="rev">Không mục nào (REQ, AC, C…) thay đổi.</div>`}${rest}`}`);
 }
 
@@ -1295,7 +1336,7 @@ async function renderWelcome() {
   ];
   if (steps.every(([, ok]) => ok)) { box.innerHTML = ""; return; }
   box.innerHTML = `<div class="checklist"><h2>Bắt đầu</h2>
-    ${steps.map(([label, ok, page]) => `<div class="step ${ok ? "ok" : ""}"><span class="tick">${ok ? "✓" : "○"}</span><span class="name">${esc(label)}</span>
+    ${steps.map(([label, ok, page]) => `<div class="step ${ok ? "ok" : ""}"><span class="tick">${icon(ok ? "check-circle" : "minus-circle")}</span><span class="name">${esc(label)}</span>
       ${ok ? "" : page === "new" ? `<button class="btn primary" data-new>Giao việc</button>` : `<button class="btn" data-page="${page}">Mở</button>`}</div>`).join("")}
     <div class="hint">AI: ${esc(s.ai.name)} · model ${esc(s.ai.model)}. Mọi thứ đều chỉnh được trong Cài đặt.</div></div>`;
 }
@@ -1323,11 +1364,13 @@ async function pageNewTask() {
       <label>Repo / dự án<select data-f="project_id"><option value="">— (không có repo)</option>${setup.projects.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</select></label>
       <label>Người yêu cầu<input data-f="owner_user_id" placeholder="tên (để trống = ${esc(meName())})"></label>
       <label>Khi người chưa trả lời<select data-f="mode"><option value="wait">Chờ</option><option value="assume">Làm theo giả định</option></select></label>
+      <label title="Đổi được sau trên ticket, cho cả ticket hoặc từng bước">Model<select data-f="model">${modelOptions(setup.ai, "", `Theo Cài đặt › AI (${setup.ai.model})`)}</select></label>
+      <label>Effort<select data-f="effort">${effortOptions(setup.ai, "", "", `Theo Cài đặt › AI (${setup.ai.effort || "mặc định"})`)}</select></label>
     </div>
     <label>Mô tả<textarea data-f="description" rows="6" placeholder="Bối cảnh, mong muốn, link Jira/Confluence…"></textarea></label>
     <p class="hint">Quy trình chỉ quyết định các bước (giai đoạn, ai duyệt, tài liệu bắt buộc), không giới hạn việc AI làm: AI vẫn dùng mọi skill, rule và kiến thức
-      dù việc thuộc loại nào, và đổi được quy trình giữa chừng bằng nút ⇄ trên ticket. Chưa biết chọn gì thì kể việc trong chat, AI chọn giúp.</p>
-    <div><button class="btn primary" data-create-task>Giao cho AI</button> <button class="btn" data-chat-home>💬 Kể trong chat</button></div>`);
+      dù việc thuộc loại nào, và đổi được quy trình giữa chừng bằng nút ${icon("arrows-right-left")} trên ticket. Chưa biết chọn gì thì kể việc trong chat, AI chọn giúp.</p>
+    <div><button class="btn primary" data-create-task>Giao cho AI</button> <button class="btn" data-chat-home>${icon("chat-bubble-left-right")} Kể trong chat</button></div>`);
   body.dataset.page = "new";
 }
 
@@ -1366,6 +1409,27 @@ async function pageTicketChecks(key) {
     <p class="hint">Chỉ áp cho ticket này, từ vòng kiểm tra kế tiếp. Check đang chạy dở không bị dừng.</p>
     <div><button class="btn primary" data-save-ticket-checks="${esc(key)}">Lưu</button></div>`);
   body.dataset.page = "ticket-checks";
+}
+
+// The model and effort of one ticket and of each stage of its workflow (AO-10): a stage without its own follows the
+// ticket, a ticket without its own follows Settings › AI. Each row saves alone.
+async function pageTicketModels(key) {
+  const ai = (await api("/api/setup")).ai;
+  const d = state.details[key];
+  let own = {};
+  try { own = JSON.parse(d?.detail.ticket.models_json || "{}"); } catch { own = {}; }
+  const office = `Cài đặt › AI (${ai.model}${ai.effort ? ` · ${ai.effort}` : ""})`;
+  const ticketLabel = own.model ? `ticket (${own.model}${own.effort ? ` · ${own.effort}` : ""})` : office;
+  const row = (stage, title, chosen, follow) => `<tr><td>${esc(title)}</td>
+      <td><select data-tm-model="${esc(stage)}">${modelOptions(ai, chosen.model || "", `Theo ${follow}`)}</select></td>
+      <td><select data-tm-effort="${esc(stage)}">${effortOptions(ai, chosen.model, chosen.effort, `Theo ${follow}`)}</select></td>
+      <td><button class="btn small primary" data-save-ticket-model="${esc(key)}" data-stage="${esc(stage)}">Lưu</button></td></tr>`;
+  const stages = d?.stage?.template?.stages || [];
+  const body = sheet(`Model của ${key}`, `<table class="list"><tr><th></th><th>Model</th><th>Effort</th><th></th></tr>
+      ${row("", "Cả ticket", own, office)}
+      ${stages.map((s) => row(s.id, `Bước ${s.title || s.id}`, (own.stages || {})[s.id] || {}, ticketLabel)).join("")}</table>
+    <p class="hint">Áp dụng từ lượt sau: lượt đang chạy làm xong với model cũ. Cùng Claude hoặc cùng Kiro thì làm tiếp phiên của bước; đổi Claude ↔ Kiro thì mở phiên mới, nạp lại từ dossier.</p>`);
+  body.dataset.page = "ticket-models";
 }
 
 function roundLimitText(limit) {
@@ -1449,7 +1513,7 @@ async function pageRule(id, edit = false) {
   const guide = r.kind === "guideline";
   const head = `<div class="rev">${esc(r.id)} v${r.version} · ${esc(r.kind)} · ${esc(r.scope === "global" ? "Toàn bộ" : r.scope)} · bước: ${esc(r.stage)} · ${esc(r.status)}${rulePaths(r) ? ` · chỉ áp cho repo có file: ${esc(rulePaths(r))}` : ""}${ruleFiles(r) ? ` · chỉ nạp khi AI đụng file: ${esc(ruleFiles(r))}` : ""}</div>`;
   const withGlob = FILE_KINDS.includes(r.kind);
-  const back = `<button class="btn" data-page="rules">← Danh sách</button>`;
+  const back = `<button class="btn" data-page="rules">${icon("arrow-left")} Danh sách</button>`;
   if (!edit) {
     const spec = guide ? "" : `<pre>${esc(JSON.stringify(r.spec, null, 2))}</pre>`;
     const hist = versions.length > 1 ? `<div class="rev">Các bản: ${versions.map((v) => `v${v.version}${v.updated_at ? ` (${esc(String(v.updated_at).slice(0, 10))})` : ""}`).join(" · ")}</div>` : "";
@@ -1624,7 +1688,7 @@ function adapterTile(a) {
   return `<div class="tile ${n ? "on" : ""} ${connUi.open === a.name ? "open" : ""}">
     <button class="tile-main" data-conn-open="${esc(a.name)}" title="${esc(a.title || a.name)}">${adapterLogo(a.name)}<span class="tile-name">${esc(adapterName(a))}</span>
       ${n ? `<span class="tag ${broken ? "bad" : "good"}">${broken ? "lỗi" : "đã cấu hình"}${n > 1 ? ` · ${n}` : ""}</span>` : ""}</button>
-    <button class="tile-add" data-conn-add="${esc(a.name)}" title="Thêm kết nối ${esc(adapterName(a))}">+</button>
+    <button class="tile-add" data-conn-add="${esc(a.name)}" title="Thêm kết nối ${esc(adapterName(a))}">${icon("plus")}</button>
   </div>`;
 }
 
@@ -1755,7 +1819,7 @@ async function pageKb() {
   const files = Object.entries(repo.files || {}).map(([k, n]) => `${n} ${k}`).join(", ");
   const repoBox = repo.enabled ? `<div class="form repo"><b>Kho tài liệu</b> <span class="rev">${esc(repo.path)} · ${esc(repo.branch)}${repo.remote ? ` → ${esc(repo.remote)}` : ""} · ${esc(files || "trống")}
       ${repo.head ? ` · ${esc(repo.head)}` : ""}${repo.uncommitted ? " · có thay đổi chưa commit" : ""}</span>${repo.error ? `<span class="chip bad">${esc(repo.error)}</span>` : ""}
-      <button class="btn small" data-repo-sync>⟳ Đồng bộ</button>
+      <button class="btn small" data-repo-sync>${icon("arrow-path")} Đồng bộ</button>
       <label class="grow">Tìm trong mọi tài liệu<input data-repo-q placeholder="ví dụ: hạn mức hoàn tiền, AO-12/REQ-2"></label></div><ul class="repo-hits" data-repo-hits></ul>`
     : `<div class="rev">Kho tài liệu git chưa bật: đặt <code>docs_repo: docs</code> trong config.yaml để mọi tài liệu thành file Markdown trong một repo git (grep, sửa, review được).</div>`;
   sheet("Kiến thức", repoBox + `<table class="list"><tr><th>#</th><th>Loại</th><th>Tiêu đề · nội dung</th><th>Trạng thái</th><th></th></tr>
@@ -1777,27 +1841,50 @@ function aiSourcesHtml(team) {
 const MODELS = [["sonnet", "Claude Sonnet (khuyên dùng)"], ["opus", "Claude Opus (mạnh nhất, tốn hơn)"], ["haiku", "Claude Haiku (nhanh, rẻ)"], ["kiro", "Kiro CLI · model mặc định của Kiro"]];
 const EFFORT_VI = { "": "Mặc định của model", low: "low · nhanh, ít suy nghĩ", medium: "medium", high: "high · suy nghĩ kỹ", xhigh: "xhigh", max: "max · tối đa, tốn nhất" };
 
-// Model and effort of the office AI: Claude models, Kiro's default, and the Kiro models a session or `--list-models` named.
-function aiForm(ai) {
+// The model <option>s of Settings › AI, the new-task form and a ticket's Model sheet (one list, AO-10): Claude models,
+// Kiro's default, and the Kiro models a session or `--list-models` named. `follow` labels a first "" option (no choice).
+function modelOptions(ai, current, follow) {
   const kiro = (ai.kiro?.models || []).map((m) => [`kiro:${m.value}`, `Kiro · ${m.name}${m.name !== m.value ? ` (${m.value})` : ""}`]);
   const all = [...MODELS, ...kiro];
-  const models = all.some(([v]) => v === ai.model) ? all : [[ai.model, ai.model], ...all];
-  const efforts = ai.model.startsWith("kiro") && (ai.kiro?.efforts || []).length ? ["", ...ai.kiro.efforts.map((e) => e.value)] : ["", ...(ai.efforts || [])];
+  const known = !current || all.some(([v]) => v === current) ? all : [[current, current], ...all];
+  const models = follow ? [["", follow], ...known] : known;
+  return models.map(([v, l]) => `<option value="${esc(v)}" ${v === current ? "selected" : ""}>${esc(l)}</option>`).join("");
+}
+
+// The effort <option>s for `model`; the first, "", is `empty` (the model's default, or the next level's choice).
+function effortOptions(ai, model, current, empty) {
+  const efforts = (model || "").startsWith("kiro") && (ai.kiro?.efforts || []).length ? ai.kiro.efforts.map((e) => e.value) : ai.efforts || [];
+  return [["", empty], ...efforts.map((e) => [e, EFFORT_VI[e] || e])].map(([v, l]) => `<option value="${esc(v)}" ${v === (current || "") ? "selected" : ""}>${esc(l)}</option>`).join("");
+}
+
+// The ticket's Model button: what it sets for itself (a stage's own choice adds "+N bước").
+function modelChip(modelsJson) {
+  let own = {};
+  try { own = JSON.parse(modelsJson || "{}"); } catch { own = {}; }
+  const stages = Object.keys(own.stages || {}).length;
+  const label = own.model ? `Model: ${own.model}${own.effort ? ` · ${own.effort}` : ""}` : "Model";
+  return stages ? `${label} +${stages} bước` : label;
+}
+
+// Model and effort of the office AI.
+function aiForm(ai) {
   return `<div class="form">
-      <label>Model<select data-ai="model">${models.map(([v, l]) => `<option value="${esc(v)}" ${v === ai.model ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+      <label>Model<select data-ai="model">${modelOptions(ai, ai.model)}</select></label>
       <label>Hoặc model Kiro khác<input data-ai="kiro" placeholder="vd. claude-sonnet-4.6" title="Ghi id model của Kiro; để trống thì dùng ô Model"></label>
-      <label>Effort<select data-ai="effort">${efforts.map((e) => `<option value="${esc(e)}" ${e === (ai.effort || "") ? "selected" : ""}>${esc(EFFORT_VI[e] || e)}</option>`).join("")}</select></label>
+      <label>Effort<select data-ai="effort">${effortOptions(ai, ai.model, ai.effort, EFFORT_VI[""])}</select></label>
       <button class="btn primary" data-save-ai>Lưu</button>
-      <button class="btn" data-kiro-models title="Hỏi kiro-cli các model tài khoản này dùng được">↻ Lấy model từ Kiro</button>
+      <button class="btn" data-kiro-models title="Hỏi kiro-cli các model tài khoản này dùng được">${icon("arrow-path")} Lấy model từ Kiro</button>
     </div>
     <p class="hint">Kiro tính phí theo credit: số credit mỗi lượt hiện cạnh số token. Effort chỉ áp khi model hỗ trợ mức đó; mức không hỗ trợ thì giữ mặc định.${ai.kiro?.model ? ` Phiên Kiro gần nhất chạy model <code>${esc(ai.kiro.model)}</code>.` : ""}</p>`;
 }
 
 async function pageSetup() {
-  const [s, teamList, self] = await Promise.all([api("/api/setup"), api("/api/team"), api("/api/self-improve")]);
+  const [s, teamList, self, restart] = await Promise.all([api("/api/setup"), api("/api/team"), api("/api/self-improve"), api("/api/restart")]);
+  state.restart = restart;
+  const restartButton = restartView(restart).button;
   const c = s.connections;
   const integrations = s.integrations || [];  // outside systems in use, from the connections
-  const status = (ok, text) => `<span class="chip ${ok ? "working" : ""}">${ok ? "✓ " : ""}${esc(text)}</span>`;
+  const status = (ok, text) => `<span class="chip ${ok ? "working" : ""}">${ok ? icon("check") + " " : ""}${esc(text)}</span>`;
   const projectOpts = {};
   // connections that read code: the code host a project's repository is on
   const codeConns = (await api("/api/connections")).filter((a) => (a.capabilities || []).includes("code_read")).flatMap((a) => (a.connections || []).filter((x) => x.enabled).map((x) => [x.id, `${x.id} (${a.title || a.name})`]));
@@ -1822,6 +1909,14 @@ async function pageSetup() {
     <p class="hint">Bật (mặc định): mỗi vòng kiểm tra, office chỉ chạy các file test bị sửa và các file test có nhắc tới file code bị sửa, nên nhanh hơn nhiều. Office vẫn chạy toàn bộ khi thay đổi đụng file mà mọi test phụ thuộc (conftest.py, pyproject.toml, package.json…), khi không tìm ra test liên quan, và một lần lúc merge.
       Tắt: chạy toàn bộ test ở mọi vòng. Project dùng lệnh test không nhận danh sách file thì khai thêm <code>test_changed</code> có <code>{tests}</code> trong profile.</p>
 
+    <h3>Khởi động lại</h3>
+    <div class="form">
+      <button class="btn primary" data-restart-cmd="graceful" ${restartButton.disabled ? "disabled" : ""}>Khởi động lại khi rảnh</button>
+      <label>Chờ tối đa (phút) rồi hỏi chờ tiếp hay cắt luôn<input type="number" min="1" step="1" data-restart-wait value="${esc(restart.wait_min)}"></label>
+    </div>
+    ${restartButton.hint ? `<p class="hint">${esc(restartButton.hint)}</p>` : ""}
+    <p class="hint">Không nhận lượt ticket mới (chat vẫn trả lời), chờ các lượt đang chạy xong rồi khởi động lại để nạp code mới. Từ dòng lệnh: <code>mimions restart --graceful</code>.</p>
+
     <h3>Repo / dự án</h3>
     <p class="hint">Thư mục repo trên máy này (để trống nếu repo chỉ nằm trên code host: office đọc qua kết nối). AI làm trên git worktree riêng cho mỗi việc, không sửa thẳng nhánh của bạn. Lệnh test/build để AI tự kiểm tra (để trống nếu chưa có).</p>
     ${s.projects.map((p) => projectForm(p, projectOpts)).join("")}
@@ -1832,7 +1927,7 @@ async function pageSetup() {
     <div class="rule"><div class="h"><b>Telegram</b>${status(c.telegram.running, c.telegram.running ? `@${c.telegram.bot} · ${c.telegram.bound ? "đã nối group" : "chờ /start trong group"}` : c.telegram.configured ? "có token, chưa chạy" : "chưa kết nối")}</div>
       <div class="b">@BotFather → /newbot → dán token. Sau đó tạo group, bật Topics, thêm bot làm admin và nhắn /start trong group.
 Đổi sang bot khác: dán token mới rồi bấm Kết nối, bot cũ dừng ngay. Nếu bot mới được thêm vào group cũ thì các topic cũ dùng tiếp.</div>
-      ${c.telegram.env_override ? `<div class="b">⚠ Biến môi trường ${esc(c.telegram.env_override)} đang chứa token và được ưu tiên khi khởi động. Hãy xoá biến này nếu muốn dùng token nhập ở đây.</div>` : ""}
+      ${c.telegram.env_override ? `<div class="b">${icon("exclamation-triangle", "warn")} Biến môi trường ${esc(c.telegram.env_override)} đang chứa token và được ưu tiên khi khởi động. Hãy xoá biến này nếu muốn dùng token nhập ở đây.</div>` : ""}
       <div class="form"><label>Bot token${c.telegram.running ? " mới" : ""}<input data-c="tg_token" type="password" placeholder="123456789:AA…"></label><button class="btn primary" data-save-telegram>${c.telegram.running ? "Đổi bot" : "Kết nối"}</button>
         ${c.telegram.running && c.telegram.bound ? `<button class="btn" data-telegram-unbind>Chuyển sang group mới</button>` : ""}
         ${c.telegram.configured ? `<button class="btn bad" data-telegram-off>Tắt Telegram</button>` : ""}</div></div>
@@ -1851,11 +1946,11 @@ function selfImproveHtml(v) {
   const ok = v.enabled && !v.problems.length;
   const cfg = v.config || {};
   return `<h3>Tự cải tiến</h3>
-    <div class="rule"><div class="h"><b>AI tự soi lại các run và sửa code của chính nó</b><span class="chip ${ok ? "working" : ""}">${ok ? "✓ đang bật" : v.enabled ? "chưa chạy được" : "đang tắt"}</span></div>
+    <div class="rule"><div class="h"><b>AI tự soi lại các run và sửa code của chính nó</b><span class="chip ${ok ? "working" : ""}">${ok ? icon("check") + " đang bật" : v.enabled ? "chưa chạy được" : "đang tắt"}</span></div>
       <div class="b">Project: ${esc(v.project || "chưa có")} · ${v.supervised ? "chạy dưới mimions supervise: tự restart, bản lỗi tự quay lui" : "không chạy dưới mimions supervise: merge xong phải tự restart"}
 Soi lại: ${cfg.review_every_h ? `mỗi ${cfg.review_every_h} giờ` : "không theo lịch"}${cfg.on_failure ? ", khi run lỗi" : ""} · tối đa ${cfg.max_open} việc cùng lúc, ${cfg.max_per_day} việc / ngày
-${v.holding ? `⏸ Đang chờ các run chạy xong để ${esc(v.holding)}
-` : ""}${v.problems.map((x) => `⚠ ${esc(x)}`).join("\n")}</div>
+${v.holding ? `${icon("pause")} Đang chờ các run chạy xong để ${esc(v.holding)}
+` : ""}${v.problems.map((x) => `${icon("exclamation-triangle", "warn")} ${esc(x)}`).join("\n")}</div>
       ${v.tickets.length ? `<ul class="self-list">${v.tickets.map((t) => `<li><button class="link" data-open="${esc(t.ticket)}">${esc(t.ticket)}</button> ${esc(SELF_STATE[t.state] || t.state)}${t.after ? ` · ${esc(t.after)}` : ""} <span class="rev">${esc(t.reason)}</span></li>`).join("")}</ul>` : ""}
       <div class="form"><button class="btn" data-self-review ${ok ? "" : "disabled"}>Soi lại ngay</button></div></div>`;
 }
@@ -1885,7 +1980,7 @@ function kvParse(text) {
 
 function projectForm(p, projectOpts) {
   const k = esc(p.id || "new");
-  return `<div class="rule" data-proj="${k}"><div class="h"><b>${p.id ? esc(p.name) : "Thêm repo mới"}</b>${p.path ? `<span class="chip">${esc(p.path)}</span>` : ""}${p.id && p.path ? `<button class="btn small" data-ide-open="project:${esc(p.id)}">💻 Mở code</button>` : ""}</div>
+  return `<div class="rule" data-proj="${k}"><div class="h"><b>${p.id ? esc(p.name) : "Thêm repo mới"}</b>${p.path ? `<span class="chip">${esc(p.path)}</span>` : ""}${p.id && p.path ? `<button class="btn small" data-ide-open="project:${esc(p.id)}">${icon("code-bracket")} Mở code</button>` : ""}</div>
     <div class="form">
       <label>Tên<input data-pf="name" value="${esc(p.name)}" placeholder="vd. billing"></label>
       <label>Thư mục repo<input data-pf="path" value="${esc(p.path || "")}" placeholder="vd. F:/code/billing"></label>
@@ -1912,7 +2007,7 @@ function projectForm(p, projectOpts) {
       <label class="check"><input type="checkbox" data-one-at-a-time="${k}" ${p.runs_one_at_a_time ? "checked" : ""}> Chạy từng ticket một</label>
       <div class="b">Ticket bắt đầu sau chờ ticket trước của dự án xong rồi mới chạy. Tắt thì các ticket đang chờ chạy ngay.</div>
     </div>
-    ${(p.allow_rules || []).length ? `<div class="b">Luôn cho phép: ${(p.allow_rules || []).map((r) => `<span class="chip">${esc(r)} <button class="x" data-rule-del="${k}" data-rule="${esc(r)}" title="Bỏ">×</button></span>`).join(" ")}</div>` : ""}` : ""}
+    ${(p.allow_rules || []).length ? `<div class="b">Luôn cho phép: ${(p.allow_rules || []).map((r) => `<span class="chip">${esc(r)} <button class="x" data-rule-del="${k}" data-rule="${esc(r)}" title="Bỏ">${icon("x-mark")}</button></span>`).join(" ")}</div>` : ""}` : ""}
     </div>`;
 }
 
@@ -2005,6 +2100,14 @@ document.addEventListener("click", (e) => {
     await api(`/api/projects/${t.dataset.ruleDel}/permissions`, { method: "POST", body: { allow_rules: (proj.allow_rules || []).filter((r) => r !== t.dataset.rule) } });
     await pageSetup();
   });
+  if (ds.restartCmd) return act(async () => {
+    const cmd = ds.restartCmd;
+    const call = { graceful: ["/api/restart", "POST", { mode: "graceful" }], now: ["/api/restart", "POST", { mode: "now" }], extend: ["/api/restart/extend", "POST"], cancel: ["/api/restart", "DELETE"] }[cmd];
+    state.restart = await api(call[0], { method: call[1], body: call[2] });
+    toast({ graceful: "Office sẽ khởi động lại khi các lượt đang chạy xong", now: "Office đang khởi động lại", extend: "Chờ thêm", cancel: "Đã huỷ khởi động lại" }[cmd]);
+    renderSidebar();
+    if (cmd === "graceful") await pageSetup();
+  });
   if (ds.saveAi !== undefined) return act(async () => {
     const other = $('[data-ai="kiro"]').value.trim();
     const model = other ? `kiro:${other.replace(/^kiro:/, "")}` : $('[data-ai="model"]').value;
@@ -2052,6 +2155,15 @@ document.addEventListener("click", (e) => {
     $("#overlay").hidden = true;
     toast("Đã lưu; áp dụng từ vòng kiểm tra kế tiếp của ticket");
     await refresh(ds.saveTicketChecks);
+  });
+  if (ds.ticketModels !== undefined && key) return act(() => pageTicketModels(key));
+  if (ds.saveTicketModel !== undefined) return act(async () => {
+    const stage = ds.stage;
+    const pick = (kind) => $(`[data-tm-${kind}="${stage}"]`).value;
+    await api(`/api/tickets/${ds.saveTicketModel}/models`, { method: "POST", body: { stage: stage || null, model: pick("model"), effort: pick("effort") } });
+    toast("Đã lưu; áp dụng từ lượt sau của ticket");
+    await refresh(ds.saveTicketModel);
+    await pageTicketModels(ds.saveTicketModel);
   });
   if (ds.openTicket) return openTicket(ds.openTicket);
   if (ds.stdSave !== undefined || ds.stdClear !== undefined) return act(async () => {
@@ -2141,7 +2253,7 @@ document.addEventListener("click", (e) => {
   if (ds.repoSync !== undefined) return act(async () => { const r = await api("/api/docs-repo/sync", { method: "POST" }); toast(r.error ? `Đồng bộ lỗi: ${r.error}` : `Đã đồng bộ (${r.commits.length} commit)`, !!r.error); await pageKb(); });
   if (ds.repoFile) return act(async () => {
     const f = await api(`/api/docs-repo/file?path=${encodeURIComponent(ds.repoFile)}&heading=${encodeURIComponent(ds.repoHeading || "")}`);
-    sheet(f.path, `<div class="rev">dòng ${f.first}–${f.last} / ${f.total} <button class="btn small" data-page="kb">← Kiến thức</button></div><div class="doc">${md(f.text)}</div>`);
+    sheet(f.path, `<div class="rev">dòng ${f.first}–${f.last} / ${f.total} <button class="btn small" data-page="kb">${icon("arrow-left")} Kiến thức</button></div><div class="doc">${md(f.text)}</div>`);
   });
   if (ds.grow !== undefined && key) {
     const text = prompt("Bổ sung gì vào epic? (yêu cầu mới, link tài liệu…)");
@@ -2216,7 +2328,7 @@ document.addEventListener("click", (e) => {
         return;
       }
       if (ds.ask !== undefined) return tryIt(async () => {
-        if (!note) throw new Error("Viết câu hỏi hoặc góp ý vào ô ghi chú rồi bấm ❓ Hỏi.");
+        if (!note) throw new Error("Viết câu hỏi hoặc góp ý vào ô ghi chú rồi bấm Hỏi.");
         const r = await api(`/api/tickets/${key}/control`, { method: "POST", body: { cmd: "ask", text: note } });
         draft.note = "";
         toast(r.held ? "Đã ghi câu hỏi lên ticket, thẻ vẫn mở. AI đọc sau khi thẻ được trả lời; mọi người thấy ngay ở Lịch sử." : "Đã ghi câu hỏi lên ticket, thẻ vẫn mở.");
@@ -2225,7 +2337,7 @@ document.addEventListener("click", (e) => {
       if (ds.approve !== undefined) return tryIt(async () => {
         const ok = ds.approve === "1";
         const comments = gateRemarks(draft);
-        if (!ok && p.gate !== "knowledge" && !note && !comments.length) throw new Error("Cần ghi chú, hoặc ít nhất một góp ý 💬 ở từng mục, khi trả lại.");
+        if (!ok && p.gate !== "knowledge" && !note && !comments.length) throw new Error("Cần ghi chú, hoặc ít nhất một góp ý ở từng mục, khi trả lại.");
         const why = ok ? gateBlock(p, draft) : "";
         if (why) throw new Error(why);
         const extra = ok && p.doc_core ? gateAnswer(p, draft) : {};
@@ -2257,7 +2369,7 @@ document.addEventListener("click", (e) => {
   if (ds.revoke) return act(async () => { await api(`/api/grants/${ds.revoke}/revoke`, { method: "POST" }); renderSide(); });
   if (ds.createTask !== undefined) return act(async () => {
     const f = (n) => ($(`[data-f="${n}"]`)?.value || "").trim();
-    const ticket = await api("/api/tasks", { method: "POST", body: { title: f("title"), description: f("description"), template: f("template") || null, project_id: f("project_id") || null, owner_user_id: f("owner_user_id") || null, mode: f("mode") } });
+    const ticket = await api("/api/tasks", { method: "POST", body: { title: f("title"), description: f("description"), template: f("template") || null, project_id: f("project_id") || null, owner_user_id: f("owner_user_id") || null, mode: f("mode"), model: f("model"), effort: f("effort") } });
     $("#overlay").hidden = true;
     await loadBoard();
     openTicket(ticket.key);
@@ -2346,6 +2458,12 @@ document.addEventListener("change", (e) => {
     const value = Math.max(0, Number(e.target.value) || 0);
     await api("/api/setup/budget", { method: "POST", body: { [e.target.dataset.budget]: value } });
     toast(value ? `Trần chi phí: ${value} USD` : "Trần chi phí: không giới hạn");
+  });
+  if (e.target.dataset?.restartWait !== undefined) act(async () => {
+    const minutes = Number(e.target.value);
+    if (!(minutes > 0)) { toast("Nhập số phút lớn hơn 0; chưa lưu gì"); return pageSetup(); }
+    await api("/api/setup/restart", { method: "POST", body: { wait_min: minutes } });
+    toast(`Khởi động lại khi rảnh: chờ tối đa ${minutes} phút`);
   });
   if (e.target.dataset?.testScope !== undefined) act(async () => {
     const scope = e.target.value;
@@ -2445,6 +2563,11 @@ function connect() {
     }
     if (conv && kind.startsWith("interaction.") && (data.interaction?.payload?.conversation_id === conv)) {
       act(async () => { await loadChat(); renderChat(); renderSidebar(); });
+      return;
+    }
+    if (kind === "office.restart") {
+      state.restart = data;
+      renderSidebar();
       return;
     }
     if (kind === "run.usage") {

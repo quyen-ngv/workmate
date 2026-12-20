@@ -162,6 +162,7 @@ async def test_ac4_provider_without_key_is_dimmed_and_ket_noi_opens_it(page) -> 
     await page.click('tr:has([data-tm-model=""]) [data-model-browse]')
     row = page.locator(".model-row", has=page.locator('[data-model-pick="mistral:mistral-large"]'))
     await expect(row).to_contain_text("thiếu key")
+    await row.scroll_into_view_if_needed()
     await shot(page, "ac4-missing-key")
     await row.locator("[data-model-connect]").click()
 

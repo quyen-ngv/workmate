@@ -785,6 +785,10 @@ class StageService:
             return f"check của bước PR không qua: {failed}"
         return None
 
+    async def send_back(self, ref: int | str, *, reason: str, by: str) -> None:
+        """Give the ticket's current stage back to its AI with `reason` (a merge the merge gate refused, AO-50)."""
+        await self._redo(await self.office.tickets.get(ref), reason=reason, by=by)
+
     async def _redo(self, ticket: Ticket, *, reason: str, by: str, comments: list[dict[str, Any]] | None = None) -> None:
         """`comments`: the approvers' open remarks on single items, for the prompt of the redo."""
         office = self.office

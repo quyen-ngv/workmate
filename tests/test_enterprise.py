@@ -327,7 +327,7 @@ def test_python_launcher_available():
 
 
 async def test_change_wakes_a_lead_blocked_on_its_devs_and_done_needs_finished_children(office, runtime):
-    lead, _dev = await hire(office, "lead", "Long"), await hire(office, "dev", "Minh")
+    lead, _ = await hire(office, "lead", "Long"), await hire(office, "dev", "Minh")
     feature = await office.tickets.create("Báo cáo", assignee_actor_id=None)
     plan = await office.tickets.create("Kế hoạch", parent_id=feature.id, assignee_actor_id=lead.id, status=S.BLOCKED)
     task = await office.tickets.create("Bảng tổng hợp", parent_id=plan.id, assignee_actor_id=None)

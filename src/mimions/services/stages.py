@@ -18,6 +18,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from mimions.domain import ci
 from mimions.domain import directives as cd
 from mimions.domain.errors import Conflict, InvalidTransition, NotFound, OfficeError
 from mimions.domain.ids import utcnow
@@ -58,9 +59,10 @@ WAITING_KINDS = (
     InteractionKind.ENV_ACCESS.value,
     InteractionKind.WAIVE_CHECK.value,
     InteractionKind.ROUND_LIMIT.value,
+    InteractionKind.CI_RED.value,
 )
-# cards a new stage run withdraws: they belong to one run (its gate, its waivers, its rounds)
-RUN_CARDS = (InteractionKind.APPROVE_STAGE, InteractionKind.WAIVE_CHECK, InteractionKind.ROUND_LIMIT)
+# cards a new stage run withdraws: they belong to one run (its gate, its waivers, its rounds, its CI rounds)
+RUN_CARDS = (InteractionKind.APPROVE_STAGE, InteractionKind.WAIVE_CHECK, InteractionKind.ROUND_LIMIT, InteractionKind.CI_RED)
 ROUND_SUMMARY_MAX = 500  # what the round-limit card keeps of the summary the AI sent with each round
 
 
@@ -1014,6 +1016,42 @@ class StageService:
         await self._publish(ticket.id)
         return resolved
 
+    async def answer_ci(self, item: Interaction, response: dict[str, Any], *, by: str) -> Interaction:
+        """A person answers the red-CI card of stage pr (AO-26): "Cho AI thêm 1 vòng" (approved: the AI is woken once with the
+        errors of that commit) or "Người tự xử lý" (red CI wakes nobody and makes no card for the rest of this run)."""
+        office = self.office
+        if item.kind != InteractionKind.CI_RED or item.ticket_id is None:
+            raise StageError("Không phải thẻ CI đỏ")
+        ticket = await office.tickets.get(item.ticket_id)
+        srun = await self.current_run(ticket)
+        if ticket.stage != "pr" or srun is None or srun.id != item.payload.get("stage_run_id"):
+            await office.interactions.cancel(item.id)
+            raise Conflict(f"{ticket.key} đã sang lượt khác của giai đoạn: thẻ CI đỏ hết hiệu lực")
+        approved = bool(response.get("approved"))
+        note = str(response.get("note") or "").strip()
+        name = await office.teams.name_of(by)
+        resolved = await office.interactions.resolve(item.id, {"approved": approved, "note": note, "by_name": name, "at": utcnow()}, by=by)
+        commit = str(item.payload.get("commit") or "")
+        # read again right before the write: a poll may have kept a newer head commit since current_run
+        row = await office.db.fetchone("SELECT ci_json FROM stage_runs WHERE id = ?", (srun.id,))
+        latest = json.loads(row["ci_json"] or "{}") if row else {}
+        state = ci.give_round(latest, commit, at=utcnow()) if approved else ci.take_over(latest)
+        await office.db.execute("UPDATE stage_runs SET ci_json = ? WHERE id = ?", (json.dumps(state, ensure_ascii=False), srun.id))
+        await office.audit.record(
+            "stage:ci", "more" if approved else "taken", ticket_id=ticket.id, target=ticket.key, detail={"by": by, "by_name": name, "commit": commit, "note": note}
+        )
+        suffix = f": {note}" if note else ""
+        if approved:
+            await office.tickets.add_comment(ticket.id, f"🔁 {name} cho AI thêm 1 vòng sửa CI đỏ{suffix}", author_kind="system", author_id=None)
+            if ticket.assignee_actor_id:
+                payload = {"ci": item.payload.get("errors") or "", "commit": commit, "round": len(state["rounds"]), "limit": ci.MAX_ROUNDS, "note": note}
+                await office.wakes.enqueue(ticket.assignee_actor_id, WakeSource.COMMENT, ticket_id=ticket.id, payload=payload)
+                office.scheduler.kick()
+        else:
+            await office.tickets.add_comment(ticket.id, f"✋ {name} tự xử lý CI đỏ của PR{suffix}", author_kind="system", author_id=None)
+        await self._publish(ticket.id)
+        return resolved
+
     async def _request_waivers(
         self, ticket: Ticket, stage: StageDef, srun: StageRun, asks: list[dict[str, Any]], failed: list[CheckResult], *, run_id: str | None
     ) -> tuple[list[str], list[str]]:
@@ -1358,6 +1396,7 @@ def _stage_run(row: dict[str, Any]) -> StageRun:
         review=json.loads(row["review_json"] or "{}"),
         waivers=json.loads(row["waivers_json"] or "[]"),
         rounds=json.loads(row["rounds_json"] or "[]"),
+        ci=json.loads(row["ci_json"] or "{}"),
     )
 
 

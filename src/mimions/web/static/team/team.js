@@ -3,6 +3,7 @@
 
 import { icon } from "./icons.js";
 import { mountIde } from "./ide.js";
+import { ciLink, ciView } from "./ci.js";
 import { addUsage, lineText, nextWaiting, nowText, waitView, waitingOf } from "./live.js";
 
 const HEADERS = { "X-Requested-With": "mimions", "Content-Type": "application/json" };
@@ -687,6 +688,15 @@ function checkList(d, t) {
   return `<div class="review checks"><div class="who">Kiểm tra (lần ${esc(run.attempt)}${round ? ` · ${esc(round)}` : ""})</div><ul>${rows.join("")}</ul></div>`;
 }
 
+// CI of the pull request's head commit at stage pr (AO-26): status, red checks, rounds the AI used of 2.
+function ciPanel(ci) {
+  if (!ci) return "";
+  const v = ciView(ci);
+  const failed = v.failed.map((name) => `<code>${esc(name)}</code>`).join(" ");
+  return `<div class="doc-panel ci" data-ci><b>CI</b> <span class="chip ${esc(v.cls)}" data-ci-status>${esc(v.label)}</span> ${failed}
+    <span class="rev" title="Số commit CI đỏ AI đã được giao sửa trong lượt này của giai đoạn / tối đa">vòng sửa ${esc(v.rounds)}</span>${v.note ? ` <span class="chip warn">${esc(v.note)}</span>` : ""}</div>`;
+}
+
 // Failed stage_complete rounds of a stage run against its limit (AO-23): "vòng 2/3"; the latest round holds the limit
 // in force, 0 = no limit.
 function roundText(rounds) {
@@ -991,6 +1001,14 @@ function card(item, key) {
       <div class="opts"><button class="btn good" data-approve="1" title="Số vòng về 0, AI chạy tiếp và đọc ghi chú">Cho thêm vòng</button>
         <button class="btn bad" data-approve="0" title="Đóng thẻ, ticket ở lại chờ người, AI không chạy lại">Tôi tự xử lý</button></div></div>`;
   }
+  if (item.kind === "ci_red") {
+    const failed = (p.failed || []).map((c) => `<li>❌ ${esc(c.name)}${c.description ? `: ${esc(c.description)}` : ""}${ciLink(c.url) ? ` <a href="${esc(ciLink(c.url))}" target="_blank" rel="noreferrer noopener">link</a>` : ""}</li>`).join("");
+    return `<div class="card" data-card="${esc(item.id)}"><div class="who">⛔ CI của PR vẫn đỏ trên commit <code>${esc(String(p.commit || "").slice(0, 10))}</code> sau ${esc(p.limit)} vòng AI sửa — ai cũng trả lời được</div>
+      <ul>${failed}</ul>
+      <div class="composer inline"><textarea placeholder="Ghi chú cho AI khi cho thêm vòng (không bắt buộc)…" data-text></textarea></div>
+      <div class="opts"><button class="btn good" data-approve="1" title="AI được đánh thức 1 lần với lỗi CI của commit này">Cho AI thêm 1 vòng</button>
+        <button class="btn bad" data-approve="0" title="CI đỏ không đánh thức AI nữa trong lượt này của giai đoạn PR">Người tự xử lý</button></div></div>`;
+  }
   if (item.kind === "approve_tool") {
     const where = p.project ? ` trong ${esc(p.project)}` : "";
     const remember = (p.suggestions || []).filter((s) => s.scope !== "exact" || (p.suggestions || []).length === 1).slice(0, 3);
@@ -1119,6 +1137,7 @@ function renderPane(key) {
     ${forceForm(t)}
     ${steps.length ? `<div class="steps">${steps.map((s, i) => `<div class="s ${s.done ? "done" : i === cur ? "cur" : ""}">${icon(s.done ? "check-circle" : i === cur ? "play" : "stop")} ${esc(s.text)}</div>`).join("")}</div>` : ""}
     ${closed ? "" : checkList(d, t)}
+    ${closed ? "" : ciPanel(d.stage?.ci)}
     ${t.stage === "pr" || closed ? reviewList(d.stage?.review) + reviewAcList(d.stage?.review_acs) + uiEvidenceList(d.stage?.ui_evidence, t.key) : ""}
     ${docPanel(d, t)}
     ${linkPanel(d, t)}

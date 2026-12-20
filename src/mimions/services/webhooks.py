@@ -1,8 +1,8 @@
 """Events pushed by code hosts: `POST /hooks/<connection id>`.
 
 The connection's adapter checks the signature; a delivery that does not pass is dropped and audited, nothing else. A
-push to a repository's main branch brings its index up to date; a pull-request event makes the pull-request watcher
-look now instead of at its next poll. An office behind a firewall gets no deliveries and keeps polling as before.
+push to a repository's main branch brings its index up to date; a pull-request or CI event makes the pull-request
+watcher look now instead of at its next poll. An office behind a firewall gets no deliveries and keeps polling as before.
 """
 
 from __future__ import annotations
@@ -85,7 +85,7 @@ class WebhookService:
         try:
             if event.kind == "push":
                 result = await self._on_push(connection_id, event)
-            elif event.kind.startswith("pr_"):
+            elif event.kind.startswith("pr_") or event.kind == "ci":  # a CI status changed: its pull request is read now
                 done = await office.prs.poll()
                 result = "; ".join(done) or "pull requests checked"
             else:

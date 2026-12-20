@@ -131,7 +131,7 @@ async def test_tools_need_a_grant_and_answer_read_only(office: Office, runtime: 
         return TurnResult(status=TurnStatus.COMPLETED, session_id=f"s-{ctx.spec.run_id}")
 
     runtime.scripts += [explore, query]
-    await office.stages.start(ticket.id, template="code", by="user", team_id=team.id)
+    await office.stages.start(ticket.id, template="research", by="user", team_id=team.id)  # the code flow hides scenario_record before code (AO-29)
     await office.scheduler.wait_idle(timeout=20)
     request = next(i for i in await office.interactions.pending(ticket_id=ticket.id) if i.kind.value == "env_access")
     await office.answer(request.id, {"approved": True}, by=minh.id)

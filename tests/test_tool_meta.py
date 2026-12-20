@@ -293,7 +293,7 @@ async def test_a_team_with_nothing_connected_gets_no_jira_wiki_or_pr_tools(offic
 
     runtime.scripts.append(look)
     ticket = await office.tickets.create("x", description="x")
-    await office.stages.start(ticket.id, template="code", by="user")
+    await office.stages.start(ticket.id, template="research", by="user")  # the code flow hides pr_* before code (AO-29)
     await office.scheduler.wait_idle(timeout=20)
     assert seen and not seen[0] & CONNECTED
     assert {"repo_fetch", "repos_list", "source_get", "source_search", "stage_complete", "ticket_get"} <= seen[0]
@@ -301,7 +301,7 @@ async def test_a_team_with_nothing_connected_gets_no_jira_wiki_or_pr_tools(offic
     await connect(office, "meta_code")
     runtime.scripts.append(look)
     other = await office.tickets.create("y", description="y")
-    await office.stages.start(other.id, template="code", by="user")
+    await office.stages.start(other.id, template="research", by="user")
     await office.scheduler.wait_idle(timeout=20)
     assert seen[1] & CONNECTED == {"pr_create", "pr_comments", "pr_reply"}
 

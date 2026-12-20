@@ -167,7 +167,8 @@ def test_chains_of_allowed_commands_need_no_approval(tmp_path) -> None:
     ctx = ToolCallContext(position=position, workspace=tmp_path)
     engine = PolicyEngine()
     assert engine.decide("Bash", {"command": "git add -A && git commit -q -m 'x'"}, ctx).decision == Decision.ALLOW
-    assert engine.decide("Bash", {"command": "py -m pytest -q 2>&1 | tail -5"}, ctx).decision == Decision.ALLOW
+    assert engine.decide("Bash", {"command": "py -m pytest tests/test_x.py -q 2>&1 | tail -5"}, ctx).decision == Decision.ALLOW
+    assert engine.decide("Bash", {"command": "py -m pytest -q 2>&1 | tail -5"}, ctx).decision == Decision.DENY  # the whole suite (AO-59)
     assert engine.decide("Bash", {"command": "git add -A && rm -r build"}, ctx).decision != Decision.ALLOW
     assert engine.decide("Bash", {"command": "git commit -m $(cat secret)"}, ctx).decision != Decision.ALLOW
 

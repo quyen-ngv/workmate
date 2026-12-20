@@ -1015,8 +1015,8 @@ async def run_checks(office: Office, ticket_id: int, workspace: Path, check_id: 
 
 
 def without_note(data: dict) -> dict:
-    """A check's data without the sentence that says which tests ran (services/test_scope.py words it)."""
-    return {k: v for k, v in data.items() if k != "scope_note"}
+    """A check's data without the sentence that says which tests ran (services/test_scope.py words it) and its run time."""
+    return {k: v for k, v in data.items() if k not in ("scope_note", "seconds")}
 
 
 async def finish_build(office: Office, tmp_path: Path, fake_test: FakeTest, *, build_exit: int = 0, dirty: bool = False) -> tuple[int, Path, CheckResult]:
@@ -1581,7 +1581,7 @@ def test_ac14_code_plan_stage_has_test_design_and_prompt_names_five_kinds() -> N
     from mimions.engine.prompt_pack import STAGE_INSTRUCTIONS
 
     code = default_templates()
-    assert code["code"].stage("plan").checks == ["outputs", "plan_has_ac_map", "test_design", "plan_has_options"]
+    assert code["code"].stage("plan").checks == ["outputs", "gate_notes_addressed", "plan_has_ac_map", "test_design", "plan_has_options"]
     assert all("test_design" not in s.checks for s in code["quick"].stages)
     for kind in ("hợp lệ", "biên", "lỗi", "bảng", "trạng thái"):
         assert f"`{kind}`" in STAGE_INSTRUCTIONS["plan"]

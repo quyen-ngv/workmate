@@ -433,7 +433,7 @@ def gate_items(data: dict[str, Any] | None) -> list[dict[str, Any]]:
             {
                 "id": f.get("id"),
                 "severity": f.get("severity"),
-                "where": f"{f.get('file')}:{f.get('line')}",
+                "where": f"{f.get('file')}:{f.get('line')}" if f.get("line") is not None else f"{f.get('file')}",
                 "claim": f.get("claim"),
                 "reply": reply_text(f) if f.get("reply") else "chưa trả lời",
                 "label": label,

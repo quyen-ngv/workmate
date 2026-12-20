@@ -107,6 +107,14 @@ function modelRow(group, m, current) {
     <button class="model-pick" data-model-pick="${esc(m.value)}" ${ready ? "" : "disabled"}><b>${esc(m.name)}</b> <code>${esc(m.value)}</code> ${facts} ${tags}</button>${why}${connect}</li>`;
 }
 
+// A search that matches no model offers it as a Kiro model id (AO-103): what the free "Hoặc model Kiro khác" box gave.
+export function kiroIdRow(groups, query) {
+  const id = String(query || "").trim().replace(/^kiro:/, "");
+  if (!id || /\s/.test(id) || filterCatalog(groups, query).length) return "";
+  const value = `kiro:${id}`;
+  return `<div class="model-kiro-id"><button class="model-pick" data-model-pick="${esc(value)}">Dùng id Kiro <code>${esc(value)}</code></button></div>`;
+}
+
 // The list of the picker's panel: a heading per provider with its kind, each model with context window, price and tags.
 export function catalogList(groups, current) {
   if (!groups.length) return `<div class="empty">Không có model khớp</div>`;

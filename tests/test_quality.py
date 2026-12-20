@@ -1341,7 +1341,7 @@ async def test_ac8_rules_gate_lists_review_acs(office: Office, runtime: FakeRunt
     assert "gate 'rules'" in outcomes[0]
     [item] = [i for i in await office.interactions.pending(ticket_id=ticket_id) if i.kind.value == "approve_stage"]
     assert item.payload["review_acs"] == [
-        {"id": "AC-2", "title": "AC-2 [review]: Given tài liệu When đọc Then đúng.", "how": "đọc diff", "done": "| AC-2 | đọc diff, khớp requirements |"}
+        {"id": "AC-2", "title": "Given tài liệu When đọc Then đúng.", "how": "đọc diff", "done": "| AC-2 | đọc diff, khớp requirements |"}
     ]
     await set_doc(office, ticket_id, "handoff", "| AC-1 | test_ac1_x |\n")
     assert [a["done"] for a in await office.stages.review_acs(ticket_id)] == ["chưa ghi cách kiểm"]

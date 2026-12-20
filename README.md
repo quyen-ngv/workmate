@@ -147,8 +147,22 @@ so every Claude run of the office (ticket, reviewer, crosscheck, chat, meta, lea
 (`PRIVATE_SOURCES_OFF` in `runtimes/claude_sdk.py`): no spec or machine env turns them back on. A repo's own
 `CLAUDE.md` still reaches the AI through the office's rules.
 
-Known limit: the CLI still puts the email of the signed-in Claude account in the first message; the CLI has no
-switch for it. AO-98 (follow-up of AO-95) tries a separate `CLAUDE_CONFIG_DIR` for the office.
+The CLI also puts the email of the signed-in Claude account (`oauthAccount` in `~/.claude.json`) in the first
+message, and has no switch for it. To keep it out, give the office a sign-in of its own (AO-98): run
+`claude setup-token` on the office machine and paste the token in Cài đặt › Kết nối › "Claude: đăng nhập riêng cho
+office". From the next run, every Claude run starts the CLI with `CLAUDE_CONFIG_DIR=<data>/claude-config` and
+`CLAUDE_CODE_OAUTH_TOKEN`, so it never reads `~/.claude` or `~/.claude.json`; runs still count against your Claude
+plan. Without a token the office runs on the machine's own sign-in, as before; "Xoá" goes back to it.
+
+- The token lives in `<data>/secrets/claude_oauth_token`; the API and the page only say whether one is saved. Log
+  lines, run events and run error comments mask it.
+- The commands the AI runs never see it: the CLI drops `CLAUDE_CODE_OAUTH_TOKEN` from their env, and the office
+  also sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`, which drops every other credential from the env of Bash and of
+  stdio MCP servers in that mode. The AI cannot read or write `<data>/claude-config` (same policy as `<data>/secrets`).
+- A token the CLI refuses (expired, revoked) holds tickets in "waiting for sign-in" until a new token is saved; the
+  office never falls back to `~/.claude`.
+- Known limits: a token from `claude setup-token` lasts about a year and is not renewed by the office. On Windows, a
+  command running as the same user could in theory read the CLI process memory with native APIs.
 
 ## Development
 

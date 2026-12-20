@@ -10,6 +10,7 @@ import logging
 import os
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -91,12 +92,13 @@ class _Live:
     used: float = field(default_factory=time.monotonic)
 
 
-def _signature(spec: TurnSpec) -> str:
+def _signature(spec: TurnSpec, login: dict[str, str]) -> str:
     """What a live client was started with: a turn asking for anything else gets a new client (resumed)."""
     parts = {
         "model": spec.model, "cwd": str(spec.cwd), "system": spec.system_prompt, "tools": spec.tools, "effort": spec.effort,
         "preset": spec.coding_preset, "office": sorted(t.name for t in spec.internal_tools), "dirs": [str(d) for d in spec.add_dirs],
         "mcp": spec.mcp_servers, "max_turns": spec.max_turns, "thinking": spec.show_thinking, "schema": spec.output_schema, "env": spec.env,
+        "login": login,
     }
     return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()
 
@@ -105,8 +107,10 @@ class ClaudeSdkRuntime:
     name = "claude"
     caps = RuntimeCaps(resume=True, defer=True, custom_system_prompt=True)
 
-    def __init__(self, *, cli_path: str | None = None, session_store: Any = None) -> None:
+    def __init__(self, *, cli_path: str | None = None, session_store: Any = None, login_env: Callable[[], dict[str, str]] | None = None) -> None:
         self.cli_path = cli_path
+        # the office's own sign-in (AO-98), read at each run: a token saved or removed applies to the next run
+        self.login_env = login_env or dict
         # transcripts mirrored to the office database (runtimes/session_store.py): a resume no longer needs the
         # CLI's local file, so it works after a restart, in a new container or from another working directory
         self.session_store = session_store
@@ -156,7 +160,7 @@ class ClaudeSdkRuntime:
         another model, folder, prompt or tool set; closed after an error or `live_idle_s` without a message."""
         key = str(spec.live_key)
         self._start_reaper()
-        signature = _signature(spec)
+        signature = _signature(spec, self.login_env())
         live = self._live.get(key)
         if live is not None and live.signature != signature:
             await self._close_live(key)
@@ -357,7 +361,8 @@ class ClaudeSdkRuntime:
             # The CLI then gives the model a StructuredOutput tool and returns its input as ResultMessage.structured_output.
             output_format={"type": "json_schema", "schema": spec.output_schema} if spec.output_schema else None,
             cli_path=self.cli_path,
-            env={"CLAUDE_AGENT_SDK_CLIENT_APP": "mimions/0.1", **_bash_timeouts(ctx.guard), **spec.env, **PRIVATE_SOURCES_OFF},
+            # the office's sign-in last too: a spec never points the CLI back at the machine owner's ~/.claude (AO-98)
+            env={"CLAUDE_AGENT_SDK_CLIENT_APP": "mimions/0.1", **_bash_timeouts(ctx.guard), **spec.env, **PRIVATE_SOURCES_OFF, **self.login_env()},
             extra_args=extra_args,
         )
 

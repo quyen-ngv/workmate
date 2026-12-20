@@ -2120,6 +2120,19 @@ async function pageKb() {
       <td>${i.status !== "verified" ? `<button class="btn small good" data-kb="${i.id}" data-kb-status="verified">Đúng</button>` : ""}${i.status !== "rejected" ? `<button class="btn small bad" data-kb="${i.id}" data-kb-status="rejected">Sai</button>` : ""}</td></tr>`).join("")}</table>` || `<div class="empty">Chưa có kiến thức.</div>`);
 }
 
+// The office's own Claude sign-in (AO-98): a token from `claude setup-token`; only "saved or not" comes back.
+function claudeTokenHtml(token) {
+  const saved = Boolean(token?.configured);
+  const chip = `<span class="chip ${saved ? "working" : ""}">${saved ? `${icon("check")} Đã nhập` : "Chưa nhập"}</span>`;
+  return `<div class="rule" data-claude-token><div class="h"><b>Claude: đăng nhập riêng cho office</b>${chip}</div>
+      <div class="b">Tác dụng: AI chạy Claude với thư mục cấu hình riêng của office, nên email tài khoản Claude của bạn không còn vào prompt (bỏ email khỏi prompt). Vẫn dùng hạn mức gói Claude của bạn; ~/.claude của bạn không bị đụng tới.
+Cách lấy token: mở terminal trên máy chạy office, chạy <code>claude setup-token</code>, đăng nhập trên trình duyệt rồi dán token nó in ra vào ô dưới. Có hiệu lực từ lượt chạy kế tiếp, không cần khởi động lại.
+Chưa nhập token thì office chạy như cũ, dùng đăng nhập Claude của máy. Token hết hạn thì ticket chờ tới khi bạn nhập token mới.</div>
+      <div class="form"><label>Token${saved ? " mới" : ""}<input data-c="claude_token" type="password" autocomplete="off" placeholder="sk-ant-oat01-…"></label><button class="btn primary" data-save-claude-token>Lưu</button>
+        ${saved ? `<button class="btn bad" data-claude-token-off>Xoá</button>` : ""}</div>
+      <div class="card-error" role="alert" data-claude-token-error hidden></div></div>`;
+}
+
 // The Jira project and Confluence space the AI uses, shown in Settings. The office keeps one
 // team record behind the scenes (where these settings live); people never see or manage teams.
 function aiSourcesHtml(team, ai) {
@@ -2296,6 +2309,7 @@ async function pageSetup() {
       <div class="form"><label>Bot token${c.telegram.running ? " mới" : ""}<input data-c="tg_token" type="password" placeholder="123456789:AA…"></label><button class="btn primary" data-save-telegram>${c.telegram.running ? "Đổi bot" : "Kết nối"}</button>
         ${c.telegram.running && c.telegram.bound ? `<button class="btn" data-telegram-unbind>Chuyển sang group mới</button>` : ""}
         ${c.telegram.configured ? `<button class="btn bad" data-telegram-off>Tắt Telegram</button>` : ""}</div></div>
+    ${claudeTokenHtml(c.claude_token)}
     <div class="rule"><div class="h"><b>Jira, Confluence, Bitbucket, GitHub, MCP…</b>${status(integrations.length > 0, integrations.length ? `${integrations.length} hệ thống đã nối` : "chưa nối hệ thống nào")}</div>
       <div class="b">${integrations.length ? integrations.map((a) => `${esc(a.title)}: ${a.connections.map((x) => `${esc(x.id)} (${x.enabled ? (HEALTH[x.state] || HEALTH.unconfigured)[1] : "đang tắt"}, ${x.write ? "được ghi" : "chỉ đọc"})`).join(", ")}`).join("\n")
         : "Mọi hệ thống bên ngoài (Jira, Confluence, Bitbucket Cloud hoặc Server / Data Center, GitHub…; cơ sở dữ liệu qua MCP) được nối ở trang Kết nối. Không có cũng được: AI làm trên máy này và nhờ người tạo PR."}</div>
@@ -2531,6 +2545,19 @@ document.addEventListener("click", (e) => {
   if (ds.telegramUnbind !== undefined) {
     if (!confirm("Chuyển bot sang group mới? Group hiện tại sẽ nhận tin báo và bot ngừng làm việc ở đó cho tới khi có /start.")) return;
     return act(async () => { const r = await api("/api/setup/telegram/unbind", { method: "POST" }); toast(r.next); await pageSetup(); });
+  }
+  if (ds.saveClaudeToken !== undefined) {
+    const error = $("[data-claude-token-error]");
+    if (!conn("claude_token")) {
+      error.textContent = "Dán token do lệnh claude setup-token in ra rồi bấm Lưu.";
+      error.hidden = false;
+      return;
+    }
+    return act(async () => { await api("/api/setup/claude-token", { method: "POST", body: { token: conn("claude_token") } }); toast("Đã lưu token Claude: áp dụng từ lượt chạy kế tiếp"); await pageSetup(); });
+  }
+  if (ds.claudeTokenOff !== undefined) {
+    if (!confirm("Xoá token Claude của office? Các lượt chạy sau dùng lại đăng nhập Claude của máy (email tài khoản lại vào prompt).")) return;
+    return act(async () => { await api("/api/setup/claude-token/off", { method: "POST" }); toast("Đã xoá token Claude"); await pageSetup(); });
   }
   if (ds.telegramOff !== undefined) return act(async () => { const r = await api("/api/setup/telegram/off", { method: "POST" }); toast("Đã tắt Telegram"); if (r.warning) toast(r.warning, true); await pageSetup(); });
   const pane = t.closest("[data-pane]");

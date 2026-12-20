@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from enum import StrEnum
 
-from mimions.domain.runtime_api import DEFAULT_API_URLS, SIGN_IN, api_url, sign_in_command
+from mimions.domain.runtime_api import DEFAULT_API_URLS, SIGN_IN, api_url, sign_in_command, sign_in_hint
 
 __all__ = ["DEFAULT_API_URLS", "SIGN_IN", "api_url", "sign_in_command"]
 
@@ -109,8 +109,9 @@ def label(kind: str | None) -> str:
         return LABELS[FailureKind.AI]
 
 
-def hint(kind: str | None, runtime: str, retries: int, error: str | None = None) -> str:
-    """What a person needs to do (or that nothing is needed), after the office tried `retries` more times."""
+def hint(kind: str | None, runtime: str, retries: int, error: str | None = None, *, sign_in: str | None = None) -> str:
+    """What a person needs to do (or that nothing is needed), after the office tried `retries` more times. `sign_in`:
+    how to sign the runtime in, when it is not the runtime's usual command (Claude with the office's own token)."""
     tried = f"đã thử lại {retries} lần; " if retries else ""
     if kind == FailureKind.NETWORK:
         return f"{tried}office chờ mạng rồi tự chạy lại; muốn chạy ngay thì bấm Thử lại"
@@ -119,15 +120,15 @@ def hint(kind: str | None, runtime: str, retries: int, error: str | None = None)
             return f"{tried}dòng lệnh khởi động {runtime} quá dài (WinError 206), không phải thiếu {runtime}; cần Dev xem"
         return f"{tried}kiểm tra {runtime} trên máy (cài đặt, đăng nhập) rồi bấm Thử lại"
     if kind == FailureKind.AUTH:
-        return f"{runtime} trên máy chạy office chưa đăng nhập hoặc phiên đăng nhập đã hết hạn. Mở terminal trên máy đó, chạy `{sign_in_command(runtime)}`, rồi bấm Thử lại"
+        return f"{runtime} trên máy chạy office chưa đăng nhập hoặc phiên đăng nhập đã hết hạn. Mở terminal trên máy đó, {sign_in or sign_in_hint(runtime)}, rồi bấm Thử lại"
     if kind == FailureKind.COMMAND_TIMEOUT:
         return "cần bạn xem: lệnh của AI chạy quá giới hạn; tăng command_timeout_s trong profile hoặc nhắn AI chạy hẹp hơn"
     return "cần bạn xem tiến độ rồi nhắn hướng đi tiếp hoặc bấm Thử lại"
 
 
-def run_error(kind: str | None, runtime: str, retries: int, error: str | None) -> str:
+def run_error(kind: str | None, runtime: str, retries: int, error: str | None, *, sign_in: str | None = None) -> str:
     """The error of a failed run (runs.error, and the ticket comment after "Lượt chạy lỗi: ")."""
-    return f"{runtime} · {label(kind)}: {hint(kind, runtime, retries, error)}. Chi tiết: {error}"
+    return f"{runtime} · {label(kind)}: {hint(kind, runtime, retries, error, sign_in=sign_in)}. Chi tiết: {error}"
 
 
 def retry_title(kind: str | None, runtime: str, attempt: int, of: int, delay_s: float) -> str:

@@ -296,13 +296,15 @@ def _protected_forms(prot: Path) -> list[str]:
 
 
 class PolicyEngine:
-    def __init__(self, *, protected_dirs: list[Path] | None = None) -> None:
+    def __init__(self, *, protected_dirs: list[Path] | None = None, claude_config_dir: Path | None = None) -> None:
         # protected_dirs: our own data dir (db, config, secrets) — never reachable by actors.
+        # claude_config_dir: the CLI's config folder when the office signs Claude in with its own token (AO-98).
         self.office_dirs = [p.resolve() for p in protected_dirs or []]
         self.protected = [*(p.resolve() for p in _home_sensitive()), *self.office_dirs]
         self._protected_spellings = [form for prot in self.protected for form in _protected_forms(prot)]
         self._office_spellings = [form for prot in self.office_dirs for form in _protected_forms(prot)]
-        self._claude_projects = (Path.home() / ".claude" / "projects").resolve()
+        homes = [Path.home() / ".claude", *([claude_config_dir] if claude_config_dir is not None else [])]
+        self._claude_projects = [(home / "projects").resolve() for home in homes]
 
     def decide(self, tool: str, args: dict[str, Any], ctx: ToolCallContext, *, external: bool = False) -> Verdict:
         """external: one of our own tools that acts outside the machine (Jira comment, pull request…)."""
@@ -387,14 +389,17 @@ class PolicyEngine:
         return any(_within(target, p) for p in self.office_dirs)
 
     def _own_tool_result(self, target: Path, workspace: Path | None) -> bool:
-        """`target` (resolved) is under ~/.claude/projects/<this workspace>/<session>/tool-results/."""
+        """`target` (resolved) is under <Claude config>/projects/<this workspace>/<session>/tool-results/."""
         if workspace is None:
             return False
-        try:
-            parts = target.relative_to(self._claude_projects / _claude_project_dir(workspace)).parts
-        except ValueError:
-            return False
-        return len(parts) >= 2 and parts[1] == CLAUDE_TOOL_RESULTS
+        for projects in self._claude_projects:
+            try:
+                parts = target.relative_to(projects / _claude_project_dir(workspace)).parts
+            except ValueError:
+                continue
+            if len(parts) >= 2 and parts[1] == CLAUDE_TOOL_RESULTS:
+                return True
+        return False
 
     @staticmethod
     def _resolve(raw: str, workspace: Path | None) -> Path:

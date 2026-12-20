@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 
 MASK = "‹redacted›"
@@ -38,3 +39,22 @@ class Redactor:
         for pattern in PATTERNS:
             text = pattern.sub(lambda m: (m.group(1) if m.lastindex else "") + MASK, text)
         return text
+
+
+class RedactFilter(logging.Filter):
+    """Masks secrets in a log line and its traceback before a handler writes it (a crash report included)."""
+
+    def __init__(self, redact: Redactor) -> None:
+        super().__init__()
+        self._redact = redact
+        self._formatter = logging.Formatter()
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.msg, record.args = self._redact(record.getMessage()), None
+        if record.exc_info and not record.exc_text:
+            record.exc_text = self._formatter.formatException(record.exc_info)
+        if record.exc_text:
+            record.exc_text = self._redact(record.exc_text)
+        if record.stack_info:
+            record.stack_info = self._redact(record.stack_info)
+        return True

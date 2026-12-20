@@ -760,6 +760,10 @@ class TelegramBody(BaseModel):
     token: str
 
 
+class ClaudeTokenBody(BaseModel):
+    token: str
+
+
 class PermissionsBody(BaseModel):
     mode: str | None = None
     allow_rules: list[str] | None = None
@@ -988,6 +992,8 @@ def register_setup(app: FastAPI, office: Office) -> None:
                     "bot": await _bot_name(office),
                     "env_override": _telegram_env_key(),
                 },
+                # only whether a token is saved: its value never leaves <data>/secrets (AO-98 R-1)
+                "claude_token": {"configured": office.claude_login.token() is not None},
             },
             "integrations": integrations,
         }
@@ -1083,6 +1089,20 @@ def register_setup(app: FastAPI, office: Office) -> None:
         await office.stop_telegram()
         token_path(office.settings).unlink(missing_ok=True)
         return {"ok": True, "warning": f"Biến môi trường {_telegram_env_key()} vẫn còn token: lần khởi động sau bot sẽ chạy lại." if _telegram_env_key() else None}
+
+    @app.post("/api/setup/claude-token")
+    async def setup_claude_token(body: ClaudeTokenBody) -> dict[str, Any]:
+        """The office signs Claude in with this token and a config folder of its own from the next run (AO-98)."""
+        if not body.token.strip():
+            raise HTTPException(422, "Dán token do `claude setup-token` in ra")
+        office.claude_login.save(body.token)
+        return {"ok": True, "configured": True}
+
+    @app.post("/api/setup/claude-token/off")
+    async def setup_claude_token_off() -> dict[str, Any]:
+        """Back to the machine owner's own Claude sign-in from the next run."""
+        office.claude_login.clear()
+        return {"ok": True, "configured": False}
 
     @app.post("/api/projects/{project_id}/permissions")
     async def project_permissions(project_id: str, body: PermissionsBody) -> dict[str, Any]:

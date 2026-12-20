@@ -37,9 +37,11 @@ class Cli:
         self.kiro_code = kiro_code
         self.failure = failure
         self.asked: list[list[str]] = []
+        self.envs: list[dict[str, str]] = []
 
-    def __call__(self, argv: list[str]) -> tuple[int, str]:
+    def __call__(self, argv: list[str], env: dict[str, str]) -> tuple[int, str]:
         self.asked.append(argv[1:])
+        self.envs.append(env)
         if self.failure is not None:
             raise self.failure
         if argv[1:] == ["whoami"]:

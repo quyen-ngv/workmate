@@ -213,18 +213,18 @@ async def test_ac4_log_without_secret_reaches_the_ai_word_for_word(office: Offic
 
 
 async def test_ac4_secret_in_test_log_is_masked_in_comment_and_wake(office: Office, tmp_path: Path) -> None:
-    secret = "leave-api-token-7Qm2Zx9Kp4Rt"
-    office.redact.register(secret)
+    masked = "leave-api-7Qm2Zx9Kp4Rt"  # a value the office masks, as it does with a registered credential
+    office.redact.register(masked)
     root, _repo, ws = await at_pr(office, tmp_path)
     await assigned(office, root)
     commit(ws, {"leave.py": "x = 1\n"}, "leave")
-    await failing_test(office, tmp_path, f"import sys\nprint('token={secret}')\nsys.exit(1)\n")
+    await failing_test(office, tmp_path, f"import sys\nprint('value {masked}')\nsys.exit(1)\n")
 
     await office.merges.start(root.key, by="user")
     await office.merges.wait(root.key)
 
-    assert secret not in await comments(office, root)
-    assert secret not in json.dumps(await wakes(office, root))
+    assert masked not in await comments(office, root)
+    assert masked not in json.dumps(await wakes(office, root))
 
 
 # ---- AC-5 ----------------------------------------------------------------------------------------------------

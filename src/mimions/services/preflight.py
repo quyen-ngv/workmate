@@ -1,0 +1,158 @@
+"""The check before a ticket run (AO-49): is the runtime signed in on this machine, and does its API answer?
+
+A run that cannot work is never started: the ticket's wake is held (a sign-in wait, or the network wait of AO-36) and
+NetworkWaitService checks again every network_probe_s. One answer per runtime is kept CACHE_S seconds for every ticket
+run, and one check of a runtime runs at a time. The sign-in commands print the account (email, organization): their
+output is read here and never logged.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import shutil
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import claude_agent_sdk
+import httpx
+
+from mimions.domain.errors import OfficeError
+from mimions.domain.run import WakeRequest
+from mimions.domain.work import Ticket, TicketStatus
+from mimions.engine import failures
+from mimions.runtimes.kiro_acp import find_kiro_cli
+from mimions.services import doctor
+
+if TYPE_CHECKING:
+    from mimions.app import Office
+
+log = logging.getLogger(__name__)
+CACHE_S = 60.0  # one answer serves every ticket run of the runtime this long (AO-49 BR-2)
+CHECK_TIMEOUT_S = doctor.CLI_TIMEOUT_S
+SIGN_IN = "sign_in"
+NETWORK = "network"
+
+RunCommand = Callable[[list[str]], tuple[int, str]]
+
+
+@dataclass(frozen=True)
+class Readiness:
+    """What stops a run of `runtime` now: `problem` is None when nothing does, else "sign_in" or "network"."""
+
+    runtime: str
+    problem: str | None = None
+    api: str = ""
+    detail: str = ""
+
+
+def run_command(argv: list[str]) -> tuple[int, str]:
+    """(exit code, stdout) of a sign-in check, run without a shell."""
+    done = subprocess.run(argv, capture_output=True, text=True, timeout=CHECK_TIMEOUT_S, errors="replace", stdin=subprocess.DEVNULL)
+    return done.returncode, done.stdout
+
+
+def claude_cli(configured: str | None) -> str | None:
+    """The Claude CLI the runtime starts: the configured one, else the one bundled with the SDK, else PATH."""
+    if configured:
+        return configured
+    bundled = Path(claude_agent_sdk.__file__).parent / "_bundled" / ("claude.exe" if sys.platform == "win32" else "claude")
+    return str(bundled) if bundled.is_file() else shutil.which("claude")
+
+
+class Preflight:
+    def __init__(self, office: Office, run: RunCommand = run_command, transport: httpx.AsyncBaseTransport | None = None) -> None:
+        self.office = office
+        self.run = run  # tests: a fake that answers like the CLI
+        self.transport = transport  # tests: an httpx.MockTransport instead of the network
+        self._known: dict[str, tuple[float, Readiness]] = {}  # runtime → (checked at, answer)
+        self._locks: dict[str, asyncio.Lock] = {}
+
+    async def check(self, runtime: str, now: float | None = None) -> Readiness:
+        """Can a run of `runtime` ("Claude" | "Kiro") work now? `now`: seconds since the epoch, for tests."""
+        now = time.time() if now is None else now
+        async with self._locks.setdefault(runtime, asyncio.Lock()):
+            checked_at, known = self._known.get(runtime, (0.0, None))
+            if known is not None and now - checked_at < CACHE_S:
+                return known
+            found = await self._check(runtime)
+            if known is None or known.problem != found.problem:
+                log.info("preflight: %s %s %s", runtime, found.problem or "ready", found.detail)
+            # whole seconds, like the wait times stored in wake_requests: a wait checked again exactly
+            # network_probe_s after it began gets a fresh answer
+            self._known[runtime] = (float(int(now)), found)
+            return found
+
+    def forget(self) -> None:
+        """A person asked to run again ("Làm lại"), maybe right after signing in: the next run checks afresh."""
+        self._known.clear()
+
+    async def hold(self, wake: WakeRequest, ticket: Ticket, readiness: Readiness) -> None:
+        """Hold the ticket's wake because the check failed, and say why on the ticket."""
+        office = self.office
+        now = datetime.now(UTC).replace(microsecond=0)
+        next_check = now + timedelta(seconds=office.settings.network_probe_s)
+        runtime = readiness.runtime
+        if readiness.problem == SIGN_IN:
+            body = {"runtime": runtime, "since": now.isoformat()}
+            note = (
+                f"🔑 Chưa khởi lượt chạy: {runtime} trên máy chạy office chưa đăng nhập. Mở terminal trên máy đó, chạy "
+                f"`{failures.sign_in_command(runtime)}`; office kiểm lại mỗi {int(office.settings.network_probe_s)} giây và tự chạy tiếp khi đã đăng nhập."
+            )
+        else:
+            body = {"api": readiness.api, "since": now.isoformat()}
+            note = f"⏳ Chờ mạng, thử lại lúc {next_check.astimezone():%H:%M}. Chưa khởi lượt chạy: không gọi được {readiness.api} ({readiness.detail})."
+        await office.wakes.hold(wake.id, readiness.problem or NETWORK, body, next_check.isoformat())
+        if ticket.status != TicketStatus.TODO:
+            # the waits keep only tickets in todo (network_wait.py): a ticket woken in review would be dropped
+            try:
+                await office.tickets.transition(ticket.id, TicketStatus.TODO, by="office")
+            except OfficeError:
+                log.warning("preflight: %s stays %s while it waits", ticket.key, ticket.status.value)
+        await office.tickets.add_comment(ticket.id, note, author_kind="system", author_id=None)
+
+    async def _check(self, runtime: str) -> Readiness:
+        if await self._signed_in(runtime) is False:
+            return Readiness(runtime, SIGN_IN, detail="not signed in")
+        api = failures.api_url(runtime, self.office.settings.network_probe_urls, os.environ)
+        state, detail = await doctor.tls_probe(api, transport=self.transport)
+        if state != "ok":
+            return Readiness(runtime, NETWORK, api, detail)
+        return Readiness(runtime, api=api, detail=detail)
+
+    async def _signed_in(self, runtime: str) -> bool | None:
+        """True / False, or None when this machine cannot tell (no CLI, an older CLI, the check failed): the run starts."""
+        argv = self._sign_in_argv(runtime)
+        if argv is None:
+            return None
+        try:
+            code, out = await asyncio.to_thread(self.run, argv)
+        except (OSError, subprocess.SubprocessError) as exc:
+            log.info("preflight: %s sign-in check did not run (%s)", runtime, type(exc).__name__)
+            return None
+        if runtime == "Kiro":
+            return code == 0
+        try:
+            status = json.loads(out)
+        except ValueError:
+            return None  # a CLI without `auth status` prints its help, not JSON
+        logged_in = status.get("loggedIn") if isinstance(status, dict) else None
+        return logged_in if isinstance(logged_in, bool) else None
+
+    def _sign_in_argv(self, runtime: str) -> list[str] | None:
+        settings = self.office.settings
+        if runtime == "Kiro":
+            path = settings.kiro_cli_path or find_kiro_cli()
+            return [path, "whoami"] if path else None
+        if os.environ.get("ANTHROPIC_API_KEY"):
+            return None  # signed in with a key: `loggedIn` says nothing about it
+        path = claude_cli(settings.claude_cli_path)
+        return [path, "auth", "status"] if path else None

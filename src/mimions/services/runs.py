@@ -249,7 +249,7 @@ class RunService:
             for key, n in delta.items():
                 usage[key] = int(usage.get(key) or 0) + n
             await tx.execute("UPDATE runs SET usage_json = ? WHERE id = ?", (json.dumps(usage), run_id))
-        # purpose: a review or cross-check run, whose tokens are not the stage's (the page adds only those without one)
+        # purpose: a review or cross-check run, whose tokens are the ticket's but not the stage's
         self.bus.publish("run.usage", run_id=run_id, ticket_id=row["ticket_id"], purpose=row["purpose"], delta=delta, usage=usage)
 
     async def take_live(self, run_id: str) -> Usage:

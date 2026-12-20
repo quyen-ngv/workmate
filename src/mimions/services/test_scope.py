@@ -51,8 +51,9 @@ class Plan:
 
 # test checks the office settings or one ticket can turn off. repo:test off = the owner takes the merge's test run
 # (the whole suite on the merge result) as the only one for that ticket
-# merge_test is not a stage check: the test run on the merge result, before main moves (services/merges.py)
-OPTIONAL = ("repo:test", "tests_catch_change", "flaky_rerun", "merge_test")
+# merge_test is not a stage check: the test run on the merge result, before main moves (services/merges.py);
+# merge_gate neither: the short run on the merge result when merge_test is off (AO-50)
+OPTIONAL = ("repo:test", "tests_catch_change", "flaky_rerun", "merge_test", "merge_gate")
 DEFAULT_ROUND_LIMIT = 3
 
 
@@ -188,6 +189,31 @@ def commands_for(profile: dict[str, Any], full: list[list[str]], tests: list[str
         if own:
             out.append([*argv, *own])
     return out or None
+
+
+def takes_files(argv: list[str]) -> bool:
+    """A known runner, that takes test files as trailing arguments."""
+    return any(tool in arg for arg in argv for tool in TAKES_FILES)
+
+
+def gate_tests(ws: Path, main: str, listed: list[str]) -> list[str] | None:
+    """The files of the merge gate: the listed ones the repo has, then the test files the branch added or changed;
+    None when git cannot tell what the branch changed."""
+    changed = _changed(ws, main)
+    if changed is None:
+        return None
+    own = [p for p in listed if (ws / p).is_file()]
+    return own + [p for p in changed if p not in own and runnable(p) and (ws / p).is_file()]
+
+
+def gate_commands(profile: dict[str, Any], full: list[list[str]], tests: list[str], command_list: Any) -> list[list[str]] | None:
+    """The project's test commands narrowed to the merge gate's files, without the commands that take no files (a
+    linter before the runner); None when no command takes a list of files."""
+    if command_list(profile, "test_changed"):
+        return commands_for(profile, full, tests, command_list)
+    if not any(takes_files(argv) for argv in full):
+        return None
+    return [argv for argv in commands_for(profile, full, tests, command_list) or [] if takes_files(argv)]
 
 
 def _git_lines(ws: Path, *args: str) -> list[str] | None:

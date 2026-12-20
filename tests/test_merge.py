@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import importlib
+import json
 import os
 import pkgutil
+import re
 import shutil
 import subprocess
 import sys
@@ -14,6 +16,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from mimions.app import Office
@@ -66,6 +69,7 @@ def git(path: Path, *args: str) -> str:
 
 def commit(path: Path, files: dict[str, str], message: str) -> str:
     for name, text in files.items():
+        (path / name).parent.mkdir(parents=True, exist_ok=True)
         (path / name).write_text(text, encoding="utf-8")
     git(path, "add", "-A")
     git(path, "commit", "-q", "-m", message)
@@ -560,3 +564,281 @@ async def test_knowledge_goes_stale_after_a_button_merge(office: Office, tmp_pat
     await office.merges.start(root.key, by="user")
     await office.merges.wait(root.key)
     assert (await office.knowledge.get(note.id)).status == "stale"
+
+
+# ---- AO-50: the merge gate (a short test run on the merge result when merge_test is off) ----------------------
+
+# A test command that writes its arguments to $GATE_LOG, waits $GATE_SLEEP seconds and exits $GATE_EXIT after
+# printing $GATE_SAY. Passed by -c: a path under tmp_path holds "pytest" and would make any command look like a runner.
+RECORD = """\
+import json, os, sys, time
+with open(os.environ["GATE_LOG"], "a", encoding="utf-8") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+time.sleep(float(os.environ.get("GATE_SLEEP", "0")))
+print(os.environ.get("GATE_SAY", "1 passed"))
+sys.exit(int(os.environ.get("GATE_EXIT", "0")))
+"""
+RUNNER = [sys.executable, "-c", RECORD, "--runner=pytest"]  # takes test files: "pytest" is in an argument
+PYTEST = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+RULE_TEST = """\
+from pathlib import Path
+
+
+def test_no_forbidden_import():
+    for file in Path("src").rglob("*.py"):
+        assert "import forbidden" not in file.read_text(encoding="utf-8"), file
+"""
+
+
+async def gate_on(office: Office, tmp_path: Path, test: list[list[str]], *, listed: list[str], env: dict[str, str] | None = None) -> Path:
+    """merge_test off, the gate on with `listed`, the project's test commands `test`; returns the log of RECORD."""
+    log = tmp_path / "gate.log"
+    office.settings.checks_off = ["flaky_rerun", "merge_test"]
+    office.settings.merge_gate_tests = listed
+    project = await office.projects.find("Leave")
+    assert project
+    await office.projects.configure(project.id, profile={"test": test, "env": {"GATE_LOG": str(log), **(env or {})}})
+    return log
+
+
+def calls(log: Path) -> list[list[str]]:
+    if not log.exists():
+        return []
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
+
+async def test_ac1_branch_breaking_a_rule_merged_just_before_is_refused(office: Office, tmp_path: Path) -> None:
+    rule, repo, ws_rule = await at_pr(office, tmp_path, title="Luật import")
+    breaker, ws_breaker = await another_root(office, rule, "Dùng forbidden")
+    commit(ws_rule, {"tests/test_rule.py": RULE_TEST}, "rule")
+    commit(ws_breaker, {"src/app.py": "import forbidden\n"}, "use forbidden")
+    await gate_on(office, tmp_path, [PYTEST], listed=["tests/test_rule.py"])
+    await office.merges.start(rule.key, by="user")
+    await office.merges.wait(rule.key)
+    after_rule = git(repo, "rev-parse", "main")
+
+    await office.merges.start(breaker.key, by="user")
+    await office.merges.wait(breaker.key)
+
+    assert git(repo, "rev-parse", "main") == after_rule
+    assert re.search(r"tests[/\\]test_rule\.py::test_no_forbidden_import", await comments(office, breaker))
+
+
+async def test_ac1_branch_keeping_the_rule_is_merged(office: Office, tmp_path: Path) -> None:
+    rule, repo, ws_rule = await at_pr(office, tmp_path, title="Luật import")
+    clean, ws_clean = await another_root(office, rule, "Không dùng forbidden")
+    commit(ws_rule, {"tests/test_rule.py": RULE_TEST}, "rule")
+    tip = commit(ws_clean, {"src/app.py": "import json\n"}, "use json")
+    await gate_on(office, tmp_path, [PYTEST], listed=["tests/test_rule.py"])
+    await office.merges.start(rule.key, by="user")
+    await office.merges.wait(rule.key)
+
+    await office.merges.start(clean.key, by="user")
+    await office.merges.wait(clean.key)
+
+    assert tip in git(repo, "rev-list", "main")
+    assert "chốt nhanh pass trên kết quả merge: 1 file test" in await comments(office, clean)
+
+
+async def test_ac1_listed_test_that_cannot_be_collected_refuses_the_merge(office: Office, tmp_path: Path) -> None:
+    root, repo, ws = await at_pr(office, tmp_path)
+    commit(repo, {"tests/limits.py": "DAYS = 12\n", "tests/test_limit.py": "from limits import DAYS\n\n\ndef test_days():\n    assert DAYS == 12\n"}, "limit")
+    git(ws, "merge", "-q", "main")
+    git(ws, "rm", "-q", "tests/limits.py")
+    git(ws, "commit", "-q", "-m", "drop limits")
+    m0 = git(repo, "rev-parse", "main")
+    await gate_on(office, tmp_path, [PYTEST], listed=["tests/test_limit.py"])
+
+    await office.merges.start(root.key, by="user")
+    await office.merges.wait(root.key)
+
+    assert git(repo, "rev-parse", "main") == m0
+    assert re.search(r"ERROR tests[/\\]test_limit\.py", await comments(office, root))
+
+
+async def test_ac2_gate_gets_the_listed_files_and_the_branch_tests_only(office: Office, tmp_path: Path) -> None:
+    root, repo, ws = await at_pr(office, tmp_path)
+    commit(repo, {"tests/test_layers.py": "", "tests/test_static_js.py": "", "tests/test_x.py": ""}, "tests")
+    git(ws, "merge", "-q", "main")
+    commit(ws, {"tests/test_x.py": "def test_x():\n    pass\n", "leave.py": "x = 1\n"}, "leave")
+    log = await gate_on(office, tmp_path, [RUNNER], listed=["tests/test_layers.py", "tests/test_static_js.py"])
+
+    await office.merges.start(root.key, by="user")
+    await office.merges.wait(root.key)
+
+    assert calls(log) == [["--runner=pytest", "tests/test_layers.py", "tests/test_static_js.py", "tests/test_x.py"]]
+
+
+async def test_ac2_listed_file_missing_from_the_repo_is_left_out(office: Office, tmp_path: Path) -> None:
+    root, repo, ws = await at_pr(office, tmp_path)
+    commit(repo, {"tests/test_layers.py": ""}, "tests")
+    git(ws, "merge", "-q", "main")
+    commit(ws, {"leave.py": "x = 1\n"}, "leave")
+    log = await gate_on(office, tmp_path, [RUNNER], listed=["tests/test_layers.py", "tests/missing.py"])
+
+    await office.merges.start(root.key, by="user")
+    await office.merges.wait(root.key)
+
+    assert calls(log) == [["--runner=pytest", "tests/test_layers.py"]]
+
+
+async def test_ac2_nothing_to_run_merges_and_says_so(office: Office, tmp_path: Path) -> None:
+    root, repo, ws = await at_pr(office, tmp_path)
+    tip = commit(ws, {"leave.py": "x = 1\n"}, "leave")
+    log = await gate_on(office, tmp_path, [RUNNER], listed=[])
+
+    await office.merges.start(root.key, by="user")
+    await office.merges.wait(root.key)
+
+    assert calls(log) == []
+    assert tip in git(repo, "rev-list", "main")
+    assert "chốt nhanh không có test để chạy" in await comments(office, root)
+
+
+async def test_ac2_command_that_takes_no_files_skips_the_gate(office: Office, tmp_path: Path) -> None:
+    root, repo, ws = await at_pr(office, tmp_path)
+    tip = commit(ws, {"tests/test_x.py": "def test_x():\n    pass\n"}, "test")
+    log = await gate_on(office, tmp_path, [[sys.executable, "-c", RECORD, "make-test"]], listed=[])
+
+    await office.merges.start(root.key, by="user")
+    await office.merges.wait(root.key)
+
+    assert calls(log) == []
+    assert tip in git(repo, "rev-list", "main")
+    assert "lệnh test của project không nhận danh sách file" in await comments(office, root)
+
+
+async def test_ac2_lint_command_before_the_runner_is_not_run(office: Office, tmp_path: Path) -> None:
+    root, repo, ws = await at_pr(office, tmp_path)
+    commit(ws, {"tests/test_x.py": "def test_x():\n    pass\n"}, "test")
+    log = await gate_on(office, tmp_path, [[sys.executable, "-c", RECORD, "lint"], RUNNER], listed=[])
+
+    await office.merges.start(root.key, by="user")
+    await office.merges.wait(root.key)
+
+    assert calls(log) == [["--runner=pytest", "tests/test_x.py"]]
+
+
+async def red_gate(office: Office, tmp_path: Path) -> Ticket:
+    """A ticket assigned to the AI whose merge the gate refuses (a failing test it names)."""
+    root, _repo, ws = await at_pr(office, tmp_path)
+    ai = await office.ensure_ai()
+    await office.db.execute("UPDATE tickets SET assignee_actor_id = ? WHERE id = ?", (ai.id, root.id))
+    commit(ws, {"tests/test_balance.py": "def test_balance():\n    assert 1 == 2\n"}, "balance")
+    say = "FAILED tests/test_balance.py::test_balance - assert 1 == 2"
+    await gate_on(office, tmp_path, [RUNNER], listed=[], env={"GATE_EXIT": "1", "GATE_SAY": say})
+    await office.merges.start(root.key, by="user")
+    await office.merges.wait(root.key)
+    return await office.tickets.get(root.id)
+
+
+async def test_ac3_red_gate_wakes_the_ai_with_the_failing_test(office: Office, tmp_path: Path) -> None:
+    root = await red_gate(office, tmp_path)
+
+    wake = await office.wakes.pending_for(root.assignee_actor_id or "", root.id)
+
+    assert wake is not None
+    assert "tests/test_balance.py::test_balance" in wake.payload["reasons"][-1]["redo"]
+    assert root.stage == "pr"
+
+
+async def test_ac3_red_gate_reopens_the_pr_stage_and_greys_the_button(office: Office, tmp_path: Path) -> None:
+    root = await red_gate(office, tmp_path)
+
+    runs = await office.db.fetchall("SELECT outcome, finished_at FROM stage_runs WHERE ticket_id = ? AND stage = 'pr' ORDER BY id", (root.id,))
+    panel = await office.merges.panel(root.key)
+
+    assert [(r["outcome"], r["finished_at"] is None) for r in runs] == [("rejected", False), (None, True)]
+    assert root.status == "todo"
+    assert (panel["ready"], panel["reason"]) == (False, "AI chưa xong bước PR")
+
+
+async def test_ac4_merge_test_on_runs_only_the_whole_suite(office: Office, tmp_path: Path) -> None:
+    root, _repo, ws = await at_pr(office, tmp_path)
+    commit(ws, {"tests/test_x.py": "def test_x():\n    pass\n"}, "test")
+    log = await gate_on(office, tmp_path, [RUNNER], listed=["tests/test_x.py"])
+    office.settings.checks_off = ["flaky_rerun"]
+
+    await office.merges.start(root.key, by="user")
+    await office.merges.wait(root.key)
+
+    assert calls(log) == [["--runner=pytest"]]
+
+
+async def test_ac4_gate_off_for_the_ticket_runs_no_test(office: Office, tmp_path: Path) -> None:
+    root, repo, ws = await at_pr(office, tmp_path)
+    tip = commit(ws, {"tests/test_x.py": "def test_x():\n    pass\n"}, "test")
+    log = await gate_on(office, tmp_path, [RUNNER], listed=["tests/test_x.py"])
+    await office.tickets.set_check_options(root.id, {"merge_gate": False})
+
+    await office.merges.start(root.key, by="user")
+    await office.merges.wait(root.key)
+
+    assert calls(log) == []
+    assert tip in git(repo, "rev-list", "main")
+    assert "chốt nhanh tắt cho riêng ticket này" in await comments(office, root)
+
+
+async def test_ac5_gate_over_its_cap_still_merges_with_a_warning(office: Office, tmp_path: Path) -> None:
+    root, repo, ws = await at_pr(office, tmp_path)
+    tip = commit(ws, {"tests/test_x.py": "def test_x():\n    pass\n"}, "test")
+    await gate_on(office, tmp_path, [RUNNER], listed=[], env={"GATE_SLEEP": "1.5"})
+    office.settings.merge_gate_cap_s = 1
+
+    await office.merges.start(root.key, by="user")
+    await office.merges.wait(root.key)
+
+    assert tip in git(repo, "rev-list", "main")
+    assert re.search(r"quá trần 1 s \(chạy (1\.[5-9]|[2-9]\.\d|\d{2,}\.\d) s\)", await comments(office, root))
+
+
+async def test_ac5_gate_within_its_cap_has_no_warning(office: Office, tmp_path: Path) -> None:
+    root, repo, ws = await at_pr(office, tmp_path)
+    tip = commit(ws, {"tests/test_x.py": "def test_x():\n    pass\n"}, "test")
+    await gate_on(office, tmp_path, [RUNNER], listed=[])
+
+    await office.merges.start(root.key, by="user")
+    await office.merges.wait(root.key)
+
+    assert tip in git(repo, "rev-list", "main")
+    assert "quá trần" not in await comments(office, root)
+
+
+def test_ac6_new_office_has_the_gate_on_with_two_files_and_30_s(office_client) -> None:
+    _office, c = office_client
+    login(c)
+
+    tests = c.get("/api/setup").json()["tests"]
+
+    assert (tests["merge_gate"], tests["merge_gate_tests"], tests["merge_gate_cap_s"]) == (True, ["tests/test_layers.py", "tests/test_static_js.py"], 30)
+
+
+def test_ac6_gate_list_and_cap_are_saved_in_the_config(office_client, tmp_path: Path) -> None:
+    _office, c = office_client
+    login(c)
+
+    r = c.post("/api/setup/tests", json={"merge_gate_tests": ["tests/test_layers.py", " "], "merge_gate_cap_s": 45}, headers=HEADERS)
+
+    saved = yaml.safe_load((tmp_path / "home" / "config.yaml").read_text(encoding="utf-8"))
+    assert r.status_code == 200
+    assert (saved["merge_gate_tests"], saved["merge_gate_cap_s"]) == (["tests/test_layers.py"], 45)
+
+
+def test_ac6_negative_cap_is_422_and_not_saved(office_client) -> None:
+    office, c = office_client
+    login(c)
+
+    r = c.post("/api/setup/tests", json={"merge_gate_cap_s": -1}, headers=HEADERS)
+
+    assert r.status_code == 422
+    assert office.settings.merge_gate_cap_s == 30
+
+
+def test_ac6_a_ticket_turns_the_gate_off_for_itself(office_client, tmp_path: Path) -> None:
+    office, c = office_client
+    login(c)
+    root, _repo, _ws = c.portal.call(at_pr, office, tmp_path)
+
+    r = c.post(f"/api/tickets/{root.key}/checks", json={"merge_gate": False}, headers=HEADERS)
+
+    assert r.json()["options"] == {"merge_gate": False}

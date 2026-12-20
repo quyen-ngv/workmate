@@ -785,6 +785,10 @@ class StageService:
             return f"check của bước PR không qua: {failed}"
         return None
 
+    async def send_back(self, ref: int | str, *, reason: str, by: str) -> None:
+        """Give the ticket's current stage back to its AI with `reason` (a merge the merge gate refused, AO-50)."""
+        await self._redo(await self.office.tickets.get(ref), reason=reason, by=by)
+
     async def _redo(self, ticket: Ticket, *, reason: str, by: str, comments: list[dict[str, Any]] | None = None) -> None:
         """`comments`: the approvers' open remarks on single items, for the prompt of the redo."""
         office = self.office
@@ -1206,6 +1210,7 @@ class StageService:
         ticket = await office.tickets.get(ref)
         await office.db.execute("UPDATE tickets SET paused = 1, updated_at = ? WHERE id = ?", (utcnow(), ticket.id))
         await office.wakes.drop_network(ticket.id, "paused")  # resume runs it at once, not after the next probe
+        await office.wakes.drop_sign_in(ticket.id, "paused")
         for run in await office.runs.for_ticket(ticket.id, limit=5):
             if run.status.value == "running":
                 await office.scheduler.stop_run(run.id)
@@ -1254,6 +1259,9 @@ class StageService:
         await office.db.execute("UPDATE tickets SET paused = 0 WHERE id = ?", (ticket.id,))
         await self._set_status(ticket.id, S.TODO, run_id=None, comment=f"🔁 Làm lại giai đoạn {stage_title(ticket.stage)} ({await self.office.teams.name_of(by)})")
         await office.wakes.drop_network(ticket.id, "retried by a person")  # a held wake would hold the new one too
+        await office.wakes.drop_sign_in(ticket.id, "retried by a person")
+        if office.preflight is not None:
+            office.preflight.forget()
         if ticket.assignee_actor_id:
             await office.wakes.enqueue(ticket.assignee_actor_id, WakeSource.MANUAL, ticket_id=ticket.id, payload={"retry": True})
         office.scheduler.kick()
@@ -1297,7 +1305,7 @@ class StageService:
             place = where[1] if where else None
         if ticket.status == S.DONE:
             status = StageStatus.DONE
-        elif not ticket.stage:
+        elif not ticket.stage and not pending:  # a card on a ticket without stages still waits for a person (AO-52)
             status = StageStatus.NOT_STARTED
         elif ticket.paused:
             status = StageStatus.PAUSED
@@ -1340,6 +1348,8 @@ class StageService:
         if running:  # the tokens of the turn going now, before its end adds them to the stage (AO-16)
             for key, n in (await office.runs.live_usage(ticket.id)).items():
                 usage[key] = int(usage.get(key) or 0) + n
+        # every run of the ticket, review runs too: the same runs whose cost_usd the budget chip adds up (AO-46)
+        ticket_usage = await office.runs.usage_summary(ticket_ids=[ticket.id])
         return {
             "ticket": ticket.key,
             "title": ticket.title,
@@ -1357,6 +1367,7 @@ class StageService:
             "steps": [s.model_dump() for s in steps],
             "steps_done": sum(1 for s in steps if s.done),
             "usage": usage,
+            "ticket_usage": ticket_usage,
             "paused": ticket.paused,
             "jira_key": ticket.jira_key,
             "pr_url": ticket.pr_url,

@@ -1,7 +1,7 @@
 // Team copilot UI: teams and tickets on the left (herdr-like), tabs on top, one or two ticket panes, and a side
 // panel with Files / Changes / Dossier / Nguồn / Rules / Access. Everything is live through the office's WebSocket.
 
-import { answeredText, cardList, sideOrder } from "./cards.js";
+import { answeredText, cardList, inboxTickets, sideOrder, systemLine } from "./cards.js";
 import { icon } from "./icons.js";
 import { mountIde } from "./ide.js";
 import { ciLink, ciView } from "./ci.js";
@@ -385,7 +385,8 @@ function restartLine() {
 }
 
 function renderSidebar() {
-  const { needs_you, closed_count } = state.board;
+  const { closed_count } = state.board;
+  const needsYou = inboxTickets(state.board.tickets).length;  // the number "Cần tôi" lists (AO-52)
   // the mouse is on the list: rows keep their places (a click lands on the ticket aimed at), their dots still change
   const tickets = sideOrder(state.overSide ? state.sideShown : null, state.board.tickets);
   state.sideShown = tickets.map((t) => t.ticket);
@@ -403,7 +404,7 @@ function renderSidebar() {
         </div>`).join("")}` : "";
   $("#sidebar").innerHTML = `
     <div class="brand"><img class="logo" src="/static/team/logo.svg" alt=""> Mimions
-      ${needs_you ? `<span class="badge" title="Việc đang chờ bạn">${needs_you} cần bạn</span>` : ""}</div>
+      ${needsYou ? `<span class="badge" title="Việc đang chờ bạn">${needsYou} cần bạn</span>` : ""}</div>
     ${restartLine()}
     <div class="side-scroll">
       <button class="space chat-home ${state.focus ? "" : "on"}" data-chat-home><span class="ico">${icon("chat-bubble-left-right")}</span><span class="name">Trò chuyện với ${esc(state.chat.ai?.name || "Mimions")}</span>${state.chat.pending.length ? `<span class="badge">${state.chat.pending.length}</span>` : ""}</button>
@@ -420,7 +421,7 @@ function renderSidebar() {
     </div>
     <div class="side-foot">
       <button class="me" data-me title="Tên ghi vào lịch sử cho thao tác trên trình duyệt này. Bấm để đổi (để trống = Owner, chủ máy).">${icon("user-circle")} ${esc(meName())}${state.me === "user" ? " (chủ máy)" : ""}</button>
-      <button data-page="inbox">Cần tôi ${needs_you ? `(${needs_you})` : ""}</button>
+      <button data-page="inbox">Cần tôi ${needsYou ? `(${needsYou})` : ""}</button>
       <button data-page="metrics">Số đo</button><button data-page="rules">Rules</button><button data-page="kb">Kiến thức</button><button data-page="connections">Kết nối</button><button data-page="standard">Chuẩn tài liệu</button><button data-page="setup">Cài đặt</button>
     </div>`;
   $(".side-scroll", $("#sidebar")).scrollTop = scroll;
@@ -454,7 +455,7 @@ function chatMessage(m) {
   if (m.author_kind === "user") {
     return `<div class="ev comment mine"><div class="bubble"><div class="when">Bạn · ${esc(fmtTime(m.created_at))}</div>${esc(m.body)}</div></div>`;
   }
-  if (m.author_kind === "system") return `<div class="chat-sys">${esc(m.body)}</div>`;
+  if (m.author_kind === "system") return systemLine(m, esc);
   const actions = (m.meta?.actions || []).map((a) => chatAction(a.page, a.label)).join("");
   return `<div class="chat-ai"><div class="when">${icon("sparkles")} ${esc(state.chat.ai?.name || "AI")} · ${esc(fmtTime(m.created_at))}</div>
     <div class="doc">${md(m.body)}</div>${actions ? `<div class="opts">${actions}</div>` : ""}</div>`;
@@ -1167,6 +1168,7 @@ function mergeButton(m) {
 
 function renderPane(key) {
   if (key === CHAT) return renderChat();
+  renderInboxCards(key);
   const el = $(`.pane[data-pane="${CSS.escape(key)}"]`);
   if (el && isIde(key)) return renderIde(key, el);
   const d = state.details[key];
@@ -1196,7 +1198,7 @@ function renderPane(key) {
       <div class="pane-meta">
         ${st.who?.length ? `<span>chờ ${esc(st.who.join(", "))}</span>` : ""}
         ${steps.length ? `<span>bước ${st.steps_done}/${steps.length}</span>` : ""}
-        <span>lần ${st.attempt || 1}</span><span>${(tokens(st.usage) / 1000).toFixed(1)}k tok${st.usage?.credits ? ` · ${Number(st.usage.credits).toFixed(2)} credit` : ""}</span>
+        <span>lần ${st.attempt || 1}</span><span title="stage: lần chạy hiện tại của giai đoạn · ticket: mọi lần chạy của ticket, kể cả review (cùng phạm vi với $)">stage ${(tokens(st.usage) / 1000).toFixed(1)}k · ticket ${(tokens(st.ticket_usage) / 1000).toFixed(1)}k tok${st.usage?.credits ? ` · ${Number(st.usage.credits).toFixed(2)} credit` : ""}</span>
         ${budgetChip(d.stage?.budget)}
         ${t.jira_url ? `<a href="${esc(t.jira_url)}" target="_blank" rel="noreferrer">${esc(t.jira_key)}</a>` : ""}
         ${t.pr_url ? `<a href="${esc(t.pr_url)}" target="_blank" rel="noreferrer">PR</a>` : ""}
@@ -1469,6 +1471,7 @@ async function pageTicketChecks(key) {
       ${flagSel("tests_catch_change", "Check mutant (tests_catch_change)")}
       ${flagSel("flaky_rerun", "Check flaky (flaky_rerun, bước PR)")}
       ${flagSel("merge_test", "Chạy test lúc merge")}
+      ${flagSel("merge_gate", "Chốt nhanh lúc merge (khi không chạy toàn bộ test)")}
       <label>Số vòng sửa check tối đa trước khi gọi người<input type="number" min="0" step="1" data-tc="round_limit" value="${esc(own.round_limit ?? "")}"
         placeholder="Theo cài đặt chung (đang ${esc(roundLimitText(office.round_limit))})"></label>
       <label>Trần chi phí của ticket này (USD; để trống = theo cài đặt chung, 0 = không giới hạn)<input type="number" min="0" step="0.5" data-tc="cost_cap_usd" value="${own.cost_cap_usd ?? ""}"></label>
@@ -1517,9 +1520,25 @@ function pageReopen(key) {
   body.dataset.page = "reopen";
 }
 
+// "Cần tôi" (AO-52): each ticket waiting for the viewer with its cards, answered right here. A box is a [data-pane]
+// of its ticket, so the cards' buttons work as on the ticket's pane; renderPane(key) draws it again.
 async function pageInbox() {
-  const mine = state.board.tickets.filter((t) => t.needs_viewer || t.status === "needs_you");
-  sheet("Cần tôi", mine.length ? `<table class="list"><tr><th>Việc</th><th>Giai đoạn</th><th>Đang chờ</th></tr>${mine.map((t) => `<tr><td><a href="#" data-open="${esc(t.ticket)}">${esc(t.ticket)} · ${esc(t.title)}</a></td><td>${esc(t.stage_title)}</td><td>${esc((t.who || []).join(", "))}</td></tr>`).join("")}</table>` : `<div class="empty">Không có gì đang chờ bạn.</div>`);
+  const mine = inboxTickets(state.board.tickets);
+  await Promise.all(mine.map((t) => loadTicket(t.ticket)));
+  const body = sheet("Cần tôi", mine.map((t) => `<div class="inbox-item">
+      <div><a href="#" data-open="${esc(t.ticket)}">${esc(t.ticket)} · ${esc(t.title)}</a> <span class="hint">${esc(t.stage_title || t.status_label)}</span></div>
+      <div class="cards" data-pane="${esc(t.ticket)}" data-inbox="${esc(t.ticket)}"></div></div>`).join("") || `<div class="empty">Không có gì đang chờ bạn.</div>`);
+  body.dataset.page = "inbox";
+  for (const t of mine) renderInboxCards(t.ticket);
+}
+
+function renderInboxCards(key) {
+  const box = $(`#overlay [data-inbox="${CSS.escape(key)}"]`);
+  if (!box) return;
+  const cards = paneCards(key, state.details[key]?.detail.pending || []);
+  // the AI stopped for a person without a card: its last comment, on the ticket, says what for
+  box.innerHTML = cards.map((item) => cardHtml(item, key)).join("") || `<div class="hint">AI đang chờ người: mở ticket để xem.</div>`;
+  paintCards(box);
 }
 
 // Outcome numbers (AO-31): computed by the office from what it already stores; one project or all, a number of days.
@@ -1968,6 +1987,9 @@ async function pageSetup() {
       <label class="check"><input type="checkbox" data-test-check="tests_catch_change" ${s.tests?.tests_catch_change ? "checked" : ""}> Check mutant (tests_catch_change): đặt code đã sửa về bản gốc rồi chạy lại test, test phải đỏ</label>
       <label class="check"><input type="checkbox" data-test-check="flaky_rerun" ${s.tests?.flaky_rerun ? "checked" : ""}> Check flaky (flaky_rerun): chạy lại test ở bước PR để xem kết quả có ổn định không</label>
       <label class="check"><input type="checkbox" data-test-check="merge_test" ${s.tests?.merge_test ? "checked" : ""}> Chạy toàn bộ test trên kết quả merge trước khi đưa vào nhánh chính (tắt: merge xong ngay, không test lại)</label>
+      <label class="check"><input type="checkbox" data-test-check="merge_gate" ${s.tests?.merge_gate ? "checked" : ""}> Chốt nhanh khi không chạy toàn bộ test lúc merge: chạy các file test dưới đây và file test nhánh thêm/sửa trên kết quả merge; đỏ thì không merge, AI được gọi sửa</label>
+      <label>File test của chốt nhanh (mỗi dòng một file, tính từ gốc repo; file repo không có thì bỏ qua)<textarea rows="3" data-gate-tests>${esc((s.tests?.merge_gate_tests || []).join("\n"))}</textarea></label>
+      <label>Trần thời gian của chốt nhanh (giây; quá trần chỉ cảnh báo, 0 = không cảnh báo)<input type="number" min="0" step="1" data-gate-cap value="${esc(s.tests?.merge_gate_cap_s ?? 30)}"></label>
       <label>Số vòng sửa check tối đa trước khi gọi người (0 = không giới hạn)<input type="number" min="0" step="1" data-round-limit value="${esc(s.tests?.round_limit ?? 3)}"></label>
       <label>Trần chi phí mỗi ticket (USD, 0 = không giới hạn)<input type="number" min="0" step="0.5" data-budget="ticket_usd" value="${Number(s.budget?.ticket_usd || 0)}"></label>
       <label>Trần chi phí mỗi lượt stage (USD, 0 = không giới hạn)<input type="number" min="0" step="0.5" data-budget="stage_usd" value="${Number(s.budget?.stage_usd || 0)}"></label>
@@ -2054,6 +2076,7 @@ function projectForm(p, projectOpts) {
       <label>Kết nối code<select data-pf="code_connection" title="Code host chứa repo này: push, pull request và webhook đi qua kết nối này">${projectOpts.conn ? projectOpts.conn(p.code_connection || "") : ""}</select></label>
       <label>Repo trên code host<input data-pf="repo_url" value="${esc(p.repo_url || "")}" placeholder="ICONNECT/tcbs-bond-trading hoặc dán link"></label>
       <label>Nhánh chính<input data-pf="main_branch" value="${esc(p.main_branch || "")}" placeholder="vd. master, develop"></label>
+      <label class="check" title="Webhook CI của GitHub hoặc Bitbucket Cloud báo check đỏ trên nhánh chính: office tạo ticket quick kèm log đã lọc; lỗi lặp lại thì thêm comment vào ticket đang mở"><input type="checkbox" data-pf-ci-tickets ${p.ci_tickets ? "checked" : ""}> Tạo ticket khi CI nhánh chính đỏ</label>
       <label>Lệnh test<textarea data-pf="test" rows="1" placeholder="vd. mvn -q test" title="Nhiều lệnh: mỗi dòng một lệnh">${esc(p.test)}</textarea></label>
       <label>Lệnh build<textarea data-pf="build" rows="1" placeholder="vd. mvn -q package -DskipTests" title="Nhiều lệnh: mỗi dòng một lệnh">${esc(p.build)}</textarea></label>
       <label>Lệnh lint<textarea data-pf="lint" rows="1" title="Nhiều lệnh: mỗi dòng một lệnh">${esc(p.lint)}</textarea></label>
@@ -2200,7 +2223,8 @@ document.addEventListener("click", (e) => {
     const timeouts = Object.fromEntries(Object.entries(kvParse(v("timeouts"))).map(([name, s]) => [name, Number(s)]));
     if (Object.values(timeouts).some((s) => !Number.isInteger(s) || s <= 0)) throw new Error("Timeout: mỗi dòng LỆNH=SỐ GIÂY, vd. test=1800");
     const build = { setup: v("setup"), timeouts, env: kvParse(v("env")), on_edit: v("on_edit"), on_edit_files: v("on_edit_files").split(/[\s,]+/).filter(Boolean) };
-    const r = await api("/api/setup/project", { method: "POST", body: { id: ds.saveProject === "new" ? null : ds.saveProject, name: v("name"), path: v("path"), repo_url: v("repo_url") || null, code_connection: v("code_connection"), main_branch: v("main_branch"), test: v("test"), build: v("build"), lint: v("lint"), ui_seed: v("ui_seed"), ui_start: v("ui_start"), ui_url: v("ui_url"), ui_paths: v("ui_paths"), ...build } });
+    const ciTickets = Boolean($("[data-pf-ci-tickets]", box)?.checked);
+    const r = await api("/api/setup/project", { method: "POST", body: { id: ds.saveProject === "new" ? null : ds.saveProject, name: v("name"), path: v("path"), repo_url: v("repo_url") || null, code_connection: v("code_connection"), main_branch: v("main_branch"), ci_tickets: ciTickets, test: v("test"), build: v("build"), lint: v("lint"), ui_seed: v("ui_seed"), ui_start: v("ui_start"), ui_url: v("ui_url"), ui_paths: v("ui_paths"), ...build } });
     toast(r.imported_rules.length ? `Đã lưu · nhập ${r.imported_rules.length} quy ước từ repo` : "Đã lưu");
     await pageSetup();
     for (const w of r.warnings || []) toast(`Lưu ý: ${w}`, true);
@@ -2225,7 +2249,7 @@ document.addEventListener("click", (e) => {
     const pick = (n) => $(`[data-tc="${n}"]`).value;
     const flag = (n) => (pick(n) === "" ? null : pick(n) === "on");
     const roundLimit = pick("round_limit").trim() === "" ? null : Number(pick("round_limit"));
-    await api(`/api/tickets/${ds.saveTicketChecks}/checks`, { method: "POST", body: { test_scope: pick("test_scope") || null, repo_test: flag("repo:test"), tests_catch_change: flag("tests_catch_change"), flaky_rerun: flag("flaky_rerun"), merge_test: flag("merge_test"), round_limit: roundLimit, cost_cap_usd: pick("cost_cap_usd") === "" ? null : Math.max(0, Number(pick("cost_cap_usd")) || 0) } });
+    await api(`/api/tickets/${ds.saveTicketChecks}/checks`, { method: "POST", body: { test_scope: pick("test_scope") || null, repo_test: flag("repo:test"), tests_catch_change: flag("tests_catch_change"), flaky_rerun: flag("flaky_rerun"), merge_test: flag("merge_test"), merge_gate: flag("merge_gate"), round_limit: roundLimit, cost_cap_usd: pick("cost_cap_usd") === "" ? null : Math.max(0, Number(pick("cost_cap_usd")) || 0) } });
     $("#overlay").hidden = true;
     toast("Đã lưu; áp dụng từ vòng kiểm tra kế tiếp của ticket");
     await refresh(ds.saveTicketChecks);
@@ -2545,6 +2569,17 @@ document.addEventListener("change", (e) => {
     await api("/api/setup/tests", { method: "POST", body: { scope } });
     toast(`Test mỗi vòng: ${e.target.selectedOptions[0].textContent}`);
   });
+  if (e.target.dataset?.gateTests !== undefined) act(async () => {
+    const files = e.target.value.split("\n").map((line) => line.trim()).filter(Boolean);
+    await api("/api/setup/tests", { method: "POST", body: { merge_gate_tests: files } });
+    toast(`Chốt nhanh: ${files.length} file test (mặc định chung)`);
+  });
+  if (e.target.dataset?.gateCap !== undefined) act(async () => {
+    const seconds = Number(e.target.value);
+    if (e.target.value.trim() === "" || !(seconds >= 0)) { toast("Nhập số giây ≥ 0; chưa lưu gì"); return pageSetup(); }
+    await api("/api/setup/tests", { method: "POST", body: { merge_gate_cap_s: seconds } });
+    toast(seconds ? `Trần chốt nhanh: ${seconds} s` : "Chốt nhanh: không cảnh báo theo thời gian");
+  });
   if (e.target.dataset?.roundLimit !== undefined) act(async () => {
     const limit = Number(e.target.value);
     if (e.target.value.trim() === "" || !Number.isInteger(limit) || limit < 0) {
@@ -2704,8 +2739,12 @@ function connect() {
     }
     if (kind === "run.usage") {
       const key = state.runTicket[data.run_id] || keyOfTicketId(data.ticket_id);
-      const st = key && !data.purpose ? state.details[key]?.stage?.status : null;
-      if (st) { st.usage = addUsage(st.usage, data.delta); if (paneKeys().includes(key)) renderPane(key); }
+      const st = key ? state.details[key]?.stage?.status : null;
+      if (st) {
+        st.ticket_usage = addUsage(st.ticket_usage, data.delta);  // review runs count for the ticket, not the stage (AO-46)
+        if (!data.purpose) st.usage = addUsage(st.usage, data.delta);
+        if (paneKeys().includes(key)) renderPane(key);
+      }
       return;
     }
     if (kind === "run.event" && data.activity) {

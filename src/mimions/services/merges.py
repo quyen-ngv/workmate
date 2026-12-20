@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 LOG_TAIL = 1500
+MAX_FAILING_NAMES = 20
 # what the AI is told to do when a merge comes back to it (AO-51)
 CONFLICT_STEPS = "merge nhánh chính mới nhất vào nhánh, gỡ xung đột giữ cả hai phía, chạy lại test liên quan, commit, gọi stage_complete"
 TEST_STEPS = "merge nhánh chính mới nhất vào nhánh, sửa nhánh để test qua trên kết quả merge, chạy lại test liên quan, commit, gọi stage_complete"
@@ -42,13 +43,17 @@ class MergeError(OfficeError):
     code = 409
 
 
-class MergeNeedsWork(MergeError):
+class MergeNeedsWorkError(MergeError):
     """The branch itself must change before it can merge (a conflict, a failing test on the merge result): work for
     the ticket's AI, not only a note for people."""
 
     def __init__(self, message: str, files: list[str] | None = None) -> None:
         super().__init__(message)
         self.files = files or []
+
+
+class MergeGateError(MergeError):
+    """The merge gate failed on the merge result: the ticket's stage goes back to its AI to fix the branch (AO-50)."""
 
 
 class MergeRecordError(MergeError):
@@ -156,7 +161,7 @@ class MergeService:
             except MergeRecordError as exc:
                 result = exc.result  # main holds the merge: still pass the gate
                 await self._say(root, f"⚠️ {exc}")
-            except MergeNeedsWork as exc:
+            except MergeNeedsWorkError as exc:
                 await self._hand_back(root, exc)
                 return
             except Exception as exc:
@@ -183,7 +188,7 @@ class MergeService:
         except Exception:
             log.exception("comment on %s: %s", root.key, text)
 
-    async def _hand_back(self, root: Ticket, exc: MergeNeedsWork) -> None:
+    async def _hand_back(self, root: Ticket, exc: MergeNeedsWorkError) -> None:
         """A conflict or a failing test: a binding direction for the ticket's AI from the office (AO-51), so nobody has
         to type the same one; a ticket nobody works on gets the usual comment."""
         steps = CONFLICT_STEPS if exc.files else TEST_STEPS
@@ -269,10 +274,12 @@ class MergeService:
             reason = str(exc) if isinstance(exc, OfficeError) else f"{type(exc).__name__}: {exc}"
             await office.audit.record("git:merge", "failed", ticket_id=root.id, target=f"{project.name}:{branch_name(root)}",
                                       detail={"by": by, "reason": reason[:1000]})
+            if isinstance(exc, MergeGateError):
+                await office.stages.send_back(root.id, reason=str(exc), by=by)
             raise
         branch, main, commit = result["branch"], result["main"], result["commit"]
         if result.get("test_off"):
-            tested = f"không chạy test trên kết quả merge ({result['test_off']})"
+            tested = f"không chạy toàn bộ test trên kết quả merge ({result['test_off']}); {result['gate']}"
         else:
             tested = f"test `{result['tested']}` pass trên kết quả merge" if result["tested"] else "không có lệnh test, kết quả merge chưa được test"
         try:
@@ -307,11 +314,12 @@ class MergeService:
                 await _git(scratch, "merge", "--abort")
                 why = merge_failure(files, out)
                 if files:
-                    raise MergeNeedsWork(f"Merge bị {why}. Cần xử lý trên nhánh {branch} rồi merge lại.", files)
+                    raise MergeNeedsWorkError(f"Merge bị {why}. Cần xử lý trên nhánh {branch} rồi merge lại.", files)
                 raise MergeError(f"Merge {branch} vào {main} {why}.")
             sha = (await _git(scratch, "rev-parse", "HEAD"))[1].strip()
             skip = test_scope.check_off(office.settings, root, "merge_test")
             tested = None if skip else await self._test(project, scratch)
+            gate = await self._gate(root, project, scratch, m0) if skip else None
             if await office.runs.for_tree_running(root.id):
                 raise MergeError("Có nhân viên vừa bắt đầu làm trên nhánh này; merge lại sau")
             if (await _git(repo, "rev-parse", f"refs/heads/{main}"))[1].strip() != m0:
@@ -322,28 +330,68 @@ class MergeService:
                 raise MergeError(f"Không fast-forward được {main} tới commit merge:\n{out[-500:]}")
         finally:
             await drop_worktree(repo, scratch)
-        return {"merged": True, "commit": sha[:7], "sha": sha, "branch": branch, "main": main, "tested": tested, "test_off": skip}
+        return {"merged": True, "commit": sha[:7], "sha": sha, "branch": branch, "main": main, "tested": tested, "test_off": skip,
+                "gate": gate}
+
+    async def _gate(self, root: Ticket, project: Project, cwd: Path, main_sha: str) -> str:
+        """The merge gate, when merge_test is off: the listed test files and the branch's own test files on the merge
+        result. Returns its words for the merge comment; a failure raises MergeGateError naming the failing tests."""
+        office = self.office
+        if why := test_scope.check_off(office.settings, root, "merge_gate"):
+            return f"chốt nhanh {why}"
+        tests = await asyncio.to_thread(test_scope.gate_tests, cwd, main_sha, office.settings.merge_gate_tests)
+        if tests is None:
+            raise MergeError("Không đọc được nhánh đã đổi file nào so với nhánh chính, nên chưa chạy được chốt nhanh; merge lại sau")
+        profile = project.profile or {}
+        commands = test_scope.gate_commands(profile, command_list(profile, "test"), tests, command_list) if tests else []
+        if commands is None:
+            return "chốt nhanh bỏ qua: lệnh test của project không nhận danh sách file"
+        if not commands:
+            return "chốt nhanh không có test để chạy"
+        env, timeout = project_env(office, project), _test_timeout(profile)
+        secs = 0.0
+        for argv in commands:
+            code, out, took = await office.stages.checks.run_tests(argv, cwd, timeout=timeout, env=env)
+            secs += took
+            if code != 0:
+                raise MergeGateError(office.redact(f"Chốt nhanh đỏ trên kết quả merge (`{' '.join(argv)}` → exit {code}). "
+                                                   f"{_failing_tests(out)}\nBước PR được mở lại cho AI sửa trên nhánh rồi merge lại."))
+        cap = office.settings.merge_gate_cap_s
+        over = f", ⚠️ quá trần {cap:g} s (chạy {secs:.1f} s)" if cap and secs > cap else f", {secs:.1f} s"
+        return f"chốt nhanh pass trên kết quả merge: {len(tests)} file test{over}"
 
     async def _test(self, project: Project, cwd: Path) -> str | None:
         """Run the project's test command on the merge result: profile "test" (the old `test_command` is read as
         it when the profile has none, see Project). Returns the command that passed, None when the project has
         none; a failure raises with the log's tail."""
         profile = project.profile or {}
-        timeouts = profile.get("timeouts")
-        timeout = float(timeouts.get("test", 900)) if isinstance(timeouts, dict) else 900.0
+        timeout = _test_timeout(profile)
         env = project_env(self.office, project)
         argv_list = command_list(profile, "test")
         for argv in argv_list:
             # in the same queue as the tickets' test checks: one suite at a time on this machine
             code, out, _secs = await self.office.stages.checks.run_tests(argv, cwd, timeout=timeout, env=env)
             if code != 0:
-                raise MergeNeedsWork(self.office.redact(f"Test lỗi trên kết quả merge (`{' '.join(argv)}` → exit {code}):\n{out[-LOG_TAIL:]}"))
+                raise MergeNeedsWorkError(self.office.redact(f"Test lỗi trên kết quả merge (`{' '.join(argv)}` → exit {code}):\n{out[-LOG_TAIL:]}"))
         if argv_list:
             return " && ".join(" ".join(argv) for argv in argv_list)
         return None
 
     async def _name(self, user_id: str) -> str:
         return await self.office.teams.name_of(user_id)
+
+
+def _test_timeout(profile: dict[str, Any]) -> float:
+    timeouts = profile.get("timeouts")
+    return float(timeouts.get("test", 900)) if isinstance(timeouts, dict) else 900.0
+
+
+def _failing_tests(out: str) -> str:
+    """The tests pytest names in its summary (FAILED …, ERROR …), else the log's tail."""
+    names = [line.split(" - ", 1)[0] for line in out.splitlines() if line.startswith(("FAILED ", "ERROR "))]
+    if names:
+        return "Test lỗi:\n" + "\n".join(names[:MAX_FAILING_NAMES])
+    return f"Log:\n{out[-LOG_TAIL:]}"
 
 
 def _env(cwd: Path) -> dict[str, str]:

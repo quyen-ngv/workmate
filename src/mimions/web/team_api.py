@@ -26,7 +26,7 @@ from mimions.runtimes import kiro_acp
 from mimions.runtimes.kiro_acp import KiroAcpRuntime
 from mimions.services.docflow import pack_templates
 from mimions.services.models import EFFORTS, clean_choice, ticket_models, with_choice
-from mimions.services.stages import stage_title
+from mimions.services.stages import WAITING_KINDS, stage_title
 
 
 class LinkBody(BaseModel):
@@ -265,9 +265,12 @@ def register(app: FastAPI, office: Office) -> None:
                 "cancelled_count": cancelled_count,
             }
         statuses = [s for s in TicketStatus if s not in CLOSED]
+        # a ticket without stages is listed too while a card waits on it, or nobody sees its question (AO-52)
         rows = await office.db.fetchall(
-            f"SELECT id FROM tickets WHERE stage IS NOT NULL AND status IN ({','.join('?' * len(statuses))}) ORDER BY updated_at DESC LIMIT 300",
-            [s.value for s in statuses],
+            f"SELECT id FROM tickets t WHERE status IN ({','.join('?' * len(statuses))}) AND (stage IS NOT NULL OR EXISTS ("
+            "SELECT 1 FROM interactions i WHERE i.ticket_id = t.id AND i.status = 'pending'"
+            f" AND i.kind IN ({','.join('?' * len(WAITING_KINDS))}))) ORDER BY updated_at DESC LIMIT 300",
+            [*(s.value for s in statuses), *WAITING_KINDS],
         )
         queue = await office.tickets.queue_positions()
         items = []
@@ -694,6 +697,7 @@ class SetupProject(BaseModel):
     repo_url: str | None = None  # slug or link of the repository; with a connection it is saved as the canonical slug
     code_connection: str | None = None  # id of the code-host connection; "" unbinds, None leaves it
     main_branch: str = ""  # empty: leave it
+    ci_tickets: bool | None = None  # "Tạo ticket khi CI nhánh chính đỏ" (AO-39); None: leave it
     test: str = ""
     build: str = ""
     lint: str = ""
@@ -731,6 +735,9 @@ class TestsBody(BaseModel):
     tests_catch_change: bool | None = None
     flaky_rerun: bool | None = None
     merge_test: bool | None = None  # the test run on the merge result
+    merge_gate: bool | None = None  # the short run on the merge result when merge_test is off (AO-50)
+    merge_gate_tests: list[str] | None = None  # its test files, from the repo root
+    merge_gate_cap_s: float | None = None  # seconds past which it warns
     round_limit: int | None = None  # failed stage_complete rounds before a person is called; 0 = no limit
 
 
@@ -742,6 +749,7 @@ class TicketChecksBody(BaseModel):
     tests_catch_change: bool | None = None
     flaky_rerun: bool | None = None
     merge_test: bool | None = None
+    merge_gate: bool | None = None
     round_limit: int | None = None
     cost_cap_usd: float | None = None  # this ticket's own cost cap (0 = no cap); None = the office's cap
 
@@ -759,6 +767,8 @@ def _tests_setup(settings: Any) -> dict[str, Any]:
     return {
         "scope": settings.test_scope,
         **{check: check not in settings.checks_off for check in OPTIONAL},
+        "merge_gate_tests": settings.merge_gate_tests,
+        "merge_gate_cap_s": settings.merge_gate_cap_s,
         "round_limit": settings.check_round_limit,
     }
 
@@ -962,7 +972,7 @@ def register_setup(app: FastAPI, office: Office) -> None:
         try:
             project = await office.projects.configure(
                 project.id, team_id=body.team_id or None, repo=body.repo_url or None, profile=profile, code_connection=body.code_connection,
-                main_branch=body.main_branch or None, warnings=warnings,
+                main_branch=body.main_branch or None, ci_tickets=body.ci_tickets, warnings=warnings,
             )  # fmt: skip
         except OfficeError:
             if not body.id:  # the repository was refused: a project created by this very request is taken back
@@ -1077,12 +1087,18 @@ def register_setup(app: FastAPI, office: Office) -> None:
         if body.scope is not None and body.scope not in SCOPES:
             raise HTTPException(422, f"scope: {', '.join(SCOPES)}")
         _check_round_limit(body.round_limit)
+        if body.merge_gate_cap_s is not None and body.merge_gate_cap_s < 0:
+            raise HTTPException(422, "merge_gate_cap_s: số giây ≥ 0 (0 = không cảnh báo)")
         settings = office.settings
         before = _tests_setup(settings)
         if body.scope is not None:
             settings.test_scope = body.scope
         if body.round_limit is not None:
             settings.check_round_limit = body.round_limit
+        if body.merge_gate_tests is not None:
+            settings.merge_gate_tests = [path.strip() for path in body.merge_gate_tests if path.strip()]
+        if body.merge_gate_cap_s is not None:
+            settings.merge_gate_cap_s = body.merge_gate_cap_s
         off = set(settings.checks_off)
         for check in OPTIONAL:
             on = getattr(body, check, None)
@@ -1093,6 +1109,7 @@ def register_setup(app: FastAPI, office: Office) -> None:
         data = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.exists() else {}
         data["test_scope"], data["checks_off"] = settings.test_scope, settings.checks_off
         data["check_round_limit"] = settings.check_round_limit
+        data["merge_gate_tests"], data["merge_gate_cap_s"] = settings.merge_gate_tests, settings.merge_gate_cap_s
         path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
         after = _tests_setup(settings)
         await office.audit.record("setup:tests", "changed", target="office", detail={"from": before, "to": after})

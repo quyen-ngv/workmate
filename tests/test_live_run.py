@@ -13,7 +13,7 @@ from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock, ToolUse
 
 from mimions.app import Office
 from mimions.domain.org import Actor, Position
-from mimions.domain.run import Run, RunKind, TurnResult, TurnStatus, Usage
+from mimions.domain.run import Run, RunKind, RunStatus, TurnResult, TurnStatus, Usage
 from mimions.engine import activity as activity_mod
 from mimions.engine import context
 from mimions.engine.activity import ActivityTracker, doing
@@ -309,6 +309,50 @@ async def test_ac6_the_bus_names_a_review_run_so_the_page_skips_it(office: Offic
         await office.runs.event(run_id, "usage", _tokens(5_000))
         published = [queue.get_nowait() for _ in range(queue.qsize())]
     assert [e.data["purpose"] for e in published if e.kind == "run.usage"] == ["reviewer"]
+
+
+# ---- AO-46: the tokens of the whole ticket, in the same runs as its cost ------------------------------------------------
+
+
+async def _review_run(office: Office, ticket_id: int) -> str:  # noqa: F811
+    actor = await office.org.hire((await office.org.find_position("writer")).id, "Minh")
+    run = await office.runs.start(Run(id="run_reviewer", actor_id=actor.id, kind=RunKind.TICKET, ticket_id=ticket_id))
+    await office.db.execute("UPDATE runs SET purpose = 'reviewer' WHERE id = ?", (run.id,))
+    return run.id
+
+
+async def test_ao46_ac1_ticket_tokens_keep_earlier_stages_when_the_current_stage_has_none(office: Office) -> None:  # noqa: F811
+    ticket_id, run_id = await _running(office)
+    await office.runs.finish(run_id, RunStatus.SUCCEEDED, usage=Usage(input_tokens=40_000, cache_read_tokens=2_000), cost_usd=1.2)
+    await office.db.execute("UPDATE tickets SET stage = 'pr' WHERE id = ?", (ticket_id,))
+    await office.stages.ensure_run(await office.tickets.get(ticket_id))
+
+    status = await office.stages.status(ticket_id)
+
+    assert _total(status["usage"]) == 0
+    assert _total(status["ticket_usage"]) == 42_000
+
+
+async def test_ao46_ac2_ticket_tokens_add_review_runs_like_the_budget_does(office: Office) -> None:  # noqa: F811
+    ticket_id, run_id = await _running(office)
+    review_id = await _review_run(office, ticket_id)
+    await office.runs.finish(run_id, RunStatus.SUCCEEDED, usage=Usage(input_tokens=30_000), cost_usd=1.5)
+    await office.runs.finish(review_id, RunStatus.SUCCEEDED, usage=Usage(input_tokens=8_000), cost_usd=0.25)
+
+    ticket_usage = (await office.stages.status(ticket_id))["ticket_usage"]
+    budget = await office.budget.state(await office.tickets.get(ticket_id))
+
+    assert _total(ticket_usage) == 38_000
+    assert ticket_usage["cost_usd"] == budget["spent_usd"] == 1.75
+
+
+async def test_ao46_ac3_a_running_review_run_counts_on_the_ticket_after_a_reload(office: Office) -> None:  # noqa: F811
+    ticket_id, run_id = await _running(office, purpose="reviewer")
+    await office.runs.event(run_id, "usage", _tokens(5_000))
+
+    status = await office.stages.status(ticket_id)
+
+    assert _total(status["ticket_usage"]) == 5_000
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")

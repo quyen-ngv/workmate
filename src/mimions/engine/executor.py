@@ -105,15 +105,7 @@ class Executor:
             if stage_run is not None:
                 read_dirs += await self._reference_dirs(ticket, project)
             team = await office.teams.get_team(ticket.team_id) if stage_run is not None and ticket.team_id else None
-            effort = office.settings.ai_effort
-            if stage_run is not None:
-                # read once, when the run starts: a change while it runs is for the next run (AO-10 BR-4)
-                chosen = ticket_models(ticket.models_json)
-                levels = [team.settings.model if team else None, office.settings.ai_model, actor.model, position.model]
-                model = pick_model(chosen, stage_run.stage, [*levels, office.settings.default_model])
-                effort = pick_effort(chosen, stage_run.stage, effort)
-            else:
-                model = _model_for(office, actor, position)
+            model, effort = await self.ticket_model(ticket, actor, position)
             session_key = ticket_session_key(actor.id, ticket.id)
             if stage_run is not None:
                 # One session per stage attempt: a new stage (or a retry) starts fresh from the dossier.
@@ -307,6 +299,18 @@ class Executor:
             if gate is not None:
                 await self._drop_seen(actor.id, ticket.id, gate, status)
         return status
+
+    async def ticket_model(self, ticket: Ticket, actor: Actor, position: Position) -> tuple[str, str]:
+        """(model, effort) of a run of the ticket, read once when the run starts: a change while it runs is for the next
+        run (AO-10 BR-4). The scheduler asks it too, to check the runtime before the run starts (AO-49)."""
+        office = self.office
+        effort = office.settings.ai_effort
+        if not ticket.stage:
+            return _model_for(office, actor, position), effort
+        team = await office.teams.get_team(ticket.team_id) if ticket.team_id else None
+        chosen = ticket_models(ticket.models_json)
+        levels = [team.settings.model if team else None, office.settings.ai_model, actor.model, position.model]
+        return pick_model(chosen, ticket.stage, [*levels, office.settings.default_model]), pick_effort(chosen, ticket.stage, effort)
 
     async def _offered(self, tools: list[ToolDef], ticket: Ticket | None) -> list[ToolDef]:
         """The tools a run gets: one that needs an outside system (`ToolDef.needs`) is left out unless every capability
@@ -859,6 +863,21 @@ class Executor:
             )
             return RunStatus.FAILED, result.error
 
+        if result.status == TurnStatus.ERROR and result.failure_kind == failures.FailureKind.AUTH and still_mine and not current.paused:
+            # Signed out mid-run (AO-49): the ticket waits for a sign-in and runs again by itself, unless this run came
+            # right out of such a wait: the CLI says it is signed in while the API refuses it, a person must look.
+            result.error = failures.run_error(result.failure_kind, runtime, result.retries, result.error)
+            if await self._after_sign_in(run_id):
+                note = f"Lượt chạy lỗi: {result.error}. Lỗi đăng nhập lặp lại ngay sau khi {runtime} báo đã đăng nhập; office không chờ nữa, bạn kiểm tra tài khoản rồi bấm Thử lại."
+                await office.tickets.transition(ticket.id, S.IN_REVIEW, by="office", run_id=run_id, comment=note)
+                return RunStatus.FAILED, result.error
+            probe_s = office.settings.network_probe_s
+            note = f"Lượt chạy lỗi: {result.error}. 🔑 Chờ đăng nhập: office kiểm lại mỗi {int(probe_s)} giây và tự chạy tiếp khi {runtime} đã đăng nhập."
+            await office.tickets.transition(ticket.id, S.TODO, by="office", run_id=run_id, comment=note)
+            not_before = datetime.now(UTC) + timedelta(seconds=probe_s)
+            await office.wakes.wait_sign_in(actor_id, ticket.id, runtime=runtime, not_before=not_before.isoformat(timespec="seconds"))
+            return RunStatus.FAILED, result.error
+
         if result.status in (TurnStatus.ERROR, TurnStatus.CANCELLED, TurnStatus.MAX_TURNS):
             if result.status == TurnStatus.ERROR:
                 result.failure_kind = result.failure_kind or failures.FailureKind.AI.value
@@ -888,6 +907,11 @@ class Executor:
         wake = await self.office.db.fetchone("SELECT payload_json FROM wake_requests WHERE run_id = ?", (run_id,))
         reasons = json.loads(wake["payload_json"]).get("reasons", []) if wake else []
         return max((int(r.get("continuation", 0)) for r in reasons), default=0)
+
+    async def _after_sign_in(self, run_id: str) -> bool:
+        """The run's wake was let go by a sign-in wait (WakeService.release_sign_in)."""
+        wake = await self.office.db.fetchone("SELECT payload_json FROM wake_requests WHERE run_id = ?", (run_id,))
+        return bool(wake and json.loads(wake["payload_json"]).get("after_sign_in"))
 
     async def _can_continue(self, run_id: str) -> bool:
         return await self._streak(run_id) < MAX_CONTINUATIONS

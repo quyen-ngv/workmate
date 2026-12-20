@@ -11,6 +11,7 @@ from mimions.app import Office
 from mimions.config import Settings
 from mimions.domain.ids import utcnow
 from mimions.domain.stage import StageDef, StageTemplate
+from mimions.domain.work import ProjectAccess
 from mimions.engine import overlap
 
 from .fakes import FakeRuntime
@@ -56,8 +57,8 @@ def test_only_a_stage_with_code_checks_edits_code() -> None:
     assert [s.id for s in tpl.stages if overlap.edits_code(tpl, s.id)] == ["build"]  # pr only writes the pr-description (AO-27)
 
 
-async def _ticket(office: Office, actor_id: str, title: str, stage: str, plan: str) -> int:
-    t = await office.tickets.create(title, assignee_actor_id=actor_id)
+async def _ticket(office: Office, actor_id: str, title: str, stage: str, plan: str, project_id: int | None) -> int:
+    t = await office.tickets.create(title, assignee_actor_id=actor_id, project_id=project_id)
     await office.db.execute("UPDATE tickets SET stage = ?, stage_template = 'code' WHERE id = ?", (stage, t.id))
     await office.db.execute(
         "INSERT INTO documents(ticket_id, key, revision, body, updated_by, updated_at) VALUES (?, 'plan', 1, ?, 'x', ?)",
@@ -70,10 +71,11 @@ async def test_builds_on_the_same_file_wait_others_run_in_parallel(office: Offic
     runtime.hold = asyncio.Event()
     pos = await office.org.find_position("writer")
     ai = await office.org.hire(pos.id, "Mimions")
-    a = await _ticket(office, ai.id, "A", "build", PLAN_A)
-    b = await _ticket(office, ai.id, "B", "build", PLAN_B)  # same codeintel.py as A
-    c = await _ticket(office, ai.id, "C", "build", PLAN_C)  # another file
-    d = await _ticket(office, ai.id, "D", "plan", PLAN_B)  # planning only reads: never waits
+    shop = await office.projects.create("Shop", path=None, access=ProjectAccess.READ_ONLY)
+    a = await _ticket(office, ai.id, "A", "build", PLAN_A, shop.id)
+    b = await _ticket(office, ai.id, "B", "build", PLAN_B, shop.id)  # same codeintel.py as A
+    c = await _ticket(office, ai.id, "C", "build", PLAN_C, shop.id)  # another file
+    d = await _ticket(office, ai.id, "D", "plan", PLAN_B, shop.id)  # planning only reads: never waits
 
     started = await office.scheduler.tick()
     assert len(started) == 3
@@ -87,6 +89,38 @@ async def test_builds_on_the_same_file_wait_others_run_in_parallel(office: Offic
     await office.scheduler.tick()  # the ticket says so once, however many ticks it waits
     notes = [c.body for c in await office.tickets.comments(b) if c.body.startswith("⏸")]
     assert len(notes) == 1 and key_a in notes[0] and "codeintel.py" in notes[0] and "tự chạy tiếp" in notes[0]
+
+
+async def test_ac1_builds_on_the_same_file_in_two_projects_run_in_parallel(office: Office, runtime: FakeRuntime) -> None:
+    runtime.hold = asyncio.Event()
+    pos = await office.org.find_position("writer")
+    ai = await office.org.hire(pos.id, "Mimions")
+    shop = await office.projects.create("Shop", path=None, access=ProjectAccess.READ_ONLY)
+    billing = await office.projects.create("Billing", path=None, access=ProjectAccess.READ_ONLY)
+    await _ticket(office, ai.id, "A", "build", PLAN_A, shop.id)
+    b = await _ticket(office, ai.id, "B", "build", PLAN_B, billing.id)  # same codeintel.py path, another repo
+
+    started = await office.scheduler.tick()
+
+    assert len(started) == 2
+    assert b not in office.scheduler.waiting
+    assert [c.body for c in await office.tickets.comments(b) if c.body.startswith("⏸")] == []
+
+
+async def test_ac3_a_ticket_without_a_project_neither_waits_nor_holds_others(office: Office, runtime: FakeRuntime) -> None:
+    runtime.hold = asyncio.Event()
+    pos = await office.org.find_position("writer")
+    ai = await office.org.hire(pos.id, "Mimions")
+    shop = await office.projects.create("Shop", path=None, access=ProjectAccess.READ_ONLY)
+    loose = await _ticket(office, ai.id, "A", "build", PLAN_A, None)
+    b = await _ticket(office, ai.id, "B", "build", PLAN_B, shop.id)
+    c = await _ticket(office, ai.id, "C", "build", PLAN_B, None)
+
+    started = await office.scheduler.tick()
+
+    assert len(started) == 3
+    assert office.scheduler.waiting == {}
+    assert {loose, b, c} == {int(s.split(":")[1]) for (_, s) in office.scheduler._busy}
 
 
 def test_a_shared_test_file_holds_no_build() -> None:

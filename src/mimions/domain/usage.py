@@ -7,6 +7,7 @@ from typing import Any
 
 TOKEN_KEYS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
 UNMEASURED = "không đo được"
+ESTIMATED = "(ước tính)"
 
 
 def total_tokens(usage: dict[str, Any] | None) -> int:
@@ -46,8 +47,11 @@ def usage_text(usage: dict[str, Any] | None) -> str:
 
 def cost_text(usage: dict[str, Any] | None, usd: float | None) -> str:
     """The cost of a usage dict: "không đo được" when the provider has no known price (a turn's `cost_unmeasured`, a
-    summary's `unmeasured_runs`) and nothing was charged."""
+    summary's `unmeasured_runs`) and nothing was charged; "(ước tính)" after a CLI's tokens priced by the office
+    (`cost_estimated`, AO-70)."""
     usage = usage or {}
     if not usd and (usage.get("cost_unmeasured") or usage.get("unmeasured_runs")):
         return UNMEASURED
+    if usd and usage.get("cost_estimated"):
+        return f"{format_cost(float(usd))} {ESTIMATED}"
     return format_cost(float(usd or 0))

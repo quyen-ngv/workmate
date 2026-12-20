@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from mimions.domain.errors import OfficeError
 from mimions.domain.stage import default_templates
 from mimions.domain.team import LOCAL_OWNER_ID
+from mimions.domain.usage import usage_text
 from mimions.domain.work import TicketStatus
 
 if TYPE_CHECKING:
@@ -91,8 +92,7 @@ async def cmd_stage(office: Office, args: argparse.Namespace) -> None:
         if last:
             out(f"  đang: {last['title']}")
     for r in await stages.runs((await office.tickets.get(args.key)).id):
-        tokens = sum(int(r.usage.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"))
-        out(f"  - {r.stage:10} #{r.attempt} {r.outcome or 'đang mở':10} {tokens / 1000:.1f}k tok")
+        out(f"  - {r.stage:10} #{r.attempt} {r.outcome or 'đang mở':10} {usage_text(r.usage)}")
 
 
 async def cmd_jira(office: Office, args: argparse.Namespace) -> None:

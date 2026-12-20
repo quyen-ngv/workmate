@@ -1,0 +1,28 @@
+{
+  "tokens": [
+    {"count": 0, "text": "0 tok"},
+    {"count": 850, "text": "850 tok"},
+    {"count": 999, "text": "999 tok"},
+    {"count": 1000, "text": "1.0k tok"},
+    {"count": 12345, "text": "12.3k tok"},
+    {"count": 999999, "text": "1.0M tok"},
+    {"count": 1000000, "text": "1.0M tok"},
+    {"count": 1234567, "text": "1.2M tok"}
+  ],
+  "cost": [
+    {"usd": 0, "text": "$0"},
+    {"usd": 0.004, "text": "<$0.01"},
+    {"usd": 0.009, "text": "<$0.01"},
+    {"usd": 0.01, "text": "$0.01"},
+    {"usd": 0.42, "text": "$0.42"}
+  ],
+  "usage": [
+    {"name": "a turn the runtime did not measure", "usage": {"unmeasured": true}, "text": "không đo được"},
+    {"name": "two turns, neither measured", "usage": {"unmeasured": 2}, "text": "không đo được"},
+    {"name": "one measured turn of 1200 and one not", "usage": {"unmeasured": 1, "input_tokens": 1000, "output_tokens": 200}, "text": "1.2k tok"},
+    {"name": "a summary whose only run was not measured", "usage": {"runs": 1, "unmeasured_runs": 1}, "text": "không đo được"},
+    {"name": "no flag is measured", "usage": {"input_tokens": 0}, "text": "0 tok"},
+    {"name": "empty counts", "usage": {"input_tokens": null, "output_tokens": ""}, "text": "0 tok"},
+    {"name": "no usage at all", "usage": {}, "text": "0 tok"}
+  ]
+}

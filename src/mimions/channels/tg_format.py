@@ -10,6 +10,8 @@ import html
 import re
 from typing import Any
 
+from mimions.domain.usage import cost_text, usage_text
+
 LIMIT = 3500  # raw characters per message; HTML tags add some, Telegram's hard limit is 4096
 
 _FENCE = re.compile(r"```[^\n]*\n(.*?)(?:```|\Z)", re.DOTALL)
@@ -87,15 +89,6 @@ def esc(text: Any) -> str:
 # ---- usage ----------------------------------------------------------------------------------------
 
 
-def tokens(n: Any) -> str:
-    n = int(n or 0)
-    if n >= 1_000_000:
-        return f"{n / 1e6:.1f}M"
-    if n >= 1000:
-        return f"{n / 1e3:.1f}k"
-    return str(n)
-
-
 def duration(secs: Any) -> str:
     if secs is None:
         return ""
@@ -120,8 +113,7 @@ def usage_line(usage: dict[str, Any], stats: dict[str, Any], duration_s: Any, co
         parts.append(f"🔎 {stats['reads']} lần đọc file")
     if duration_s:
         parts.append(f"⏱ {duration(duration_s)}")
-    total = sum(int(usage.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"))
-    parts.append(f"{tokens(total)} tok · ≈${float(cost_usd or 0):.3f}")
+    parts.append(f"{usage_text(usage)} · {cost_text(usage, cost_usd)}")
     return " · ".join(parts)
 
 

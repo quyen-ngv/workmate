@@ -87,7 +87,7 @@ def _windows_store_pem(data_dir: str) -> str | None:
             entries = ssl.enum_certificates(store)  # type: ignore[attr-defined]
         except OSError:
             continue
-        for cert, encoding, _trust in entries:
+        for cert, encoding, _ in entries:
             if encoding == "x509_asn":
                 pems.append(ssl.DER_cert_to_PEM_cert(cert))
     if not pems:

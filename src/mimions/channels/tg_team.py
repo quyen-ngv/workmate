@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from mimions.domain.errors import Conflict, NotFound, OfficeError
 from mimions.domain.team import LOCAL_OWNER_ID
+from mimions.domain.usage import is_unmeasured, total_tokens, usage_text
 
 from . import tg_format as fmt
 
@@ -164,9 +165,8 @@ class TeamCommands:
             if last:
                 lines.append("Đang: " + fmt.esc(last["title"]))
         usage = st["usage"] or {}
-        tokens = sum(int(usage.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"))
-        if tokens:
-            lines.append(f"<i>Giai đoạn này: {tokens / 1000:.1f}k tok</i>")
+        if total_tokens(usage) or is_unmeasured(usage):
+            lines.append(f"<i>Giai đoạn này: {usage_text(usage)}</i>")
         if st["pr_url"]:
             lines.append(f"PR: {fmt.esc(st['pr_url'])}")
         return "\n".join(lines)

@@ -105,6 +105,7 @@ class Office:
         self.org = OrgService(self.db)
         self.wakes = WakeService(self.db)
         self.tickets = TicketService(self.db, self.wakes, self.bus, key_prefix=settings.key_prefix)
+        self.waits = self.tickets.waits  # stretches of time a ticket waits, with the reason (AO-47)
         self.interactions = InteractionService(self.db, self.wakes, self.bus)
         self.approvals = ApprovalRecheck(self)
         self.runs = RunService(self.db, self.bus, self.redact)
@@ -195,6 +196,10 @@ class Office:
             log.warning("recovered %d orphaned run(s)", recovered)
         if withdrawn := await self.interactions.cancel_for_closed_tickets():
             log.info("withdrew %d pending card(s) of closed tickets", withdrawn)
+        await self.waits.end_unheld()  # the scheduler opens them again on its first tick if they still hold (AO-47)
+        for project in await self.projects.list():
+            if project.one_at_a_time is None:  # queued under the old default (on): "Chạy từng ticket một" is off now
+                await self.tickets.release_queue(project.id)
         await self.start_notifier()
         if schedule:
             self._tasks.append(asyncio.create_task(self.scheduler.run_forever(), name="scheduler"))

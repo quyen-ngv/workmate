@@ -11,6 +11,7 @@ import asyncio
 import fnmatch
 import re
 import subprocess
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -204,3 +205,16 @@ async def footprint_lines(office: Office, ticket: Ticket) -> tuple[dict[str, Ran
         refs[path] = None if ranges is None or (path in refs and known is None) else [*(known or []), *ranges]
     root = Path(project.path) if project and project.path else (ws if ws.exists() else None)
     return refs, await asyncio.to_thread(file_lines, root, list(refs))
+
+
+async def worktree_lines(office: Office, ticket: Ticket) -> tuple[dict[str, Ranges], dict[str, int]]:
+    """What a ticket's worktree changed and is not merged yet, by part of file; and the sizes. Not its plan: the
+    plan of a merged ticket still names its files, its worktree no longer differs from main (AO-47)."""
+    project = await office.projects.get(ticket.project_id) if ticket.project_id else None
+    ws = office.settings.workspaces_dir / ticket.key
+    refs = await asyncio.to_thread(changed_lines, ws, project.main_branch if project else "main")
+    root = Path(project.path) if project and project.path else (ws if ws.exists() else None)
+    return refs, await asyncio.to_thread(file_lines, root, list(refs))
+
+
+FootprintReader = Callable[["Office", "Ticket"], Awaitable[tuple[dict[str, Ranges], dict[str, int]]]]

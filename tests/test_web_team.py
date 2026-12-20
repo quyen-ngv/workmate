@@ -488,8 +488,9 @@ def test_ac13_board_backlog_and_start(office_client) -> None:
 def _code_project(office: Office, c: TestClient, tmp_path: Path, name: str = "Leave") -> str:
     from mimions.domain.work import ProjectAccess
 
-    async def make() -> str:
-        return (await office.projects.create(name, path=str(tmp_path / name.lower()), access=ProjectAccess.WORKTREE)).id
+    async def make() -> str:  # "Chạy từng ticket một" is off by default since AO-47: these tests are about it on
+        project = await office.projects.create(name, path=str(tmp_path / name.lower()), access=ProjectAccess.WORKTREE)
+        return (await office.projects.set_one_at_a_time(project.id, True)).id
 
     return c.portal.call(make)
 

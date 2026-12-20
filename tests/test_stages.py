@@ -331,8 +331,10 @@ def git(path: Path, *args: str) -> str:
 
 
 async def code_project(office: Office, tmp_path: Path, name: str = "Leave") -> Project:
-    """A code project on a git worktree (an empty folder becomes a repo with one commit on main)."""
-    return await office.projects.create(name, path=str(tmp_path / name.lower()), access=ProjectAccess.WORKTREE)
+    """A code project on a git worktree (an empty folder becomes a repo with one commit on main) that runs one ticket
+    at a time: off by default since AO-47, chosen here because these tests are about the queue."""
+    project = await office.projects.create(name, path=str(tmp_path / name.lower()), access=ProjectAccess.WORKTREE)
+    return await office.projects.set_one_at_a_time(project.id, True)
 
 
 async def begin(office: Office, project: Project, title: str) -> Ticket:
@@ -547,7 +549,8 @@ async def test_ac9_turn_on_keeps_running_then_queues_after_latest(office: Office
 
 
 async def test_ac10_defaults_by_kind_and_access(office: Office, tmp_path: Path) -> None:
-    cases = [("code", ProjectAccess.WORKTREE, True), ("code", ProjectAccess.DIRECT, True), ("code", ProjectAccess.READ_ONLY, False), ("reference", ProjectAccess.WORKTREE, False)]
+    # AO-47 AC-6: a project that never chose runs its tickets side by side, whatever its kind and access
+    cases = [("code", ProjectAccess.WORKTREE, False), ("code", ProjectAccess.DIRECT, False), ("code", ProjectAccess.READ_ONLY, False), ("reference", ProjectAccess.WORKTREE, False)]
     for kind, access, expected in cases:
         stored = Project(id=f"old-{kind}-{access.value}", name=f"{kind}-{access.value}", kind=kind, access=access).model_dump(exclude={"one_at_a_time", "runs_one_at_a_time"})
         assert "one_at_a_time" not in stored  # a project saved before SI-31

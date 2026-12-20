@@ -107,6 +107,22 @@ class Scheduler:
             return 0
         return 1 if self._throttled else self.max_runs
 
+    def quota_hold(self) -> dict[str, Any] | None:
+        """{until, utilization} while the quota holds new ticket runs: used up to QUOTA_HOLD, rejected, or a warning
+        that drops the cap to 1 (`until` is a Unix time, None when the report gave no reset in the future); else None."""
+        now = time.time()
+        info = self.last_rate_limit or {}
+        resets = info.get("resets_at")
+        if now < self._paused_until:
+            until: float | None = self._paused_until
+        elif now < self._tickets_held_until:
+            until = self._tickets_held_until
+        elif self._throttled:
+            until = float(resets) if resets and float(resets) > now else None
+        else:
+            return None
+        return {"until": until, "utilization": info.get("utilization")}
+
     @property
     def running(self) -> dict[str, str]:
         """actor_id → run_id of one of its ticket runs (or its chat run when it has no ticket run)."""
@@ -155,14 +171,15 @@ class Scheduler:
                 await self._wait(wake, "restart")
                 continue  # stays in the store: it runs after the restart; a chat is still answered (AO-41)
             if kind == "ticket" and time.time() < self._tickets_held_until:
-                await self._wait(wake, "capacity")
+                await self._wait(wake, "quota")
                 continue  # a run started now would be rejected midway; runs in progress and chats go on (AO-49 BR-4)
             if (wake.actor_id, _slot(wake)) in self._busy:
                 continue  # that ticket (or the actor's chat) already has a run: never two on the same work, and no wait
             # One extra slot is reserved for chat so the user always gets an answer.
             limit = self.capacity + (1 if kind == "chat" and self.capacity > 0 else 0)
             if len(self._running) >= limit and not (self.capacity > 0 and len(self._running) < self.capacity + FINISH_SLOTS and await self._finishing(wake)):
-                await self._wait(wake, "capacity")
+                # fewer runs than max_runs: the slot is missing only because the quota lowered the cap
+                await self._wait(wake, "quota" if len(self._running) < self.max_runs else "capacity")
                 continue
             if not await self._eligible(wake):
                 continue

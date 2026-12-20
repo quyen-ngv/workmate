@@ -293,6 +293,7 @@ class MergeService:
             log.exception("recording the merge of %s", root.key)
             raise MergeRecordError(f"Đã merge {branch} vào {main} ({commit}) nhưng chưa ghi được vào ticket: {type(exc).__name__}: {exc}", result) from exc
         office.bus.publish("ticket.document", ticket_id=root.id, key="merge", revision=0)
+        await office.self_improve.after_merge(root, project, result["sha"])
         return result
 
     async def _merge_locked(self, root: Ticket, project: Project, by: str) -> dict[str, Any]:

@@ -1,6 +1,6 @@
 """Stretches of time a ticket waits, with the reason, written where the office decides to hold it (AO-47).
 
-The scheduler writes the reasons tied to a pending wake (queue, overlap, capacity, budget, paused, restart), the
+The scheduler writes the reasons tied to a pending wake (queue, overlap, capacity, quota, budget, paused, restart), the
 ticket service writes `blocker` (a blocked ticket has no wake). A row is written only when the reason or the ticket
 waited for changes, not on every tick. Waits for a person are not written: they are the cards in `interactions`.
 """
@@ -10,7 +10,7 @@ from __future__ import annotations
 from mimions.domain.ids import utcnow
 from mimions.store import Database, Tx
 
-REASONS = ("queue", "overlap", "blocker", "capacity", "budget", "paused", "restart", "human")
+REASONS = ("queue", "overlap", "blocker", "capacity", "quota", "budget", "paused", "restart", "human")
 HELD_BY_TICKETS = "blocker"  # the one reason the scheduler does not write; it survives a restart of the office
 
 
@@ -31,6 +31,11 @@ class WaitService:
         else:
             await self._start(tx, ticket_id, reason, cause_key)
         self._open[ticket_id] = (reason, cause_key)
+
+    def reason(self, ticket_id: int) -> str | None:
+        """The reason of the ticket's open wait written by the scheduler since the office started, or None."""
+        found = self._open.get(ticket_id)
+        return found[0] if found else None
 
     async def end(self, ticket_id: int, tx: Tx | None = None) -> None:
         """The ticket waits no more: its open wait ends now."""

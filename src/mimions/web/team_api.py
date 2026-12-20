@@ -299,6 +299,7 @@ def register(app: FastAPI, office: Office) -> None:
             "backlog_count": backlog_count,
             "backlog": backlog,
             "projects": [{"id": p.id, "name": p.name} for p in await office.projects.list()],  # choices on proposal cards
+            "quota_hold": office.scheduler.quota_hold(),  # the page's band while new ticket runs wait for the quota (AO-79)
         }
 
     # ---- stages ----------------------------------------------------------------------------------------------

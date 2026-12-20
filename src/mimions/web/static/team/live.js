@@ -86,6 +86,16 @@ export function restartView(status) {
   return { line: { text: `Chờ ${status.waiting} lượt xong để khởi động lại`, buttons }, button };
 }
 
+// The page's band while the office holds new ticket runs for the AI quota (AO-79), from /api/board quota_hold
+// ({until: Unix seconds or null, utilization: 0–1 or null}); null when nothing is held. The time is the browser's.
+export function quotaText(hold) {
+  if (!hold) return null;
+  const used = hold.utilization == null ? "" : ` (đã dùng ${Math.round(Number(hold.utilization) * 100)}%)`;
+  const until = hold.until == null ? null : new Date(Number(hold.until) * 1000);
+  const again = until ? ` · chạy lại ~${String(until.getHours()).padStart(2, "0")}:${String(until.getMinutes()).padStart(2, "0")}` : "";
+  return `Office đang giữ ticket mới vì hạn mức AI${used}${again}`;
+}
+
 // The text of a timeline line: the AI's reasoning folds to one short line, a click opens it whole (AO-16 AC-13).
 export function lineText(a) {
   return a.kind === "thinking" ? "Suy nghĩ" : a.title;

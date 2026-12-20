@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { addUsage, lineText, nextWaiting, nowText, waitView, waitingOf } from "../../src/mimions/web/static/team/live.js";
+import { addUsage, lineText, nextWaiting, nowText, quotaText, waitView, waitingOf } from "../../src/mimions/web/static/team/live.js";
 
 const START = "2026-12-19T09:00:00Z";
 const at = (seconds) => Date.parse(START) + seconds * 1000;
@@ -90,4 +90,17 @@ test("AC-13 a thinking line folds to 'Suy nghĩ'", () => {
 
 test("AC-13 other lines keep their title", () => {
   assert.equal(lineText({ kind: "search", title: "Tìm `x`" }), "Tìm `x`");
+});
+
+test("AO-79 AC-3 the quota band says the share used and the local time it runs again", () => {
+  const until = new Date(2026, 11, 20, 8, 10).getTime() / 1000;  // 08:10 in the browser's time
+  assert.equal(quotaText({ until, utilization: 0.94 }), "Office đang giữ ticket mới vì hạn mức AI (đã dùng 94%) · chạy lại ~08:10");
+});
+
+test("AO-79 AC-3 a hold without a known reset leaves out the time", () => {
+  assert.equal(quotaText({ until: null, utilization: 0.94 }), "Office đang giữ ticket mới vì hạn mức AI (đã dùng 94%)");
+});
+
+test("AO-79 AC-3 nothing held shows no band", () => {
+  assert.equal(quotaText(null), null);
 });

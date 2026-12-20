@@ -206,7 +206,7 @@ class Preflight:
             command, *args = profile.sign_in_check
             path = self._cli(profile) if command == profile.executable else shutil.which(command)
             return [path, *args] if path else None
-        if os.environ.get("ANTHROPIC_API_KEY"):
-            return None  # signed in with a key: `loggedIn` says nothing about it
+        if os.environ.get("ANTHROPIC_API_KEY") or self.office.claude_login.api_key() is not None:
+            return None  # signed in with a key (the machine's or the office's): `loggedIn` says nothing about it
         path = claude_cli(settings.claude_cli_path)
         return [path, "auth", "status"] if path else None

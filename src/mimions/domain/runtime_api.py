@@ -17,6 +17,8 @@ DEFAULT_API_URLS = {"Claude": "https://api.anthropic.com", **{p.name: p.api for 
 SIGN_IN = {"claude": "claude rồi gõ /login", **{p.prefix: p.sign_in for p in PROFILES.values()}}
 # Claude signed in with the office's own token (AO-98): a new token, never the machine owner's `/login`
 TOKEN_SIGN_IN = "tạo token mới bằng `claude setup-token` rồi nhập ở Cài đặt › Kết nối › Claude"
+# Claude signed in with the office's own Anthropic API key (AO-101)
+KEY_SIGN_IN = "tạo API key mới ở console.anthropic.com rồi nhập ở Cài đặt › Kết nối › Claude"
 
 
 def sign_in_hint(runtime: str) -> str:

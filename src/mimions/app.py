@@ -111,6 +111,7 @@ class Office:
         self._log_filter = RedactFilter(self.redact)
         self.claude_login = ClaudeLogin(settings.data_dir, self.redact)  # the office's own Claude sign-in (AO-98)
         self.claude_login.token()  # registered with the redactor before any log line could hold it
+        self.claude_login.api_key()
         self.audit = AuditLog(self.db, self.redact)
         self.policy = PolicyEngine(
             protected_dirs=[

@@ -764,6 +764,10 @@ class ClaudeTokenBody(BaseModel):
     token: str
 
 
+class ClaudeApiKeyBody(BaseModel):
+    api_key: str
+
+
 class PermissionsBody(BaseModel):
     mode: str | None = None
     allow_rules: list[str] | None = None
@@ -994,6 +998,7 @@ def register_setup(app: FastAPI, office: Office) -> None:
                 },
                 # only whether a token is saved: its value never leaves <data>/secrets (AO-98 R-1)
                 "claude_token": {"configured": office.claude_login.token() is not None},
+                "claude_api_key": {"configured": office.claude_login.api_key() is not None},  # AO-101 R-4: same as the token
             },
             "integrations": integrations,
         }
@@ -1102,6 +1107,20 @@ def register_setup(app: FastAPI, office: Office) -> None:
     async def setup_claude_token_off() -> dict[str, Any]:
         """Back to the machine owner's own Claude sign-in from the next run."""
         office.claude_login.clear()
+        return {"ok": True, "configured": False}
+
+    @app.post("/api/setup/claude-api-key")
+    async def setup_claude_api_key(body: ClaudeApiKeyBody) -> dict[str, Any]:
+        """The office signs the Claude CLI in with this Anthropic API key from the next run; it wins over a token (AO-101)."""
+        if not body.api_key.strip():
+            raise HTTPException(422, "Dán API key Anthropic (sk-ant-api…)")
+        office.claude_login.save_api_key(body.api_key)
+        return {"ok": True, "configured": True}
+
+    @app.post("/api/setup/claude-api-key/off")
+    async def setup_claude_api_key_off() -> dict[str, Any]:
+        """Back to the token, or the machine owner's own Claude sign-in, from the next run."""
+        office.claude_login.clear_api_key()
         return {"ok": True, "configured": False}
 
     @app.get("/api/model-catalog")

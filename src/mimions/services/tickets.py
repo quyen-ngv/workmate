@@ -324,7 +324,12 @@ class TicketService:
 
     async def _on_close(self, tx: Tx, ticket_id: int, to: TicketStatus) -> list[str]:
         """A ticket that becomes done or cancelled: its dependents are unblocked; a held comment wake and an open
-        gate card or question would outlive it (SI-29). The ids of the cancelled cards."""
+        gate card or question would outlive it (SI-29). The ids of the cancelled cards. A ticket put back in the
+        backlog only loses its pending wakes: none may run it until a person takes it out again (AO-99)."""
+        if to == S.BACKLOG:
+            await self.waits.end(ticket_id, tx)
+            await self.wakes.drop_for_ticket(ticket_id, "ticket backlog", tx)
+            return []
         if to not in (S.DONE, S.CANCELLED):
             return []
         await self.waits.end(ticket_id, tx)

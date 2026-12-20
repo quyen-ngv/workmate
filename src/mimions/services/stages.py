@@ -1271,6 +1271,9 @@ class StageService:
             "ticket:force_status", to.value, ticket_id=ticket.id, target=ticket.key,
             detail={"by": by, "by_name": name, "from": ticket.status.value, "to": to.value, "reason": reason},
         )  # fmt: skip
+        if ticket.status == S.BACKLOG and to in (S.TODO, S.IN_PROGRESS) and updated.assignee_actor_id:
+            # its wakes were dropped when it went to the backlog: taking it out must wake the AI again (AO-99)
+            await office.wakes.enqueue(updated.assignee_actor_id, WakeSource.MANUAL, ticket_id=ticket.id, payload={"resumed_by": name})
         if to in (S.DONE, S.CANCELLED) and ticket.status != to:
             from mimions.engine.workspace import cleanup_ticket
 

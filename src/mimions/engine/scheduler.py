@@ -28,6 +28,7 @@ FINISH_STAGES = ("pr", "close")
 FINISH_SLOTS = 2  # runs of finishing stages allowed beyond max_concurrent_runs
 log = logging.getLogger(__name__)
 CLOSED = {TicketStatus.DONE, TicketStatus.CANCELLED}
+NOT_RUN = {*CLOSED, TicketStatus.BACKLOG}  # a wake never runs these: closed, or put aside by a person (AO-99)
 FOOTPRINT_TTL_S = 30.0
 QUOTA_HOLD = 0.95  # share of the quota used from which no new ticket run starts until the reset (AO-49 BR-4)
 # A seven-day warning comes early and lasts until the reset (AO-82): the cap stays whole below the first share, halves
@@ -278,7 +279,7 @@ class Scheduler:
                 return False
             return True
         ticket = await office.tickets.get(wake.ticket_id)
-        if ticket.status in CLOSED or ticket.assignee_actor_id != wake.actor_id:
+        if ticket.status in NOT_RUN or ticket.assignee_actor_id != wake.actor_id:
             await office.wakes.drop(wake.id, f"ticket is {ticket.status.value} / reassigned")
             await office.waits.end(ticket.id)  # nothing is left to wait for: the new assignee's wake opens its own
             return False

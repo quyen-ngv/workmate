@@ -14,6 +14,7 @@ import asyncio
 import logging
 import re
 import shutil
+import unicodedata
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -39,7 +40,10 @@ class SkillError(OfficeError):
 
 
 def slug(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:48]
+    # Vietnamese marks are dropped first ("xử lý" → "xu-ly", not "x-l"); đ has no decomposition, so it is mapped by hand
+    plain = unicodedata.normalize("NFKD", text.lower().replace("đ", "d"))
+    plain = "".join(char for char in plain if not unicodedata.combining(char))
+    return re.sub(r"[^a-z0-9]+", "-", plain).strip("-")[:48]
 
 
 ARCHIVE = ".archive"  # <root>/.archive/actors/<AI>/<skill>: never scanned by list()

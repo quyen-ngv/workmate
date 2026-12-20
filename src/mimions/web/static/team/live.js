@@ -108,6 +108,17 @@ export function restartHoldText(hold) {
   return `Office khởi động lại sau merge ${hold.ticket}: ${left}`;
 }
 
+// The label of a ticket under "Đang hẹn" (AO-92), from its due_at ("2027-01-03", or an ISO time: its date part).
+export function dueText(dueAt) {
+  const [, month, day] = String(dueAt).slice(0, 10).split("-");
+  return `hẹn ${day}/${month}`;
+}
+
+// The sidebar's "Đang chạy n/m" (AO-92), from /api/board slots: ticket runs holding a slot / the scheduler's cap now.
+export function slotsText(slots) {
+  return `Đang chạy ${Number(slots?.running || 0)}/${Number(slots?.capacity || 0)}`;
+}
+
 // The text of a timeline line: the AI's reasoning folds to one short line, a click opens it whole (AO-16 AC-13).
 export function lineText(a) {
   return a.kind === "thinking" ? "Suy nghĩ" : a.title;

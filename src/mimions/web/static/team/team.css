@@ -100,6 +100,8 @@ code, pre { font-family: var(--mono); font-size: var(--fs-sm); }
 .side-scroll { flex: 1; overflow-y: auto; padding: var(--gap-2) 0; }
 .restart-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-1); padding: var(--gap-2) var(--gap-4); border-bottom: 1px solid var(--line); font-size: var(--fs-xs); }
 .quota-line { display: flex; align-items: center; gap: var(--gap-1); padding: var(--gap-2) var(--gap-4); border-bottom: 1px solid var(--line); font-size: var(--fs-xs); background: var(--warn-bg); color: var(--warn); }
+.slots-line { display: flex; align-items: center; gap: var(--gap-1); width: 100%; padding: var(--gap-2) var(--gap-4); border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--muted); font-size: var(--fs-xs); text-align: left; cursor: pointer; }
+.slots-line:hover { color: inherit; }
 .side-search { padding: 0 var(--gap-3) var(--gap-1); }
 .side-search input { width: 100%; padding: var(--gap-1) var(--gap-2); font-size: var(--fs-sm); }
 .side-title { display: flex; justify-content: space-between; align-items: center; padding: var(--gap-3) var(--gap-4) var(--gap-1); color: var(--faint); font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: 0.06em; }

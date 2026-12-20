@@ -290,7 +290,8 @@ class PolicyEngine:
         for pattern in HARD_DENY_COMMANDS:
             if pattern.search(cmd):
                 return Verdict(Decision.DENY, Risk.DESTRUCTIVE, "command matches a hard safety rule")
-        normalized = cmd.replace("\\", "/").lower()
+        # `C:\\Users\\…` (escaped in a Python string) and `C://Users//…` open the same file: collapse repeated slashes
+        normalized = re.sub(r"/+", "/", cmd.replace("\\", "/")).lower()
         if any(form in normalized for form in self._protected_spellings):
             return Verdict(Decision.DENY, Risk.DESTRUCTIVE, "command touches a protected location")
         if GIT_PUSH.search(cmd):

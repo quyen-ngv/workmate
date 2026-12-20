@@ -79,6 +79,15 @@ def test_ac1_shell_naming_protected_db_with_forward_slashes_is_denied(engine, ws
     assert (verdict.decision, verdict.reason) == (Decision.DENY, "command touches a protected location")
 
 
+def test_ac1_shell_naming_protected_db_with_doubled_separators_is_denied(engine, ws, tmp_path):
+    db = str((tmp_path / "appdata" / "office.db").resolve()).replace("\\", "\\\\").replace("/", "//")
+    command = f"py -c \"import sqlite3; sqlite3.connect('{db}')\""
+
+    verdict = engine.decide("Bash", {"command": command}, allow_all(ws))
+
+    assert (verdict.decision, verdict.reason) == (Decision.DENY, "command touches a protected location")
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Git Bash drive paths exist only on Windows")
 def test_ac1_shell_naming_protected_db_as_git_bash_path_is_denied(engine, ws, tmp_path):
     db = (tmp_path / "appdata" / "office.db").resolve()

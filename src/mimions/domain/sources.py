@@ -26,6 +26,7 @@ STATUS_LABEL = {
     "error": "không đọc được (lỗi)",
     "external": "không đọc (URL ngoài)",
     "out_of_scope": "ngoài phạm vi",
+    "missing": "không có trong repo",
 }
 
 

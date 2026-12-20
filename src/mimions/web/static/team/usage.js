@@ -2,6 +2,7 @@
 // tests/fixtures/usage_format.json.
 
 export const UNMEASURED = "không đo được";
+export const ESTIMATED = "(ước tính)";
 const TOKEN_KEYS = ["input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"];
 
 export function totalTokens(usage) {
@@ -31,5 +32,7 @@ export function usageText(usage) {
 
 export function costText(usage, usd) {
   if (!usd && (usage?.cost_unmeasured || usage?.unmeasured_runs)) return UNMEASURED;
+  // a CLI's tokens priced by the office, not a cost it reported (AO-70)
+  if (usd && usage?.cost_estimated) return `${formatCost(Number(usd))} ${ESTIMATED}`;
   return formatCost(Number(usd) || 0);
 }

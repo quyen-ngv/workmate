@@ -36,6 +36,7 @@ log = logging.getLogger(__name__)
 
 OFFICE_PREFIX = f"mcp__{SERVER_NAME}__"
 MCP_SKIPPED = "MCP server ngoài chưa dùng được với runtime này"
+STOPPED_CALL = "The run was stopped before this call finished; it was not run again. Decide again whether it is still needed."
 # the office's effort levels → `reasoning_effort`, sent only to a model declared with reasoning
 REASONING_EFFORT = {"low": "low", "medium": "medium", "high": "high", "xhigh": "high", "max": "high"}
 # words engine/failures.py classifies an error by: a refused key waits for a sign-in, a 5xx or a broken road for the network
@@ -60,14 +61,17 @@ class OpenAICompatRuntime:
         task = asyncio.create_task(turn.run(self.resolve))
         self._turns[spec.run_id] = (turn, task)
         try:
-            return await task
+            result = await task
         except asyncio.CancelledError:
             current = asyncio.current_task()
             if not turn.stopped or (current is not None and current.cancelling()):
                 raise  # the caller itself was cancelled
-            return turn.result(TurnStatus.CANCELLED)
+            result = turn.result(TurnStatus.CANCELLED)
         finally:
             self._turns.pop(spec.run_id, None)
+        if result.status != TurnStatus.DEFERRED:
+            await turn.close_open_calls()  # only a deferred call waits for the next turn of the session
+        return result
 
     async def cancel(self, run_id: str) -> None:
         """Stop the turn now: the request waiting for the model and a running command end, nothing runs after."""
@@ -227,6 +231,14 @@ class _Turn:
             self.office.deferred = None
             return DeferredTool(tool_use_id=call_id, name=name, input=args)
         return await self._answer(call_id, str(reply["text"]), error=bool(reply["isError"]))
+
+    async def close_open_calls(self) -> None:
+        """Answer the calls a stopped or failed turn left without a result, so a resumed session never runs them by
+        itself (a command a person stopped stays stopped) and the provider gets a result for every call."""
+        if self.session_id is None:
+            return
+        for call in open_calls(self.messages):
+            await self._add({"role": "tool", "tool_call_id": call["id"], "content": STOPPED_CALL})
 
     async def _answer(self, call_id: str, text: str, *, error: bool) -> None:
         await self.sink("tool_result", {"id": call_id, "error": error, "text": text[:SHOWN_RESULT_CHARS]})

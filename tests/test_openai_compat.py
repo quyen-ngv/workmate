@@ -18,7 +18,7 @@ import pytest
 from mimions.adapters.openai_compatible import ModelInfo, OpenAICompatible, ProviderConfig
 from mimions.domain.run import TurnResult, TurnStatus, Usage
 from mimions.runtimes.base import GateDecision, GateResult, TurnSpec
-from mimions.runtimes.openai_compat import MCP_SKIPPED, OpenAICompatRuntime
+from mimions.runtimes.openai_compat import MCP_SKIPPED, STOPPED_CALL, OpenAICompatRuntime
 from mimions.runtimes.session_store import DbSessionStore
 from mimions.services.providers import Provider, cost
 from mimions.tools.registry import BoundTool, ToolDef, schema
@@ -261,6 +261,24 @@ async def test_ac11_cancel_while_bash_runs_stops_it_and_calls_no_more_tools(db, 
     result: TurnResult = await asyncio.wait_for(task, 10)
 
     assert (result.status, len(fake.requests)) == (TurnStatus.CANCELLED, 1)
+
+
+async def test_ac11_command_cut_by_cancel_is_not_run_again_on_resume(db, tmp_path) -> None:
+    command = f'"{sys.executable}" -c "import time; time.sleep(60)"'
+    fake = FakeProvider([tool_call("Bash", {"command": command}), answer()])
+    events, gate = Events(), Gate()
+    turns = runtime(db, provider(fake))
+    task = asyncio.create_task(turns.run_turn(spec(tmp_path / "ws"), gate, events))
+    for _ in range(200):
+        if any(kind == "tool_use" for kind, _ in events.items):
+            break
+        await asyncio.sleep(0.05)
+    await turns.cancel("run-ao69")
+    cancelled = await asyncio.wait_for(task, 10)
+
+    await turns.run_turn(spec(tmp_path / "ws", prompt="Làm tiếp.", resume_session_id=cancelled.session_id), gate, Events())
+
+    assert ([tool for tool, _ in gate.seen], tool_messages(fake.bodies()[1])) == (["Bash"], [STOPPED_CALL])
 
 
 # ---- AC-12: what the gate refuses does not run, and the model is told why -----------------------------------------

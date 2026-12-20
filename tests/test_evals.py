@@ -17,7 +17,7 @@ from mimions.domain.evalcase import EvalCaseError, EvalResult, format_table, loa
 from mimions.domain.run import TurnResult, TurnStatus, Usage
 from mimions.domain.stage import StageDef, StageTemplate
 from mimions.domain.work import Interaction, InteractionKind
-from mimions.services.evals import EvalConfig, EvalRunner, people_answer
+from mimions.evals import EvalConfig, EvalRunner, people_answer
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import IDENT, build_repo, git

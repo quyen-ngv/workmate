@@ -120,11 +120,15 @@ def hint(kind: str | None, runtime: str, retries: int, error: str | None = None)
             return f"{tried}dòng lệnh khởi động {runtime} quá dài (WinError 206), không phải thiếu {runtime}; cần Dev xem"
         return f"{tried}kiểm tra {runtime} trên máy (cài đặt, đăng nhập) rồi bấm Thử lại"
     if kind == FailureKind.AUTH:
-        command = SIGN_IN.get(runtime.lower().split(":")[0], f"lệnh đăng nhập của {runtime}")
-        return f"{runtime} trên máy chạy office chưa đăng nhập hoặc phiên đăng nhập đã hết hạn. Mở terminal trên máy đó, chạy `{command}`, rồi bấm Thử lại"
+        return f"{runtime} trên máy chạy office chưa đăng nhập hoặc phiên đăng nhập đã hết hạn. Mở terminal trên máy đó, chạy `{sign_in_command(runtime)}`, rồi bấm Thử lại"
     if kind == FailureKind.COMMAND_TIMEOUT:
         return "cần bạn xem: lệnh của AI chạy quá giới hạn; tăng command_timeout_s trong profile hoặc nhắn AI chạy hẹp hơn"
     return "cần bạn xem tiến độ rồi nhắn hướng đi tiếp hoặc bấm Thử lại"
+
+
+def sign_in_command(runtime: str) -> str:
+    """What a person types on the office machine to sign the runtime in."""
+    return SIGN_IN.get(runtime.lower().split(":")[0], f"lệnh đăng nhập của {runtime}")
 
 
 def run_error(kind: str | None, runtime: str, retries: int, error: str | None) -> str:

@@ -785,6 +785,10 @@ class StageService:
             return f"check của bước PR không qua: {failed}"
         return None
 
+    async def send_back(self, ref: int | str, *, reason: str, by: str) -> None:
+        """Give the ticket's current stage back to its AI with `reason` (a merge the merge gate refused, AO-50)."""
+        await self._redo(await self.office.tickets.get(ref), reason=reason, by=by)
+
     async def _redo(self, ticket: Ticket, *, reason: str, by: str, comments: list[dict[str, Any]] | None = None) -> None:
         """`comments`: the approvers' open remarks on single items, for the prompt of the redo."""
         office = self.office
@@ -1206,6 +1210,7 @@ class StageService:
         ticket = await office.tickets.get(ref)
         await office.db.execute("UPDATE tickets SET paused = 1, updated_at = ? WHERE id = ?", (utcnow(), ticket.id))
         await office.wakes.drop_network(ticket.id, "paused")  # resume runs it at once, not after the next probe
+        await office.wakes.drop_sign_in(ticket.id, "paused")
         for run in await office.runs.for_ticket(ticket.id, limit=5):
             if run.status.value == "running":
                 await office.scheduler.stop_run(run.id)
@@ -1254,6 +1259,9 @@ class StageService:
         await office.db.execute("UPDATE tickets SET paused = 0 WHERE id = ?", (ticket.id,))
         await self._set_status(ticket.id, S.TODO, run_id=None, comment=f"🔁 Làm lại giai đoạn {stage_title(ticket.stage)} ({await self.office.teams.name_of(by)})")
         await office.wakes.drop_network(ticket.id, "retried by a person")  # a held wake would hold the new one too
+        await office.wakes.drop_sign_in(ticket.id, "retried by a person")
+        if office.preflight is not None:
+            office.preflight.forget()
         if ticket.assignee_actor_id:
             await office.wakes.enqueue(ticket.assignee_actor_id, WakeSource.MANUAL, ticket_id=ticket.id, payload={"retry": True})
         office.scheduler.kick()

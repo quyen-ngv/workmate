@@ -1203,22 +1203,13 @@ function learnedCard(item) {
   const rows = items.map((it) => `<div class="proposal ${draft[it.n] ? "" : "off"}" data-n="${esc(it.n)}">
       <div class="proposal-head"><b>${esc(it.n)}.</b> <span class="chip">${esc(LEARNED_TYPES[it.type] || it.type)}</span> <b>${esc(it.title)}</b></div>
       <div class="why">${esc(it.text)}</div>
-      <div class="opts" role="radiogroup" aria-label="Mục ${esc(it.n)}">
-        <label><input type="radio" name="learn-${esc(item.id)}-${esc(it.n)}" data-learn="keep" ${draft[it.n] ? "checked" : ""}> xác nhận</label>
-        <label><input type="radio" name="learn-${esc(item.id)}-${esc(it.n)}" data-learn="drop" ${draft[it.n] ? "" : "checked"}> bỏ</label>
+      <div class="opts" role="group" aria-label="Mục ${esc(it.n)}">
+        <button class="btn small ${draft[it.n] ? "good" : ""}" data-learn="keep" aria-pressed="${draft[it.n]}">xác nhận</button>
+        <button class="btn small ${draft[it.n] ? "" : "bad"}" data-learn="drop" aria-pressed="${!draft[it.n]}">bỏ</button>
       </div></div>`).join("");
   return `<div class="card proposals" data-card="${esc(item.id)}" data-learned>
     <div class="who">${icon("light-bulb")} AI đề xuất ghi nhớ ${items.length} mục từ ${esc(p.ticket)} — chưa vào prompt tới khi được xác nhận</div>${rows}
     <div class="opts"><button class="btn good" data-learn-save>Lưu: giữ ${kept}, bỏ ${items.length - kept}</button></div></div>`;
-}
-
-function learnedInput(e) {
-  const el = e.target;
-  const box = el.closest?.("[data-learned]");
-  if (!box || !el.dataset.learn) return;
-  learnedDraft({ id: box.dataset.card })[el.closest("[data-n]").dataset.n] = el.dataset.learn === "keep";
-  const key = el.closest("[data-pane]")?.dataset.pane;
-  if (key) renderPane(key);
 }
 
 // The cards a pane shows (AO-38): those it showed keep their places, an answered one stays, new ones go last.
@@ -2704,6 +2695,10 @@ document.addEventListener("click", (e) => {
         for (const e of r.response?.errors || []) toast(e, true);
       });
     }
+    if (ds.learn) {
+      state.drafts[id][t.closest("[data-n]").dataset.n] = ds.learn === "keep";
+      return renderPane(key);
+    }
     if (ds.learnSave !== undefined) {
       const items = Object.entries(state.drafts[id] || {}).map(([n, keep]) => ({ n: Number(n), keep }));
       return answerCard(key, id, { approved: true, items }, label).then((r) => {
@@ -2809,7 +2804,6 @@ document.addEventListener("toggle", (e) => {
 
 document.addEventListener("change", (e) => {
   proposalInput(e);
-  learnedInput(e);
   draftInput(e);
   if (e.target.dataset?.testCheck) act(async () => {
     await api("/api/setup/tests", { method: "POST", body: { [e.target.dataset.testCheck]: e.target.checked } });

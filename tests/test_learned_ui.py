@@ -29,6 +29,7 @@ class MetricsOffice(FakeOffice):
     async def handle(self, route: Route) -> None:
         if route.request.url[len(BASE):].startswith("/api/metrics"):
             await route.fulfill(json={"tickets": 3, "closed": 3, "done": 3, "cancelled": 0, "open": 0, "merged": 3, "per_ticket": {},
+                                      "reopened": 0, "gates_answered": 3, "gates_rejected": 0, "waived": 0, "forced": 0,
                                       "stages": [], "checks": [], "waits": {"reasons": [], "tickets": []}, "tracking": TRACKING})  # fmt: skip
             return
         await super().handle(route)
@@ -41,8 +42,8 @@ async def test_ac8_the_liet_ke_moi_muc_moi_muc_co_xac_nhan_va_bo(browser):
     rows = card(page, "l1").locator("[data-n]")
 
     await expect(rows).to_have_count(3)
-    await expect(card(page, "l1").get_by_role("radio", name="xác nhận")).to_have_count(3)
-    await expect(card(page, "l1").get_by_role("radio", name="bỏ")).to_have_count(3)
+    await expect(card(page, "l1").get_by_role("button", name="xác nhận", pressed=True)).to_have_count(3)
+    await expect(card(page, "l1").get_by_role("button", name="bỏ", exact=True)).to_have_count(3)
 
 
 async def test_ac8_the_hien_trong_can_toi(browser):
@@ -58,11 +59,22 @@ async def test_ac8_bo_muc_2_roi_luu_gui_lua_chon_tung_muc(browser):
     office = FakeOffice([learned("l1")], board=[{**row(KEY, "done"), "needs_viewer": True}])
     page = await open_page(browser, office)
 
-    await card(page, "l1").locator('[data-n="2"]').get_by_role("radio", name="bỏ").check()
+    await card(page, "l1").locator('[data-n="2"]').get_by_role("button", name="bỏ", exact=True).click()
     await card(page, "l1").get_by_role("button", name="Lưu: giữ 2, bỏ 1").click()
 
     await expect(card(page, "l1").locator(".card-done")).to_have_count(1)
     assert office.answers == [("l1", {"approved": True, "items": [{"n": 1, "keep": True}, {"n": 2, "keep": False}, {"n": 3, "keep": True}]})]
+
+
+async def test_ac8_chon_bo_trong_can_toi_giu_lua_chon_o_the_cua_ticket(browser):
+    office = FakeOffice([learned("l1")], board=[{**row(KEY, "done"), "needs_viewer": True}])
+    page = await open_page(browser, office)
+    await page.locator('button[data-page="inbox"]').click()
+
+    await page.locator('#overlay [data-card="l1"] [data-n="2"]').get_by_role("button", name="bỏ", exact=True).click()
+
+    pane = page.locator(f'.pane[data-pane="{KEY}"] [data-card="l1"] [data-n="2"]')
+    await expect(pane.get_by_role("button", name="bỏ", exact=True)).to_have_attribute("aria-pressed", "true")
 
 
 async def test_ac15_trang_so_do_hien_chi_so_theo_doi(browser):

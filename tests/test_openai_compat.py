@@ -25,7 +25,7 @@ from mimions.tools.registry import BoundTool, ToolDef, schema
 
 CLOUD = "https://openrouter.example/api/v1"
 LOCAL = "http://localhost:11434/v1"
-API_KEY = "sk-test-AO69"
+TEST_KEY = "sk-test-AO69"
 
 
 def tool_call(name: str, args: dict[str, Any], call_id: str = "call_1") -> dict[str, Any]:
@@ -85,7 +85,7 @@ class Chosen:
     fake: Any
     base_url: str = CLOUD
     info: ModelInfo = field(default_factory=ModelInfo)
-    api_key: str = API_KEY
+    api_key: str = TEST_KEY
 
 
 def provider(fake: Any, **changes: Any) -> Chosen:
@@ -189,7 +189,7 @@ async def test_ac2_provider_with_key_sends_it_as_bearer_header(db, tmp_path) -> 
 
     await runtime(db, provider(fake)).run_turn(spec(tmp_path / "ws"), Gate(), Events())
 
-    assert fake.requests[0].headers["authorization"] == f"Bearer {API_KEY}"
+    assert fake.requests[0].headers["authorization"] == f"Bearer {TEST_KEY}"
 
 
 @pytest.mark.parametrize(

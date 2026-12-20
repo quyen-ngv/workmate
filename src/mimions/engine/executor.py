@@ -343,19 +343,6 @@ class Executor:
         except ValueError as exc:
             raise OfficeError(str(exc)) from exc
 
-    def _runtime_suffix(self, model: str) -> str:
-        """Sessions of each runtime live apart (Kiro, each model provider): one is never resumed on another."""
-        if self.office.providers.is_provider(model):
-            return f":{self.office.providers.runtime_name(model)}"
-        return ":kiro" if is_kiro(model) else ""
-
-    async def _check_tools(self, model: str) -> None:
-        """A provider's model declared without tool calling cannot work: the run fails before any request (AO-69 Q5)."""
-        try:
-            await self.office.providers.check_tools(model)
-        except ValueError as exc:
-            raise OfficeError(str(exc)) from exc
-
     async def _offered(self, tools: list[ToolDef], ticket: Ticket | None) -> list[ToolDef]:
         """The tools a run gets: one that needs an outside system (`ToolDef.needs`) is left out unless every capability
         it needs is there for the ticket, through a connection of its scope (project → team → office). Fewer tokens, and no call that could only fail."""

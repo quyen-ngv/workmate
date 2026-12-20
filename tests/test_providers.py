@@ -29,7 +29,7 @@ from .seed import install_positions, seed_db
 
 CLOUD = "https://openrouter.example/api/v1"
 LOCAL = "http://localhost:11434/v1"
-API_KEY = "sk-test-AO69"
+TEST_KEY = "sk-test-AO69"
 MODEL = "deepseek/deepseek-chat"
 PRICED = {MODEL: {"input_price": 3.0, "output_price": 15.0}}
 OFFICE_MODEL = "claude-sonnet-5-5"
@@ -115,7 +115,7 @@ async def client(office) -> AsyncIterator[httpx.AsyncClient]:
         yield c
 
 
-async def connect(office: Office, connection_id: str = "openrouter", *, base_url: str = CLOUD, models: dict | None = None, api_key: str = API_KEY) -> None:
+async def connect(office: Office, connection_id: str = "openrouter", *, base_url: str = CLOUD, models: dict | None = None, api_key: str = TEST_KEY) -> None:
     config = {"base_url": base_url, "models": PRICED if models is None else models}
     await office.connections.save(ConnectionSpec(id=connection_id, use="openai_compatible", config=config), secret={"api_key": api_key} if api_key else None)
 
@@ -185,17 +185,29 @@ async def test_ac2_local_provider_run_costs_zero_and_sends_no_key(office: Office
     assert (run.cost_usd, run.usage.cost_unmeasured, "authorization" in api.chats()[0].headers) == (0.0, False, False)
 
 
+# ---- AC-3: Claude and Kiro run as before, also with a provider connected ------------------------------------------
+
+
+@pytest.mark.parametrize(("model", "runtime"), [(OFFICE_MODEL, "claude"), ("kiro:claude-sonnet-4.5", "kiro")])
+async def test_ac3_claude_or_kiro_ticket_runs_on_its_runtime_with_provider_connected(office: Office, api: FakeApi, model: str, runtime: str) -> None:
+    await connect(office)
+
+    await run_ticket(office, model)
+
+    assert ([s.model for s in getattr(office.runtime, runtime).specs], api.chats()) == ([model], [])
+
+
 # ---- AC-4 and CD-1: the API key lives in the secret file and in the request header only ------------------------------
 
 
 async def test_ac4_saved_key_is_in_secret_file_and_not_in_connections_api(office: Office, client: httpx.AsyncClient) -> None:
-    body = {"id": "openrouter", "use": "openai_compatible", "scope": "office", "config": {"base_url": CLOUD, "models": PRICED}, "secret": {"api_key": API_KEY}}
+    body = {"id": "openrouter", "use": "openai_compatible", "scope": "office", "config": {"base_url": CLOUD, "models": PRICED}, "secret": {"api_key": TEST_KEY}}
 
     saved = await client.post("/api/connections", json=body)
     listed = await client.get("/api/connections")
 
     secret_file = office.settings.data_dir / "secrets" / "openrouter.json"
-    assert (json.loads(secret_file.read_text(encoding="utf-8")), API_KEY in saved.text, API_KEY in listed.text) == ({"api_key": API_KEY}, False, False)
+    assert (json.loads(secret_file.read_text(encoding="utf-8")), TEST_KEY in saved.text, TEST_KEY in listed.text) == ({"api_key": TEST_KEY}, False, False)
 
 
 async def test_ac4_provider_error_echoing_the_key_leaves_no_trace_of_it(office: Office, api: FakeApi, caplog) -> None:
@@ -205,7 +217,7 @@ async def test_ac4_provider_error_echoing_the_key_leaves_no_trace_of_it(office: 
 
     await run_ticket(office, f"openrouter:{MODEL}")
 
-    assert (len(api.chats()) > 0, API_KEY in await everything_stored(office), API_KEY in caplog.text) == (True, False, False)
+    assert (len(api.chats()) > 0, TEST_KEY in await everything_stored(office), TEST_KEY in caplog.text) == (True, False, False)
 
 
 async def test_cd1_key_only_in_request_header_never_in_prompt_history_events_or_log(office: Office, api: FakeApi, caplog) -> None:
@@ -217,7 +229,7 @@ async def test_cd1_key_only_in_request_header_never_in_prompt_history_events_or_
 
     sent = "\n".join(r.content.decode() for r in api.chats())
     headers = {r.headers["authorization"] for r in api.chats()}
-    assert (headers, API_KEY in sent, API_KEY in await everything_stored(office), API_KEY in caplog.text) == ({f"Bearer {API_KEY}"}, False, False, False)
+    assert (headers, TEST_KEY in sent, TEST_KEY in await everything_stored(office), TEST_KEY in caplog.text) == ({f"Bearer {TEST_KEY}"}, False, False, False)
 
 
 async def test_cd1_key_is_read_from_secret_file_when_the_run_calls(office: Office, api: FakeApi) -> None:

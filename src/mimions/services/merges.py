@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from mimions.domain.errors import Conflict, OfficeError
 from mimions.domain.stage import StageOutcome
+from mimions.domain.team import OFFICE_ID
 from mimions.domain.work import Project, ProjectAccess, Ticket, branch_name
 from mimions.engine.workspace import drop_worktree
 from mimions.proctree import kill_tree
@@ -32,10 +33,22 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 LOG_TAIL = 1500
+# what the AI is told to do when a merge comes back to it (AO-51)
+CONFLICT_STEPS = "merge nhánh chính mới nhất vào nhánh, gỡ xung đột giữ cả hai phía, chạy lại test liên quan, commit, gọi stage_complete"
+TEST_STEPS = "merge nhánh chính mới nhất vào nhánh, sửa nhánh để test qua trên kết quả merge, chạy lại test liên quan, commit, gọi stage_complete"
 
 
 class MergeError(OfficeError):
     code = 409
+
+
+class MergeNeedsWork(MergeError):
+    """The branch itself must change before it can merge (a conflict, a failing test on the merge result): work for
+    the ticket's AI, not only a note for people."""
+
+    def __init__(self, message: str, files: list[str] | None = None) -> None:
+        super().__init__(message)
+        self.files = files or []
 
 
 class MergeRecordError(MergeError):
@@ -143,6 +156,9 @@ class MergeService:
             except MergeRecordError as exc:
                 result = exc.result  # main holds the merge: still pass the gate
                 await self._say(root, f"⚠️ {exc}")
+            except MergeNeedsWork as exc:
+                await self._hand_back(root, exc)
+                return
             except Exception as exc:
                 if not isinstance(exc, OfficeError):
                     log.exception("merge of %s crashed", root.key)
@@ -166,6 +182,19 @@ class MergeService:
             await self.office.tickets.add_comment(root.id, text, author_kind="system", author_id=None)
         except Exception:
             log.exception("comment on %s: %s", root.key, text)
+
+    async def _hand_back(self, root: Ticket, exc: MergeNeedsWork) -> None:
+        """A conflict or a failing test: a binding direction for the ticket's AI from the office (AO-51), so nobody has
+        to type the same one; a ticket nobody works on gets the usual comment."""
+        steps = CONFLICT_STEPS if exc.files else TEST_STEPS
+        try:
+            current = await self.office.tickets.get(root.id)  # who works on it now, not when the button was pressed
+            if current.assignee_actor_id:
+                await self.office.stages.steer(root.id, f"{exc}\n\nHãy {steps}.", by=OFFICE_ID)
+                return
+        except Exception:
+            log.exception("direction for the merge of %s", root.key)
+        await self._say(root, f"❌ Chưa merge được, nhánh chính giữ nguyên. {exc}")
 
     async def _refused(self, root: Ticket, project: Project, by: str, exc: MergeError) -> None:
         """A check before merging failed: the reason goes to the timeline and the audit log, main is untouched."""
@@ -278,7 +307,7 @@ class MergeService:
                 await _git(scratch, "merge", "--abort")
                 why = merge_failure(files, out)
                 if files:
-                    raise MergeError(f"Merge bị {why}. Cần xử lý trên nhánh {branch} rồi merge lại.")
+                    raise MergeNeedsWork(f"Merge bị {why}. Cần xử lý trên nhánh {branch} rồi merge lại.", files)
                 raise MergeError(f"Merge {branch} vào {main} {why}.")
             sha = (await _git(scratch, "rev-parse", "HEAD"))[1].strip()
             skip = test_scope.check_off(office.settings, root, "merge_test")
@@ -308,7 +337,7 @@ class MergeService:
             # in the same queue as the tickets' test checks: one suite at a time on this machine
             code, out, _secs = await self.office.stages.checks.run_tests(argv, cwd, timeout=timeout, env=env)
             if code != 0:
-                raise MergeError(self.office.redact(f"Test lỗi trên kết quả merge (`{' '.join(argv)}` → exit {code}):\n{out[-LOG_TAIL:]}"))
+                raise MergeNeedsWork(self.office.redact(f"Test lỗi trên kết quả merge (`{' '.join(argv)}` → exit {code}):\n{out[-LOG_TAIL:]}"))
         if argv_list:
             return " && ".join(" ".join(argv) for argv in argv_list)
         return None

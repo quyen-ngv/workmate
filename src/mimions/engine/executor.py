@@ -20,6 +20,7 @@ from mimions.runtimes.base import TurnSpec
 from mimions.runtimes.router import is_kiro
 from mimions.services.chat import handle
 from mimions.services.checks import command_list, run_argv
+from mimions.services.models import pick_effort, pick_model, ticket_models
 from mimions.services.runs import ticket_session_key
 from mimions.tools import groups as tool_groups
 from mimions.tools.atlassian_tools import ATLASSIAN_TOOLS
@@ -102,9 +103,13 @@ class Executor:
             if stage_run is not None:
                 read_dirs += await self._reference_dirs(ticket, project)
             team = await office.teams.get_team(ticket.team_id) if stage_run is not None and ticket.team_id else None
+            effort = office.settings.ai_effort
             if stage_run is not None:
-                model = office.settings.ai_model or actor.model or position.model or office.settings.default_model
-                model = (team.settings.model if team else None) or model
+                # read once, when the run starts: a change while it runs is for the next run (AO-10 BR-4)
+                chosen = ticket_models(ticket.models_json)
+                levels = [team.settings.model if team else None, office.settings.ai_model, actor.model, position.model]
+                model = pick_model(chosen, stage_run.stage, [*levels, office.settings.default_model])
+                effort = pick_effort(chosen, stage_run.stage, effort)
             else:
                 model = _model_for(office, actor, position)
             session_key = ticket_session_key(actor.id, ticket.id)
@@ -202,7 +207,7 @@ class Executor:
                 cwd=ws.path,
                 system_prompt=system,
                 model=model,
-                effort=office.settings.ai_effort,
+                effort=effort,
                 tools=position.tools,
                 coding_preset=position.prompt_preset == "claude_code",
                 resume_session_id=resume,
@@ -684,7 +689,13 @@ class Executor:
                 await self.office.runs.event(
                     spec.run_id,
                     "turn",
-                    {"status": result.status.value, "usage": result.usage.model_dump(), "cost_usd": result.cost_usd, "error": result.error},
+                    {
+                        "status": result.status.value,
+                        "usage": result.usage.model_dump(),
+                        "effort": spec.effort,
+                        "cost_usd": result.cost_usd,
+                        "error": result.error,
+                    },
                 )
                 if result.status != TurnStatus.ERROR:
                     return counted(result)

@@ -144,6 +144,7 @@ class Ticket(BaseModel):
     pr_url: str | None = None
     confluence_url: str | None = None
     checks_json: str | None = None  # this ticket's own choices for the test checks (services/test_scope.py)
+    models_json: str | None = None  # this ticket's model and effort, and each stage's (services/models.py)
 
 
 def branch_name(root: Ticket) -> str:

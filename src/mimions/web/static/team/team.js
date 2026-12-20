@@ -1140,6 +1140,7 @@ function renderPane(key) {
           ${t.stage_template === "code" && ["understand", "plan"].includes(t.stage) ? `<button class="btn small" data-cmd="quick" title="Việc nhỏ: 1 ghi chú ngắn, 1 lần duyệt">${icon("arrows-right-left")} Sửa nhỏ</button>` : ""}
           ${t.stage_template === "quick" && ["scope", "build"].includes(t.stage) ? `<button class="btn small" data-cmd="full" title="Quy trình đầy đủ: requirements, plan, kiến thức">${icon("arrows-right-left")} Đầy đủ</button>` : ""}
           <button class="btn small" data-ticket-checks title="Ticket này chạy test liên quan hay toàn bộ, có chạy check mutant và flaky không">Kiểm tra${t.checks_json ? " •" : ""}</button>
+          <button class="btn small" data-ticket-models title="Model và effort của ticket này và của từng bước; áp dụng từ lượt sau">${esc(modelChip(t.models_json))}</button>
           <button class="btn small" data-force title="Đặt trạng thái bất kỳ, bỏ qua quy tắc chuyển (cần lý do). Ép done: các giai đoạn còn lại được bỏ qua">Ép trạng thái</button>
         </span>`}
       </div>
@@ -1356,6 +1357,8 @@ async function pageNewTask() {
       <label>Repo / dự án<select data-f="project_id"><option value="">— (không có repo)</option>${setup.projects.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</select></label>
       <label>Người yêu cầu<input data-f="owner_user_id" placeholder="tên (để trống = ${esc(meName())})"></label>
       <label>Khi người chưa trả lời<select data-f="mode"><option value="wait">Chờ</option><option value="assume">Làm theo giả định</option></select></label>
+      <label title="Đổi được sau trên ticket, cho cả ticket hoặc từng bước">Model<select data-f="model">${modelOptions(setup.ai, "", `Theo Cài đặt › AI (${setup.ai.model})`)}</select></label>
+      <label>Effort<select data-f="effort">${effortOptions(setup.ai, "", "", `Theo Cài đặt › AI (${setup.ai.effort || "mặc định"})`)}</select></label>
     </div>
     <label>Mô tả<textarea data-f="description" rows="6" placeholder="Bối cảnh, mong muốn, link Jira/Confluence…"></textarea></label>
     <p class="hint">Quy trình chỉ quyết định các bước (giai đoạn, ai duyệt, tài liệu bắt buộc), không giới hạn việc AI làm: AI vẫn dùng mọi skill, rule và kiến thức
@@ -1399,6 +1402,27 @@ async function pageTicketChecks(key) {
     <p class="hint">Chỉ áp cho ticket này, từ vòng kiểm tra kế tiếp. Check đang chạy dở không bị dừng.</p>
     <div><button class="btn primary" data-save-ticket-checks="${esc(key)}">Lưu</button></div>`);
   body.dataset.page = "ticket-checks";
+}
+
+// The model and effort of one ticket and of each stage of its workflow (AO-10): a stage without its own follows the
+// ticket, a ticket without its own follows Settings › AI. Each row saves alone.
+async function pageTicketModels(key) {
+  const ai = (await api("/api/setup")).ai;
+  const d = state.details[key];
+  let own = {};
+  try { own = JSON.parse(d?.detail.ticket.models_json || "{}"); } catch { own = {}; }
+  const office = `Cài đặt › AI (${ai.model}${ai.effort ? ` · ${ai.effort}` : ""})`;
+  const ticketLabel = own.model ? `ticket (${own.model}${own.effort ? ` · ${own.effort}` : ""})` : office;
+  const row = (stage, title, chosen, follow) => `<tr><td>${esc(title)}</td>
+      <td><select data-tm-model="${esc(stage)}">${modelOptions(ai, chosen.model || "", `Theo ${follow}`)}</select></td>
+      <td><select data-tm-effort="${esc(stage)}">${effortOptions(ai, chosen.model, chosen.effort, `Theo ${follow}`)}</select></td>
+      <td><button class="btn small primary" data-save-ticket-model="${esc(key)}" data-stage="${esc(stage)}">Lưu</button></td></tr>`;
+  const stages = d?.stage?.template?.stages || [];
+  const body = sheet(`Model của ${key}`, `<table class="list"><tr><th></th><th>Model</th><th>Effort</th><th></th></tr>
+      ${row("", "Cả ticket", own, office)}
+      ${stages.map((s) => row(s.id, `Bước ${s.title || s.id}`, (own.stages || {})[s.id] || {}, ticketLabel)).join("")}</table>
+    <p class="hint">Áp dụng từ lượt sau: lượt đang chạy làm xong với model cũ. Cùng Claude hoặc cùng Kiro thì làm tiếp phiên của bước; đổi Claude ↔ Kiro thì mở phiên mới, nạp lại từ dossier.</p>`);
+  body.dataset.page = "ticket-models";
 }
 
 function roundLimitText(limit) {
@@ -1805,16 +1829,37 @@ function aiSourcesHtml(team) {
 const MODELS = [["sonnet", "Claude Sonnet (khuyên dùng)"], ["opus", "Claude Opus (mạnh nhất, tốn hơn)"], ["haiku", "Claude Haiku (nhanh, rẻ)"], ["kiro", "Kiro CLI · model mặc định của Kiro"]];
 const EFFORT_VI = { "": "Mặc định của model", low: "low · nhanh, ít suy nghĩ", medium: "medium", high: "high · suy nghĩ kỹ", xhigh: "xhigh", max: "max · tối đa, tốn nhất" };
 
-// Model and effort of the office AI: Claude models, Kiro's default, and the Kiro models a session or `--list-models` named.
-function aiForm(ai) {
+// The model <option>s of Settings › AI, the new-task form and a ticket's Model sheet (one list, AO-10): Claude models,
+// Kiro's default, and the Kiro models a session or `--list-models` named. `follow` labels a first "" option (no choice).
+function modelOptions(ai, current, follow) {
   const kiro = (ai.kiro?.models || []).map((m) => [`kiro:${m.value}`, `Kiro · ${m.name}${m.name !== m.value ? ` (${m.value})` : ""}`]);
   const all = [...MODELS, ...kiro];
-  const models = all.some(([v]) => v === ai.model) ? all : [[ai.model, ai.model], ...all];
-  const efforts = ai.model.startsWith("kiro") && (ai.kiro?.efforts || []).length ? ["", ...ai.kiro.efforts.map((e) => e.value)] : ["", ...(ai.efforts || [])];
+  const known = !current || all.some(([v]) => v === current) ? all : [[current, current], ...all];
+  const models = follow ? [["", follow], ...known] : known;
+  return models.map(([v, l]) => `<option value="${esc(v)}" ${v === current ? "selected" : ""}>${esc(l)}</option>`).join("");
+}
+
+// The effort <option>s for `model`; the first, "", is `empty` (the model's default, or the next level's choice).
+function effortOptions(ai, model, current, empty) {
+  const efforts = (model || "").startsWith("kiro") && (ai.kiro?.efforts || []).length ? ai.kiro.efforts.map((e) => e.value) : ai.efforts || [];
+  return [["", empty], ...efforts.map((e) => [e, EFFORT_VI[e] || e])].map(([v, l]) => `<option value="${esc(v)}" ${v === (current || "") ? "selected" : ""}>${esc(l)}</option>`).join("");
+}
+
+// The ticket's Model button: what it sets for itself (a stage's own choice adds "+N bước").
+function modelChip(modelsJson) {
+  let own = {};
+  try { own = JSON.parse(modelsJson || "{}"); } catch { own = {}; }
+  const stages = Object.keys(own.stages || {}).length;
+  const label = own.model ? `Model: ${own.model}${own.effort ? ` · ${own.effort}` : ""}` : "Model";
+  return stages ? `${label} +${stages} bước` : label;
+}
+
+// Model and effort of the office AI.
+function aiForm(ai) {
   return `<div class="form">
-      <label>Model<select data-ai="model">${models.map(([v, l]) => `<option value="${esc(v)}" ${v === ai.model ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+      <label>Model<select data-ai="model">${modelOptions(ai, ai.model)}</select></label>
       <label>Hoặc model Kiro khác<input data-ai="kiro" placeholder="vd. claude-sonnet-4.6" title="Ghi id model của Kiro; để trống thì dùng ô Model"></label>
-      <label>Effort<select data-ai="effort">${efforts.map((e) => `<option value="${esc(e)}" ${e === (ai.effort || "") ? "selected" : ""}>${esc(EFFORT_VI[e] || e)}</option>`).join("")}</select></label>
+      <label>Effort<select data-ai="effort">${effortOptions(ai, ai.model, ai.effort, EFFORT_VI[""])}</select></label>
       <button class="btn primary" data-save-ai>Lưu</button>
       <button class="btn" data-kiro-models title="Hỏi kiro-cli các model tài khoản này dùng được">${icon("arrow-path")} Lấy model từ Kiro</button>
     </div>
@@ -2099,6 +2144,15 @@ document.addEventListener("click", (e) => {
     toast("Đã lưu; áp dụng từ vòng kiểm tra kế tiếp của ticket");
     await refresh(ds.saveTicketChecks);
   });
+  if (ds.ticketModels !== undefined && key) return act(() => pageTicketModels(key));
+  if (ds.saveTicketModel !== undefined) return act(async () => {
+    const stage = ds.stage;
+    const pick = (kind) => $(`[data-tm-${kind}="${stage}"]`).value;
+    await api(`/api/tickets/${ds.saveTicketModel}/models`, { method: "POST", body: { stage: stage || null, model: pick("model"), effort: pick("effort") } });
+    toast("Đã lưu; áp dụng từ lượt sau của ticket");
+    await refresh(ds.saveTicketModel);
+    await pageTicketModels(ds.saveTicketModel);
+  });
   if (ds.openTicket) return openTicket(ds.openTicket);
   if (ds.stdSave !== undefined || ds.stdClear !== undefined) return act(async () => {
     const form = document.querySelector("[data-std-form]");
@@ -2303,7 +2357,7 @@ document.addEventListener("click", (e) => {
   if (ds.revoke) return act(async () => { await api(`/api/grants/${ds.revoke}/revoke`, { method: "POST" }); renderSide(); });
   if (ds.createTask !== undefined) return act(async () => {
     const f = (n) => ($(`[data-f="${n}"]`)?.value || "").trim();
-    const ticket = await api("/api/tasks", { method: "POST", body: { title: f("title"), description: f("description"), template: f("template") || null, project_id: f("project_id") || null, owner_user_id: f("owner_user_id") || null, mode: f("mode") } });
+    const ticket = await api("/api/tasks", { method: "POST", body: { title: f("title"), description: f("description"), template: f("template") || null, project_id: f("project_id") || null, owner_user_id: f("owner_user_id") || null, mode: f("mode"), model: f("model"), effort: f("effort") } });
     $("#overlay").hidden = true;
     await loadBoard();
     openTicket(ticket.key);

@@ -2,13 +2,45 @@
 
 Ngoài Claude và Kiro, Minions chạy được mọi model có API **Chat Completions** kiểu OpenAI và hỗ trợ tool calling: OpenAI, OpenRouter, Google Gemini, DeepSeek, Qwen (DashScope), Mistral, Groq, Together, xAI, và LLM chạy trên máy (Ollama, LM Studio, vLLM, llama.cpp server).
 
-## 1. Thêm nhà cung cấp
+## 0. Cách nhanh: thẻ mẫu và server trên máy (AO-101)
 
-Cài đặt › Kết nối › **Nhà cung cấp model (OpenAI-compatible)** › Thêm:
+Kết nối › Model AI có sẵn thẻ cho OpenAI, Google Gemini, xAI, Mistral, DeepSeek, Qwen, Kimi, GLM, MiniMax, OpenRouter, Together, Groq, Fireworks, Azure OpenAI và AWS Bedrock (`src/minions/domain/provider_templates.py`). Dán key, kiểm địa chỉ API rồi bấm Thêm: kết nối được tạo với model gợi ý, không phải gõ JSON.
+
+- Giá, context, tool calling lấy từ danh mục models.dev: bản chụp `src/minions/data/models_dev.json`, nút **Cập nhật danh mục** tải lại `https://models.dev/api.json` (timeout 10 s, tối đa 20 MB, kiểm cấu trúc; lỗi thì giữ bản cũ). Bản đã tải nằm ở `<data>/model-catalog.json`, xoá đi là về bản chụp.
+- Kết nối lưu id nhà cung cấp trong danh mục ở `catalog`; giá trị khai tay trong `models` luôn thắng danh mục.
+- Địa chỉ API chỉ lấy từ thẻ mẫu và do người xác nhận trong ô; dữ liệu tải về không bao giờ đổi địa chỉ.
+- Server trên máy: mở trang Kết nối thì office hỏi `127.0.0.1` ở cổng 11434 (Ollama), 1234 (LM Studio), 8000 (vLLM), 8080 (llama.cpp), 1 giây mỗi cổng. Server trả lời và chưa có kết nối thì hiện thẻ "Thêm …" một chạm; Ollama chỉ liệt kê model có `tools` trong `/api/show`.
+
+### Azure OpenAI và AWS Bedrock
+
+| Nhà cung cấp | Địa chỉ API | Key | Ghi chú |
+|---|---|---|---|
+| Azure OpenAI | `https://<resource>.openai.azure.com/openai/v1` | key của resource, gửi ở header `api-key` (`auth_header: "api-key"`) | Tên model là tên deployment |
+| AWS Bedrock | `https://bedrock-runtime.<region>.amazonaws.com/openai/v1` | Bedrock API key, gửi `Authorization: Bearer` | Không dùng access key IAM (SigV4 chưa hỗ trợ) |
+
+### Vertex AI through LiteLLM
+
+Vertex AI cần OAuth của Google, office chưa có. Chạy [LiteLLM proxy](https://docs.litellm.ai/docs/proxy/quick_start) trên máy rồi khai nó như một kết nối tự khai:
+
+```yaml
+# litellm.yaml — đăng nhập trước bằng: gcloud auth application-default login
+model_list:
+  - model_name: gemini-pro
+    litellm_params:
+      model: vertex_ai/gemini-2.5-pro
+      vertex_project: my-project
+      vertex_location: us-central1
+```
+
+`litellm --config litellm.yaml --port 4000`, rồi thêm kết nối `vertex` với `base_url` `http://localhost:4000/v1` và model `gemini-pro` (`tools: true`). Địa chỉ localhost nên chi phí tính 0 khi không khai giá: khai `input_price`/`output_price` tay nếu muốn thấy chi phí. Chưa chạy thử thật.
+
+## 1. Thêm nhà cung cấp tự khai
+
+Kết nối › Model AI › **Tự khai (OpenAI-compatible)** › Thêm:
 
 | Ô | Ý nghĩa |
 |---|---|
-| id | Tên ngắn, là tiền tố của model (vd `openrouter`). Không được là `claude` hay `kiro`. |
+| id | Tên ngắn, là tiền tố của model (vd `openrouter`). Không được là `claude` hay tiền tố của một CLI (`kiro`, `codex`, `gemini-cli`, `opencode`, `qwen-code`, `copilot`, `goose`, `kimi-cli`, `mistral-vibe`). |
 | base_url | Địa chỉ API, phần trước `/chat/completions`. |
 | api_key (bí mật) | Lưu trong `<data>/secrets/<id>.json`, không hiện lại trên trang, không vào log. Bỏ trống với LLM trên máy. |
 | models | JSON: id model → thông tin (bảng dưới). Bấm **Kiểm tra** để tự thêm các model mà `GET /models` trả về; model đã khai tay được giữ nguyên. |

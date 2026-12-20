@@ -126,6 +126,53 @@ tools such as tickets, chat and memory reach Kiro through a local MCP server.
 
 Kiro reports credits rather than tokens, so the usage line shows steps, files, lines and time but not tokens.
 
+## Models & providers
+
+Bring the models you already pay for. Everything is set up under **Kết nối › Model AI** (Connections › AI models),
+and every model you connect appears in every model picker: Settings › AI, the team, a ticket, one stage of a
+ticket, and **Model per stage** (reviewer, close, pr).
+
+- **Ready-made providers**: pick a card, paste a key, press *Thêm*. The API address, suggested models, prices,
+  context window and tool calling come from a snapshot of [models.dev](https://models.dev) (MIT) shipped in the
+  repo. *Cập nhật danh mục* downloads a fresh copy; that button is the only time the office calls models.dev.
+  Prices or flags you type on a connection always win over the catalog.
+- **Claude**: the Claude card takes a Claude subscription token (`claude setup-token`) or an Anthropic API key.
+  With both saved, the API key is used. With neither, the office uses the machine's own Claude login, as before.
+- **Local LLMs**: when Ollama (11434), LM Studio (1234), vLLM (8000) or llama.cpp (8080) answers on
+  `127.0.0.1`, a card offers to add it in one click. For Ollama it lists only models with tool calling.
+- **Coding-agent CLIs**: one card per CLI shows *chưa cài* (not installed), *chưa đăng nhập* (signed out),
+  *sẵn sàng* (ready) or *không kiểm được đăng nhập* (the CLI has no sign-in check), with its install and
+  sign-in commands. Use the model `<prefix>` or `<prefix>:<model>`.
+
+Keys are stored in `<data>/secrets`. The API and the page only say whether a key is saved, and keys are masked in
+logs, run events and error comments. A Claude key or token reaches the Claude CLI only through its environment,
+and `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` keeps it out of the shell commands the AI runs.
+
+| Runtime | Through | Tool calls go through the office's gate | Usage measured | Resume | Tried for real |
+|---|---|---|---|---|---|
+| Claude (machine login / subscription token) | Claude Code CLI | yes | tokens and cost | yes | yes |
+| Claude (Anthropic API key) | Claude Code CLI with `ANTHROPIC_API_KEY` | yes | tokens and cost | yes | no: fake API only |
+| Kiro (`kiro`) | ACP | yes | credits | yes | yes |
+| Codex (`codex`) | ACP (`codex-acp`) | no: Codex's own `workspace-write` sandbox | tokens when reported | when the CLI supports it | no: fake CLI only |
+| Gemini CLI, opencode, Qwen Code | ACP | yes | tokens when reported | when the CLI supports it | no: fake CLI only |
+| Copilot CLI (`copilot`), Goose (`goose`), Kimi CLI (`kimi-cli`), Mistral Vibe (`mistral-vibe`) | ACP | yes | tokens when reported | when the CLI supports it | no: fake CLI only |
+| OpenAI, Gemini, xAI, Mistral, DeepSeek, Qwen, Kimi, GLM, MiniMax, OpenRouter, Together, Groq, Fireworks | OpenAI-compatible API | yes (model needs tool calling) | tokens from `usage`, cost from the price | yes (history kept by the office) | no: fake server only |
+| Azure OpenAI (`api-key` header), AWS Bedrock (Bedrock API key) | their OpenAI-compatible endpoints | yes | as above | yes | no: fake server only |
+| Google Vertex AI | a [LiteLLM proxy](docs/providers.md#vertex-ai-through-litellm) as a self-declared connection | yes | as above | yes | no |
+| Ollama, LM Studio, vLLM, llama.cpp | OpenAI-compatible API on this machine | yes | tokens when the server reports them; cost 0 | yes | no: fake server only |
+
+A model without tool calling cannot do ticket work: it is marked *không có tool calling* in the pickers and a run on
+it does not start. Aider and Cursor CLI have no ACP mode, so there is no profile for them (see
+[docs/cli-runtimes.md](docs/cli-runtimes.md)).
+
+**A cheaper setup**: keep a strong model in Settings › AI for build (for example Claude Sonnet), and set **Model
+per stage** to a cheap model with tool calling for reviewer, close and pr (for example `deepseek:deepseek-v4-pro`
+or `gemini:gemini-3.8-flash`). A stage model of another provider always applies. A Claude stage model applies only
+when the model above it is also Claude.
+
+More: [docs/providers.md](docs/providers.md) (API providers, Azure, Bedrock, Vertex, local servers) and
+[docs/cli-runtimes.md](docs/cli-runtimes.md) (CLI profiles).
+
 ## Quick start (terminal only)
 
 ```bash

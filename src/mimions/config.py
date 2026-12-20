@@ -54,7 +54,7 @@ class Settings(BaseModel):
     # runtime is probed this often, and a person is asked after this long without it.
     network_probe_s: float = 60
     network_wait_max_s: float = 86400
-    network_probe_urls: dict[str, str] = {}  # per runtime, over engine/failures.py DEFAULT_API_URLS
+    network_probe_urls: dict[str, str] = {}  # per runtime, over domain/runtime_api.py DEFAULT_API_URLS
     # Before each ticket run, check the runtime's sign-in and its API (AO-49); false when a check answers wrong.
     preflight_enabled: bool = True
     cost_cap_ticket_usd: float = 0  # a ticket pauses and asks a person once its runs cost this much (0 = no cap)

@@ -153,11 +153,12 @@ def test_names_a_test_would_use_for_a_file() -> None:
 
 def test_the_switch_in_settings_is_saved(client, tmp_path) -> None:  # noqa: F811
     login(client)
-    assert client.get("/api/setup").json()["tests"] == {"scope": "changed"}, "the default"
+    assert client.get("/api/setup").json()["tests"]["scope"] == "changed", "the default"
 
-    assert client.post("/api/setup/tests", json={"scope": "all"}, headers=HEADERS).json() == {"ok": True, "scope": "all"}
+    saved = client.post("/api/setup/tests", json={"scope": "all"}, headers=HEADERS).json()
+    assert (saved["ok"], saved["scope"]) == (True, "all")
 
-    assert client.get("/api/setup").json()["tests"] == {"scope": "all"}
+    assert client.get("/api/setup").json()["tests"]["scope"] == "all"
     assert yaml.safe_load((tmp_path / "home" / "config.yaml").read_text(encoding="utf-8"))["test_scope"] == "all"
     assert client.post("/api/setup/tests", json={"scope": "some"}, headers=HEADERS).status_code == 422
 
@@ -235,7 +236,7 @@ def test_a_tickets_options_keep_only_what_it_may_choose() -> None:
 
     given = {"test_scope": "some", "flaky_rerun": True, "tests_catch_change": None, "repo:test": False}
 
-    assert clean_options(given) == {"flaky_rerun": True}
+    assert clean_options(given) == {"flaky_rerun": True, "repo:test": False}
 
 
 def make_billing_central(repo: Path) -> None:

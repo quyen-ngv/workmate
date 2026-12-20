@@ -45,7 +45,7 @@ NO_CLI = "no_cli"  # the runtime's CLI is not installed on this machine (AO-70 B
 NETWORK = "network"
 WAITS_LIKE_SIGN_IN = frozenset({SIGN_IN, NO_CLI})
 
-RunCommand = Callable[[list[str]], tuple[int, str]]
+RunCommand = Callable[[list[str], dict[str, str]], tuple[int, str]]
 
 
 @dataclass(frozen=True)
@@ -58,9 +58,11 @@ class Readiness:
     detail: str = ""
 
 
-def run_command(argv: list[str]) -> tuple[int, str]:
-    """(exit code, stdout) of a sign-in check, run without a shell."""
-    done = subprocess.run(argv, capture_output=True, text=True, timeout=CHECK_TIMEOUT_S, errors="replace", stdin=subprocess.DEVNULL)
+def run_command(argv: list[str], env: dict[str, str]) -> tuple[int, str]:
+    """(exit code, stdout) of a sign-in check, run without a shell; `env` goes on top of the office's own."""
+    done = subprocess.run(
+        argv, capture_output=True, text=True, timeout=CHECK_TIMEOUT_S, errors="replace", stdin=subprocess.DEVNULL, env={**os.environ, **env} if env else None
+    )
     return done.returncode, done.stdout
 
 
@@ -121,8 +123,8 @@ class Preflight:
         elif readiness.problem == SIGN_IN:
             body = {"runtime": runtime, "since": now.isoformat()}
             note = (
-                f"🔑 Chưa khởi lượt chạy: {runtime} trên máy chạy office chưa đăng nhập. Mở terminal trên máy đó, chạy "
-                f"`{runtime_api.sign_in_command(runtime)}`; office kiểm lại mỗi {int(office.settings.network_probe_s)} giây và tự chạy tiếp khi đã đăng nhập."
+                f"🔑 Chưa khởi lượt chạy: {runtime} trên máy chạy office chưa đăng nhập. Mở terminal trên máy đó, "
+                f"{office.claude_login.sign_in_hint(runtime)}; office kiểm lại mỗi {int(office.settings.network_probe_s)} giây và tự chạy tiếp khi đã đăng nhập."
             )
         else:
             body = {"api": readiness.api, "since": now.isoformat()}
@@ -146,6 +148,9 @@ class Preflight:
             return Readiness(runtime, NO_CLI, detail=f"{profile.executable} not found")
         if await self._signed_in(runtime) is False:
             return Readiness(runtime, SIGN_IN, detail="not signed in")
+        if profile is None and self.office.claude_login.refused():
+            # the CLI may say it is signed in with the token the API refused: only a new token lets runs start (AO-98)
+            return Readiness(runtime, SIGN_IN, detail="token refused")
         api = runtime_api.api_url(runtime, self.office.settings.network_probe_urls, os.environ)
         if api is None:
             return Readiness(runtime)  # a CLI that calls whatever its settings say: no address to probe
@@ -172,8 +177,10 @@ class Preflight:
         argv = self._sign_in_argv(runtime)
         if argv is None:
             return None
+        # Claude with the office's own token asks the office's config folder, never the owner's ~/.claude (AO-98)
+        env = self.office.claude_login.env() if profile_named(runtime) is None else {}
         try:
-            code, out = await asyncio.to_thread(self.run, argv)
+            code, out = await asyncio.to_thread(self.run, argv, env)
         except (OSError, subprocess.SubprocessError) as exc:
             log.info("preflight: %s sign-in check did not run (%s)", runtime, type(exc).__name__)
             return None

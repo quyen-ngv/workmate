@@ -869,6 +869,8 @@ class Executor:
         self, result: TurnResult, ticket: Ticket, run_id: str, actor_id: str, gate: OfficeGate, runtime: str = "Claude"
     ) -> tuple[RunStatus, str | None]:
         office = self.office
+        if result.error:
+            result.error = office.redact(result.error)  # it goes into ticket comments, which keep no secret (AO-98)
         current = await office.tickets.get(ticket.id)
         still_mine = current.status == S.IN_PROGRESS and current.checkout_run_id == run_id
         waiting = (InteractionKind.QUESTION, InteractionKind.ASK_COLLEAGUE, InteractionKind.APPROVE_AUTOMATION, InteractionKind.ENV_ACCESS)
@@ -935,7 +937,13 @@ class Executor:
         if result.status == TurnStatus.ERROR and result.failure_kind == failures.FailureKind.AUTH and still_mine and not current.paused:
             # Signed out mid-run (AO-49): the ticket waits for a sign-in and runs again by itself, unless this run came
             # right out of such a wait: the CLI says it is signed in while the API refuses it, a person must look.
-            result.error = failures.run_error(result.failure_kind, runtime, result.retries, result.error)
+            sign_in = office.claude_login.sign_in_hint(runtime)
+            result.error = failures.run_error(result.failure_kind, runtime, result.retries, result.error, sign_in=sign_in)
+            if runtime == "Claude" and office.claude_login.token() is not None:
+                # the office's own token was refused: runs wait for a new one, never the owner's ~/.claude (AO-98 R-5)
+                office.claude_login.mark_refused()
+                if office.preflight is not None:
+                    office.preflight.forget()
             if await self._after_sign_in(run_id):
                 note = f"Lượt chạy lỗi: {result.error}. Lỗi đăng nhập lặp lại ngay sau khi {runtime} báo đã đăng nhập; office không chờ nữa, bạn kiểm tra tài khoản rồi bấm Thử lại."
                 await office.tickets.transition(ticket.id, S.IN_REVIEW, by="office", run_id=run_id, comment=note)

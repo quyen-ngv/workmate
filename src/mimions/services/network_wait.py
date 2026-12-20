@@ -100,7 +100,7 @@ class NetworkWaitService:
             await office.wakes.drop_sign_in(ticket_id, "waited for a sign-in too long")
             hours = int(limit.total_seconds() // 3600)
             command = runtime_api.sign_in_command(runtime)
-            reason = f"đã chờ đăng nhập {runtime} quá {hours} giờ mà vẫn chưa đăng nhập; bạn chạy `{command}` trên máy chạy office rồi bấm Thử lại"
+            reason = f"đã chờ đăng nhập {runtime} quá {hours} giờ mà vẫn chưa đăng nhập; trên máy chạy office, bạn {office.claude_login.sign_in_hint(runtime)} rồi bấm Thử lại"
             if missing:
                 install = runtime_api.install_command(runtime)
                 reason = f"đã chờ cài {runtime} quá {hours} giờ mà máy chạy office vẫn chưa có; bạn cài bằng `{install}`, đăng nhập bằng `{command}` rồi bấm Thử lại"

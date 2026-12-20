@@ -31,7 +31,7 @@ class Cli:
         self.codes: dict[str, int] = {}
         self.asked: list[list[str]] = []
 
-    def __call__(self, argv: list[str]) -> tuple[int, str]:
+    def __call__(self, argv: list[str], env: dict[str, str]) -> tuple[int, str]:
         self.asked.append([Path(argv[0]).stem, *argv[1:]])
         return self.codes.get(Path(argv[0]).stem, 0), ""
 

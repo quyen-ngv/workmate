@@ -42,7 +42,7 @@ from mimions.runtimes.router import RuntimeRouter
 from mimions.runtimes.session_store import DbSessionStore
 from mimions.security.audit import AuditLog
 from mimions.security.policy import FOLDER_MODE_RULE, PolicyEngine
-from mimions.security.redact import Redactor
+from mimions.security.redact import RedactFilter, Redactor
 from mimions.services import docflow
 from mimions.services.access import AccessService
 from mimions.services.approvals_recheck import ApprovalRecheck
@@ -50,6 +50,8 @@ from mimions.services.automations import AutomationService
 from mimions.services.budget import Budget
 from mimions.services.chat import ChatService
 from mimions.services.ci_main import MainCiTickets
+from mimions.services.claude_login import CONFIG_DIR as CLAUDE_CONFIG_DIR
+from mimions.services.claude_login import ClaudeLogin
 from mimions.services.codeintel import CodeIntelService
 from mimions.services.connections import ConnectionService
 from mimions.services.crosscheck import CrossCheckService
@@ -105,16 +107,21 @@ class Office:
         self.db = Database(settings.db_path)
         self.bus = EventBus()
         self.redact = Redactor()
+        self._log_filter = RedactFilter(self.redact)
+        self.claude_login = ClaudeLogin(settings.data_dir, self.redact)  # the office's own Claude sign-in (AO-98)
+        self.claude_login.token()  # registered with the redactor before any log line could hold it
         self.audit = AuditLog(self.db, self.redact)
         self.policy = PolicyEngine(
             protected_dirs=[
                 settings.data_dir / "office.db",
                 settings.config_path,
                 settings.data_dir / "secrets",
+                settings.data_dir / CLAUDE_CONFIG_DIR,  # the CLI may keep sign-in data there (AO-98 CD-2)
                 settings.data_dir / "skills",  # edited only through skill tools (versioned), never directly
                 settings.data_dir / "automations",  # changed only through automation_save (reviewed by the user)
                 settings.data_dir / "rules",  # team rules: changed only through the rules service (owners approve)
-            ]
+            ],
+            claude_config_dir=self.claude_login.config_dir,
         )
         self.org = OrgService(self.db)
         self.wakes = WakeService(self.db)
@@ -175,7 +182,7 @@ class Office:
         self.mcp_servers = McpServerService(self)  # outside MCP servers attached to a team's AI (secrets stored apart)
         self.gates: dict[str, Any] = {}  # run id → OfficeGate of a running ticket run (tools adjust it live)
         self.runtime: AgentRuntime = runtime or RuntimeRouter(
-            ClaudeSdkRuntime(cli_path=settings.claude_cli_path, session_store=DbSessionStore(self.db)),
+            ClaudeSdkRuntime(cli_path=settings.claude_cli_path, session_store=DbSessionStore(self.db), login_env=self.claude_login.env),
             KiroAcpRuntime(cli_path=settings.kiro_cli_path, engine=settings.kiro_engine),
             OpenAICompatRuntime(self.providers.resolve, DbSessionStore(self.db)),
             is_provider=self.providers.is_provider,
@@ -194,6 +201,8 @@ class Office:
         self.exit_code = 0
 
     async def open(self) -> None:
+        for handler in logging.getLogger().handlers:  # a secret a run printed never reaches a log file (AO-98)
+            handler.addFilter(self._log_filter)
         await self.db.open()
         default = await self.projects.ensure_default()
         self.chat.default_project_id = default.id
@@ -328,6 +337,8 @@ class Office:
         self.codeintel.close()
         await self.access.close()
         await self.db.close()
+        for handler in logging.getLogger().handlers:
+            handler.removeFilter(self._log_filter)
 
     def _exit_after(self, seconds: float) -> None:
         loop = asyncio.get_running_loop()

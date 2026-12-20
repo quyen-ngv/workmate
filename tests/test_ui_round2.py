@@ -71,6 +71,7 @@ class RoundTwoOffice(FakeOffice):
         models["connections"] = self.providers
         answers[f"/api/tickets/{KEY}"]["ticket"]["stage"] = self.ticket_stage
         answers["/api/kb"] = []
+        answers["/api/memories"] = []
         return answers
 
     async def handle(self, route: Route) -> None:

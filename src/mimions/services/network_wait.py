@@ -14,9 +14,9 @@ from typing import TYPE_CHECKING
 
 import httpx
 
+from mimions.domain import runtime_api
 from mimions.domain.run import WakeRequest
 from mimions.domain.work import TicketStatus
-from mimions.engine import failures
 from mimions.services import doctor, preflight
 
 if TYPE_CHECKING:
@@ -98,7 +98,7 @@ class NetworkWaitService:
             ticket_id = wake.ticket_id or 0
             await office.wakes.drop_sign_in(ticket_id, "waited for a sign-in too long")
             hours = int(limit.total_seconds() // 3600)
-            command = failures.sign_in_command(runtime)
+            command = runtime_api.sign_in_command(runtime)
             reason = f"đã chờ đăng nhập {runtime} quá {hours} giờ mà vẫn chưa đăng nhập; bạn chạy `{command}` trên máy chạy office rồi bấm Thử lại"
             await office.tickets.force_status(ticket_id, TicketStatus.IN_REVIEW, by_name="Office", reason=reason)
         waiting = [w.id for w in wakes if w not in late]

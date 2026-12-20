@@ -460,6 +460,34 @@ async def test_ac10_quota_97_percent_after_reset_runs_ticket(office: Office, run
     assert len(runtime.specs) == 1
 
 
+async def test_ac10_report_without_utilization_keeps_hold(office: Office, runtime: FakeRuntime) -> None:
+    office.scheduler.observe_rate_limit(warning(0.97, 3600))
+    office.scheduler.observe_rate_limit({"status": "allowed", "kind": "five_hour", "utilization": None, "resets_at": int(time.time() + 3600)})
+
+    await start(office)
+
+    assert runtime.specs == []
+
+
+async def test_ac10_report_below_95_percent_lifts_hold(office: Office, runtime: FakeRuntime) -> None:
+    office.scheduler.observe_rate_limit(warning(0.97, 3600))
+    office.scheduler.observe_rate_limit(warning(0.40, 3600))
+
+    await start(office)
+
+    assert len(runtime.specs) == 1
+
+
+async def test_ac11_hold_survives_restart_after_report_without_utilization(office: Office, runtime: FakeRuntime) -> None:
+    office.scheduler.observe_rate_limit(warning(0.97, 3600))
+    office.scheduler.observe_rate_limit({"status": "allowed", "kind": "five_hour", "utilization": None, "resets_at": int(time.time() + 3600)})
+    office.scheduler = Scheduler(office, office.settings.max_concurrent_runs)
+
+    await start(office)
+
+    assert runtime.specs == []
+
+
 async def test_ac11_saved_quota_97_percent_holds_ticket_run_after_restart(office: Office, runtime: FakeRuntime) -> None:
     office.scheduler.observe_rate_limit(warning(0.97, 3600))
     office.scheduler = Scheduler(office, office.settings.max_concurrent_runs)

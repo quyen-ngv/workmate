@@ -68,7 +68,12 @@ class Scheduler:
     # ---- quota awareness -------------------------------------------------------------------
 
     def observe_rate_limit(self, info: dict[str, Any]) -> None:
-        self.last_rate_limit = {**info, "seen_at": time.time()}
+        if info.get("utilization") is not None:
+            # only a report that says how much is used moves the hold: a plain "allowed" after a warning says nothing
+            self._tickets_held_until = _quota_hold(info)
+            if self._tickets_held_until > time.time():
+                log.warning("usage at %s of the limit; no new ticket run until %s", info["utilization"], info.get("resets_at"))
+        self.last_rate_limit = {**info, "seen_at": time.time(), "tickets_held_until": self._tickets_held_until}
         try:  # kept across restarts so the quota line is never blank
             self._quota_file.write_text(json.dumps(self.last_rate_limit), encoding="utf-8")
         except OSError:
@@ -77,9 +82,6 @@ class Scheduler:
         if status == "rejected" and info.get("resets_at"):
             self._paused_until = float(info["resets_at"])
             log.warning("usage limit reached; pausing new runs until %s", info["resets_at"])
-        self._tickets_held_until = _quota_hold(info)
-        if self._tickets_held_until > time.time():
-            log.warning("usage at %s of the limit; no new ticket run until %s", info.get("utilization"), info.get("resets_at"))
         self._throttled = status in ("allowed_warning", "rejected")
 
     def _load_quota(self) -> dict[str, Any] | None:
@@ -90,7 +92,8 @@ class Scheduler:
         resets = info.get("resets_at")
         if info.get("status") == "rejected" and resets and float(resets) > time.time():
             self._paused_until = float(resets)  # still over the limit: do not start runs that would fail
-        self._tickets_held_until = _quota_hold(info)
+        held = info.get("tickets_held_until")
+        self._tickets_held_until = float(held) if isinstance(held, int | float) else _quota_hold(info)
         return info
 
     @property

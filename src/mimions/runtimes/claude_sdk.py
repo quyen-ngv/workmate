@@ -33,8 +33,10 @@ from claude_agent_sdk import (
     tool,
 )
 
+from mimions.core.shell_output import shorten_output
 from mimions.domain.run import DeferredTool, RateLimit, TurnResult, TurnStatus, Usage
 from mimions.proctree import kill_tree
+from mimions.security.shell import TICKET_TMP
 from mimions.tools.registry import BoundTool, ToolError
 
 from .base import EventSink, GateDecision, RuntimeCaps, ToolGate, TurnSpec
@@ -144,7 +146,7 @@ class ClaudeSdkRuntime:
             self._clients.pop(spec.run_id, None)
             if prompt_file is not None:
                 prompt_file.unlink(missing_ok=True)
-        return _to_turn_result(state.result, state.texts, state.rate_limit, state.assistant_error, state.model, state.session_id)
+        return _state_result(state)
 
     async def _live_turn(self, spec: TurnSpec, gate: ToolGate, sink: EventSink) -> TurnResult:
         """A chat turn on the chat's live client: started (and resumed) on first need or when the turn asks for
@@ -180,8 +182,7 @@ class ClaudeSdkRuntime:
             log.exception("claude live run %s failed", spec.run_id)
             await self._close_live(key)
             return TurnResult(status=TurnStatus.ERROR, error=_error_text(exc), rate_limit=state.rate_limit, session_id=state.session_id)
-        result = _to_turn_result(state.result, state.texts, state.rate_limit, state.assistant_error, state.model, state.session_id)
-        result.context_tokens = state.context_tokens
+        result = _state_result(state)
         if result.status not in (TurnStatus.COMPLETED, TurnStatus.CANCELLED):
             # a parked, cut-off or failed turn: the next one starts a clean process, resumed from the session
             # (a turn a person stopped was interrupted cleanly: its process takes the next message)
@@ -290,7 +291,12 @@ class ClaudeSdkRuntime:
             if ctx.guard is not None and isinstance(args.get("command"), str):
                 args = {**args, "command": ctx.guard.unwrap(args["command"])}
             after = await ctx.gate.after_tool(data["tool_name"], args, data.get("tool_response"))
-            return told("PostToolUse", tool_use_id, after if isinstance(after, str) else None)
+            out = told("PostToolUse", tool_use_id, after if isinstance(after, str) else None)
+            if data["tool_name"] in SHELLS:
+                short = shorten_output(data.get("tool_response"), Path(spec.cwd) / TICKET_TMP, tool_use_id or "call")
+                if short is not None:
+                    out.setdefault("hookSpecificOutput", {"hookEventName": "PostToolUse"})["updatedToolOutput"] = short
+            return out
 
         async def post_tool_use_failure(_data: Any, tool_use_id: str | None, _ctx: Any) -> dict[str, Any]:
             return told("PostToolUseFailure", tool_use_id)
@@ -413,6 +419,12 @@ def _main_model(model_usage: dict[str, Any] | None) -> str:
     return max(model_usage, key=output) if model_usage else ""
 
 
+def _context_window(model_usage: dict[str, Any] | None) -> int:
+    """The context window the CLI reports for the main model of the turn, 0 when it reports none (AO-76 BR-2)."""
+    entry = (model_usage or {}).get(_main_model(model_usage))
+    return int(entry.get("contextWindow") or 0) if isinstance(entry, dict) else 0
+
+
 USAGE_KEYS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
 
 
@@ -427,6 +439,13 @@ def _usage_growth(msg: AssistantMessage, seen: dict[str, dict[str, int]]) -> dic
     grown = {k: max(0, now[k] - before.get(k, 0)) for k in USAGE_KEYS}
     seen[msg.message_id] = {k: max(now[k], before.get(k, 0)) for k in USAGE_KEYS}
     return grown if any(grown.values()) else None
+
+
+def _state_result(state: _TurnState) -> TurnResult:
+    """The result of a turn, a ticket run's as a live chat's, with the size of its context (AO-35, AO-76)."""
+    result = _to_turn_result(state.result, state.texts, state.rate_limit, state.assistant_error, state.model, state.session_id)
+    result.context_tokens = state.context_tokens
+    return result
 
 
 def _to_turn_result(
@@ -451,6 +470,7 @@ def _to_turn_result(
         "cost_usd": float(result.total_cost_usd or 0.0),
         "rate_limit": rate_limit,
         "structured": structured if isinstance(structured, dict) else None,
+        "context_window": _context_window(result.model_usage),
     }
     reason = result.terminal_reason or ""
     if result.deferred_tool_use is not None:

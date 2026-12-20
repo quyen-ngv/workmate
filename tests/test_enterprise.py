@@ -23,6 +23,7 @@ from mimions.domain.chat import ConversationKind
 from mimions.domain.run import TurnResult, TurnStatus, Usage
 from mimions.domain.work import InteractionKind, InteractionStatus, ProjectAccess, TicketStatus
 from mimions.runtimes.base import GateDecision
+from mimions.security.policy import OFFICE_DATA_HINT
 from mimions.services.automations import AutomationError
 from mimions.tools.registry import ToolError
 
@@ -312,6 +313,41 @@ async def test_db_tools_are_read_only_and_contained(office, runtime, tmp_path):
     assert outcomes["query"].splitlines()[:2] == ["region\ttotal", "HN\t25.0"]
     with sqlite3.connect(folder / "sales.db") as conn:
         assert conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 3
+
+
+async def ask_analyst_for_database(office, runtime, tmp_path, tool: str, database: str) -> str:
+    folder = tmp_path / "shop"
+    folder.mkdir()
+    project = await office.projects.create("Shop", path=str(folder), access=ProjectAccess.READ_ONLY)
+    analyst = await hire(office, "analyst", "Linh")
+    conv = await office.chat.dm(analyst.id, project.id)
+    errors: list[str] = []
+
+    async def analyse(ctx: TurnCtx) -> TurnResult:
+        with pytest.raises(ToolError) as caught:
+            await ctx.office(tool, {"database": database, "sql": "SELECT count(*) FROM runs"})
+        errors.append(str(caught.value))
+        return TurnResult(status=TurnStatus.COMPLETED, session_id="s", text="Không đọc được")
+
+    runtime.add("Linh", analyse)
+    await office.chat.post_user(conv.id, "Tháng này chạy bao nhiêu run?")
+    await settle(office)
+    return errors[0]
+
+
+@pytest.mark.parametrize("tool", ["db_query", "db_schema"])
+async def test_ao80_ac1_office_database_by_absolute_path_is_refused_with_hint(office, runtime, tmp_path, tool):
+    office_db = str(office.settings.db_path)
+
+    error = await ask_analyst_for_database(office, runtime, tmp_path, tool, office_db)
+
+    assert error == f"'{office_db}' is a protected location. {OFFICE_DATA_HINT}"
+
+
+async def test_ao80_ac2_missing_database_keeps_not_found_error(office, runtime, tmp_path):
+    error = await ask_analyst_for_database(office, runtime, tmp_path, "db_query", "reports/sales.db")
+
+    assert error.startswith("No database 'reports/sales.db' inside the project folder")
 
 
 async def test_standard_skills_are_installed_once(office):

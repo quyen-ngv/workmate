@@ -130,12 +130,12 @@ async def test_ac1_a_run_without_a_stage_run_is_named_without_a_stage(office: Of
 
 
 async def seed_usual_runs(office: Office) -> None:
-    """Five build runs near $6 / 20 minutes and five pr runs near $0.50 / 2 minutes."""
+    """Five build runs near $6 / 20 minutes and ten pr runs at $0.50 / 2 minutes: the median of all runs is a pr run."""
     earlier = await office.tickets.create("Cảnh báo hạn mức 7 ngày")
     for cost in (5.5, 5.8, 6.0, 6.2, 6.5):
         await add_stage_run(office, earlier, "build", cost=cost, minutes=20)
-    for cost in (0.4, 0.45, 0.5, 0.55, 0.6):
-        await add_stage_run(office, earlier, "pr", cost=cost, minutes=2)
+    for _ in range(10):
+        await add_stage_run(office, earlier, "pr", cost=0.5, minutes=2)
 
 
 async def test_ac2_a_build_run_near_other_build_runs_is_not_heavy(office: Office) -> None:
@@ -165,7 +165,7 @@ async def test_ac2_a_stage_with_fewer_than_five_runs_is_compared_with_all_stages
 
     text, _signals, _light = await office.self_improve.corrections("2000-01-01")
 
-    assert f"- {ticket.key}/plan ({run}): $19.00, 25 phút (thường: $5.50, 20 phút)" in text
+    assert f"- {ticket.key}/plan ({run}): $19.00, 25 phút (thường: $0.50, 2 phút)" in text
 
 
 async def test_ac3_cheap_reviewer_runs_do_not_pull_the_usual_down(office: Office) -> None:

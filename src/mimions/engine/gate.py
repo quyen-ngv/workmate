@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from mimions.core.stats import RunStats
 from mimions.domain.org import Actor, PermissionMode, Position
 from mimions.domain.work import InteractionKind
+from mimions.engine.rereads import Rereads
 from mimions.runtimes.base import GateDecision, GateResult
 from mimions.security.policy import Decision, Risk, ToolCallContext, Verdict, office_tool, suggest_rules, target_of
 from mimions.services.interactions import input_hash
@@ -61,6 +62,7 @@ class OfficeGate:
     # Guidelines with spec.files (AO-34): given after the first Read/Edit/Write of a matching file, once in this run
     scoped_rules: list[Any] = field(default_factory=list)
     rules_given: set[str] = field(default_factory=set)
+    rereads: Rereads = field(default_factory=Rereads)
 
     async def before_tool(self, tool: str, args: dict[str, Any], tool_use_id: str | None) -> GateResult:
         office = self.office
@@ -116,6 +118,9 @@ class OfficeGate:
         target = target_of(tool, args) or tool
 
         if verdict.decision == Decision.ALLOW:
+            short = self.rereads.short_answer(args, self.workspace) if tool == "Read" else None
+            if short is not None:
+                return GateResult(GateDecision.DENY, short)
             # A one-time 'allow' for this call (a click, or a card approved by a wider permission) is used up here
             # too: left unused it would run the call unasked once the permission is narrowed again (SI-9).
             await office.interactions.consume_grant(self.actor.id, self.ticket_id, tool, args, decision="allow")
@@ -218,7 +223,10 @@ class OfficeGate:
             payload = {"id": rule.id, "ref": rule.ref, "title": rule.title, "tool": tool, "file": relative, "effect": "delivered"}
             await self.office.runs.event(self.run_id, "rule", payload)
         texts = "\n\n".join(f"[{r.id}] {r.title} (files {', '.join(r.files)})\n{r.body.strip()}" for r in rules)
-        return f"Team rules for {relative} and the other files they name; follow them:\n{texts}"
+        note = f"Team rules for {relative} and the other files they name; follow them:\n{texts}"
+        tokens = len(note) // 4  # what the path rules add to the context, with the stage's rules (AO-48)
+        await self.office.runs.event(self.run_id, "rules_size", {"title": f"Rules theo đường dẫn cho {relative}: {tokens} token", "tokens": tokens, "file": relative})
+        return note
 
     async def _audit(self, tool: str, target: str, risk: Risk, outcome: str, detail: str = "") -> None:
         await self.office.audit.record(

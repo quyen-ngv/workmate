@@ -63,6 +63,10 @@ class Usage(BaseModel):
             cache_write_tokens=int(raw.get("cache_creation_input_tokens") or 0),
         )
 
+    def total(self) -> int:
+        """Every token of the four kinds."""
+        return self.input_tokens + self.output_tokens + self.cache_read_tokens + self.cache_write_tokens
+
 
 class Run(BaseModel):
     id: str

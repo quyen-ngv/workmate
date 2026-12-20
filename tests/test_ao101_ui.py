@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import secrets
 from collections.abc import AsyncIterator
 
 import pytest
@@ -11,6 +12,7 @@ from playwright.async_api import Page, Route, expect
 from .test_answered_cards import BASE, browser  # noqa: F401  (fixture)
 from .test_ui_overhaul import CLIS, FakeOffice, open_page, shot
 
+FAKE_KEY = f"khoa-gia-{secrets.token_hex(8)}"  # made at run time: no key-like text in the repo
 OLLAMA = {"id": "ollama-may", "name": "Ollama", "base_url": "http://127.0.0.1:11434/v1", "models": {"qwen2.5-coder:32b": {"tools": True}, "llama3.1:8b": {"tools": True}}}
 REASONER = {"input_price": 0.55, "output_price": 2.19, "context_window": 128000, "tools": False}
 
@@ -70,11 +72,11 @@ async def test_ao101_ac1_template_card_with_a_key_saves_the_connection(connectio
     card = connections.locator('[data-template="deepseek"]')
     await expect(card).to_contain_text("128k context · $0.55 / $2.19 mỗi 1M")
     await shot(connections, "ao101-ac1-templates")
-    await card.locator("[data-template-key]").fill("sk-ds-7f3a")
+    await card.locator("[data-template-key]").fill(FAKE_KEY)
     await card.locator("[data-template-add]").click()
 
     await posted(office, 1)
-    assert office.posted[0] == ("/api/connections", {"id": "deepseek", "use": "openai_compatible", "secret": {"api_key": "sk-ds-7f3a"},
+    assert office.posted[0] == ("/api/connections", {"id": "deepseek", "use": "openai_compatible", "secret": {"api_key": FAKE_KEY},
                                                      "config": {"base_url": "https://api.deepseek.com", "catalog": "deepseek", "auth_header": "bearer",
                                                                 "models": {"deepseek-v4-pro": {}, "deepseek-flash": {}}}})  # TC-1
 
@@ -169,11 +171,11 @@ async def test_ao101_ac11_claude_card_has_the_token_and_the_api_key_boxes(connec
 
 
 async def test_ao101_ac11_api_key_saved_from_the_claude_card(connections: Page, office: ModelOffice) -> None:
-    await connections.fill('[data-c="claude_api_key"]', "sk-ant-api03-gia")
+    await connections.fill('[data-c="claude_api_key"]', FAKE_KEY)
     await connections.click("[data-save-claude-api-key]")
 
     await posted(office, 1)
-    assert office.posted == [("/api/setup/claude-api-key", {"api_key": "sk-ant-api03-gia"})]  # TC-32
+    assert office.posted == [("/api/setup/claude-api-key", {"api_key": FAKE_KEY})]  # TC-32
 
 
 async def test_ao101_ac11_settings_has_only_a_link_to_the_claude_card(browser, office: ModelOffice) -> None:  # noqa: F811

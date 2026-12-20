@@ -4,6 +4,7 @@ import { test } from "node:test";
 
 import { catalogBar, claudeCard, cliCard, localBody, localCard, templateBody, templateCard } from "../../src/minions/web/static/team/providers.js";
 
+const FAKE_KEY = `khoa-gia-${Date.now().toString(36)}`;  // made at run time: no key-like text in the repo
 const DEEPSEEK = {
   id: "deepseek", name: "DeepSeek", base_url: "https://api.deepseek.com", catalog: "deepseek", key_url: "https://platform.deepseek.com/api_keys",
   auth_header: "bearer", note: "", models: { "deepseek-v4-pro": { input_price: 0.55, output_price: 2.19, context_window: 128000, tools: true }, "deepseek-flash": {} },
@@ -14,10 +15,10 @@ const OLLAMA = { id: "ollama", name: "Ollama", base_url: "http://127.0.0.1:11434
 // ---- AC-1: a template and a key make the connection, no JSON ---------------------------------------------------------
 
 test("AO-101 AC-1 template and key give a connection with the template's address, catalog and models", () => {
-  const body = templateBody(DEEPSEEK, " sk-ds-7f3a ", DEEPSEEK.base_url);
+  const body = templateBody(DEEPSEEK, ` ${FAKE_KEY} `, DEEPSEEK.base_url);
 
   assert.deepEqual(body, {
-    id: "deepseek", use: "openai_compatible", secret: { api_key: "sk-ds-7f3a" },
+    id: "deepseek", use: "openai_compatible", secret: { api_key: FAKE_KEY },
     config: { base_url: "https://api.deepseek.com", catalog: "deepseek", auth_header: "bearer", models: { "deepseek-v4-pro": {}, "deepseek-flash": {} } },
   });  // TC-1
 });

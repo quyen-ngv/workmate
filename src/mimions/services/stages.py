@@ -15,6 +15,7 @@ import contextlib
 import json
 import logging
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -1204,6 +1205,7 @@ class StageService:
         office = self.office
         ticket = await office.tickets.get(ref)
         await office.db.execute("UPDATE tickets SET paused = 1, updated_at = ? WHERE id = ?", (utcnow(), ticket.id))
+        await office.wakes.drop_network(ticket.id, "paused")  # resume runs it at once, not after the next probe
         for run in await office.runs.for_ticket(ticket.id, limit=5):
             if run.status.value == "running":
                 await office.scheduler.stop_run(run.id)
@@ -1251,6 +1253,7 @@ class StageService:
         await self._open_run(ticket.id, ticket.stage)
         await office.db.execute("UPDATE tickets SET paused = 0 WHERE id = ?", (ticket.id,))
         await self._set_status(ticket.id, S.TODO, run_id=None, comment=f"🔁 Làm lại giai đoạn {stage_title(ticket.stage)} ({await self.office.teams.name_of(by)})")
+        await office.wakes.drop_network(ticket.id, "retried by a person")  # a held wake would hold the new one too
         if ticket.assignee_actor_id:
             await office.wakes.enqueue(ticket.assignee_actor_id, WakeSource.MANUAL, ticket_id=ticket.id, payload={"retry": True})
         office.scheduler.kick()
@@ -1312,9 +1315,12 @@ class StageService:
             needs_viewer = viewer is not None
         elif running:
             status = StageStatus.WORKING
-        elif ticket.assignee_actor_id and await office.wakes.pending_for(ticket.assignee_actor_id, ticket.id):
+        elif ticket.assignee_actor_id and (wake := await office.wakes.pending_for(ticket.assignee_actor_id, ticket.id)):
             status = StageStatus.QUEUED
-            if same := office.scheduler.waiting.get(ticket.id):  # another build touches the same files
+            if wake.payload.get("network") and wake.not_before:
+                status = StageStatus.WAITING_NETWORK
+                label = f"chờ mạng, thử lại lúc {datetime.fromisoformat(wake.not_before).astimezone():%H:%M}"  # the office machine's time
+            elif same := office.scheduler.waiting.get(ticket.id):  # another build touches the same files
                 waiting, label = [same[0]], same[1]
         elif ticket.status == S.BLOCKED or await office.tickets.open_blockers(ticket.id):
             status = StageStatus.BLOCKED

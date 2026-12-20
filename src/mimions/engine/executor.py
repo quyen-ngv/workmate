@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -705,6 +706,7 @@ class Executor:
                     result.error, progressed=worked, stalled=stall.is_set(), command_killed=guard is not None and guard.stopped_since(mark)
                 )
                 result.failure_kind, result.retries = kind.value, retries
+                result.cut_command = next(reversed(running.values()), None) or None
                 if kind not in failures.RETRIED or retries >= len(delays):
                     return counted(result)
                 spent, spent_cost = _add(spent, spent_cost, result)
@@ -712,7 +714,7 @@ class Executor:
                     session = result.session_id or spec.resume_session_id
                     if session:
                         spec.resume_session_id = session
-                        spec.prompt = failures.resume_prompt(next(reversed(running.values()), None) or None)
+                        spec.prompt = failures.resume_prompt(result.cut_command)
                 delay = delays[retries]
                 retries += 1
                 await self.office.runs.event(
@@ -836,6 +838,23 @@ class Executor:
             await self._fallback(current, run_id, "Hết số bước của một lượt; tự làm tiếp từ chỗ đang dở.", to=S.TODO)
             await self._continue_later(actor_id, ticket.id, run_id)
             return RunStatus.SUCCEEDED, "hết số bước của một lượt, đang làm tiếp"
+
+        if result.status == TurnStatus.ERROR and result.failure_kind == failures.FailureKind.NETWORK and still_mine and not current.paused:
+            # Out of retries for the network (AO-36): the ticket waits for the network and runs again by itself.
+            result.error = failures.run_error(result.failure_kind, runtime, result.retries, result.error)
+            not_before = datetime.now(UTC) + timedelta(seconds=office.settings.network_probe_s)
+            api = failures.api_url(runtime, office.settings.network_probe_urls, os.environ)
+            await office.tickets.transition(
+                ticket.id, S.TODO, by="office", run_id=run_id, comment=f"⏳ Chờ mạng, thử lại lúc {not_before.astimezone():%H:%M}. {result.error}"
+            )
+            await office.wakes.wait_network(
+                actor_id,
+                ticket.id,
+                api=api,
+                command=result.cut_command,
+                not_before=not_before.isoformat(timespec="seconds"),
+            )
+            return RunStatus.FAILED, result.error
 
         if result.status in (TurnStatus.ERROR, TurnStatus.CANCELLED, TurnStatus.MAX_TURNS):
             if result.status == TurnStatus.ERROR:

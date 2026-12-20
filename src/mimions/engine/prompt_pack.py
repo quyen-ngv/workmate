@@ -24,6 +24,7 @@ from mimions.domain.org import Actor
 from mimions.domain.run import WakeRequest
 from mimions.domain.stage import StageDef, StageRun, StageTemplate
 from mimions.domain.work import Comment, Interaction, InteractionKind, Ticket
+from mimions.engine import failures
 from mimions.engine.context import active_first, skill_line, thinking_line
 
 DOSSIER_LIMIT = 12_000
@@ -490,6 +491,8 @@ def build(
             ]
         if reason.get("steer"):
             delta += ["", f"Direction from {reason.get('by') or 'a person'}: {reason['steer']}"]
+        if reason.get("retry") == "network":
+            delta += ["", failures.resume_prompt(reason.get("command"))]
     if changes:
         delta += ["", "Requirement changes recorded on this ticket (newest last; they override the description):"]
         delta += [f"- {c.body}" for c in changes]

@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from enum import StrEnum
 
 
@@ -24,6 +25,9 @@ class FailureKind(StrEnum):
 
 
 RETRIED = {FailureKind.NETWORK, FailureKind.RUNTIME_START}
+
+# The API each runtime calls; settings.network_probe_urls replaces one runtime's address without losing the others.
+DEFAULT_API_URLS = {"Claude": "https://api.anthropic.com", "Kiro": "https://q.us-east-1.amazonaws.com"}
 
 # TLS failures by their own words (Node/OpenSSL), never the bare word "certificate": a test or tool error naming a
 # certificate file is the AI's work, not the network.
@@ -110,7 +114,7 @@ def hint(kind: str | None, runtime: str, retries: int, error: str | None = None)
     """What a person needs to do (or that nothing is needed), after the office tried `retries` more times."""
     tried = f"đã thử lại {retries} lần; " if retries else ""
     if kind == FailureKind.NETWORK:
-        return f"{tried}kiểm tra kết nối mạng/API rồi bấm Thử lại"
+        return f"{tried}office chờ mạng rồi tự chạy lại; muốn chạy ngay thì bấm Thử lại"
     if kind == FailureKind.RUNTIME_START:
         if COMMAND_LINE_TOO_LONG.search(error or ""):
             return f"{tried}dòng lệnh khởi động {runtime} quá dài (WinError 206), không phải thiếu {runtime}; cần Dev xem"
@@ -131,6 +135,14 @@ def run_error(kind: str | None, runtime: str, retries: int, error: str | None) -
 def retry_title(kind: str | None, runtime: str, attempt: int, of: int, delay_s: float) -> str:
     """The activity line of an automatic retry."""
     return f"{runtime} · {label(kind)}: tự thử lại lần {attempt}/{of} sau {_duration(delay_s)}, không cần làm gì"
+
+
+def api_url(runtime: str, urls: Mapping[str, str], env: Mapping[str, str]) -> str:
+    """The API address a runtime calls, probed while its tickets wait for the network (AO-36). Claude follows
+    ANTHROPIC_BASE_URL when the machine sets one (a company proxy)."""
+    if runtime == "Claude" and env.get("ANTHROPIC_BASE_URL"):
+        return env["ANTHROPIC_BASE_URL"]
+    return urls.get(runtime) or DEFAULT_API_URLS[runtime]
 
 
 def resume_prompt(command: str | None) -> str:

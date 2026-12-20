@@ -46,6 +46,11 @@ class Settings(BaseModel):
     transient_retry_delays_s: list[float] = [30, 120, 300]
     # A rate-limited ticket waits this long before it runs again when neither the runtime nor the error text says when.
     rate_limit_wait_s: float = 300
+    # A turn that failed for the network after every retry waits for the network (AO-36): the API address of its
+    # runtime is probed this often, and a person is asked after this long without it.
+    network_probe_s: float = 60
+    network_wait_max_s: float = 86400
+    network_probe_urls: dict[str, str] = {}  # per runtime, over engine/failures.py DEFAULT_API_URLS
     cost_cap_ticket_usd: float = 0  # a ticket pauses and asks a person once its runs cost this much (0 = no cap)
     cost_cap_stage_usd: float = 0  # the same for one attempt of one stage
     context_window: int = 200_000  # tokens of the model's context, for the fill shown on a run

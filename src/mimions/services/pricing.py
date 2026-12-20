@@ -7,8 +7,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from mimions.domain.run import Usage
-from mimions.runtimes.router import is_kiro
+from mimions.domain.run import Usage, is_kiro
 
 
 @dataclass(frozen=True)

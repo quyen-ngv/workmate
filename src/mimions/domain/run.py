@@ -45,6 +45,11 @@ class WakeRequest(BaseModel):
     created_at: str = ""
 
 
+def is_kiro(model: str | None) -> bool:
+    """A model "kiro" / "kiro:<model>" runs on the Kiro CLI; anything else on Claude."""
+    return bool(model) and (model == "kiro" or str(model).startswith("kiro:"))
+
+
 class Usage(BaseModel):
     input_tokens: int = 0
     output_tokens: int = 0

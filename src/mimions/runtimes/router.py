@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-from mimions.domain.run import TurnResult
+from mimions.domain.run import TurnResult, is_kiro
 
 from .base import AgentRuntime, EventSink, ToolGate, TurnSpec
 
-
-def is_kiro(model: str | None) -> bool:
-    return bool(model) and (model == "kiro" or str(model).startswith("kiro:"))
+__all__ = ["RuntimeRouter", "is_kiro"]
 
 
 class RuntimeRouter:

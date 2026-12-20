@@ -340,9 +340,9 @@ def build_parser() -> argparse.ArgumentParser:
 async def cmd_eval(args: argparse.Namespace) -> int:
     """`mimions eval`: never opens the data directory; every case gets its own temporary office."""
     from mimions.domain.evalcase import EvalCaseError, case_files, format_table
-    from mimions.services.evals import EvalConfig, EvalRunner
+    from mimions.evals import EvalConfig, EvalRunner
 
-    logging.getLogger("mimions.services.evals").setLevel(logging.INFO)  # one line per case while a long run goes on
+    logging.getLogger("mimions.evals").setLevel(logging.INFO)  # one line per case while a long run goes on
     runner = EvalRunner(EvalConfig(model=args.model))
     paths = case_files([Path(p) for p in args.cases])
     try:

@@ -87,7 +87,8 @@ class WebhookService:
                 result = await self._on_push(connection_id, event)
             elif event.kind.startswith("pr_") or event.kind == "ci":  # a CI status changed: its pull request is read now
                 done = await office.prs.poll()
-                result = "; ".join(done) or "pull requests checked"
+                made = await office.ci_main.on_event(connection_id, event) if event.kind == "ci" else ""  # main branch: tickets (AO-39)
+                result = "; ".join([*done, made] if made else done) or "pull requests checked"
             else:
                 result = "ignored"
         except Exception as exc:  # one bad delivery must not take the office down

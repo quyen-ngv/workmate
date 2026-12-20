@@ -10,18 +10,14 @@ names of `source_get` / `source_search`.
 from __future__ import annotations
 
 import asyncio
-import base64
-import os
 import re
 from pathlib import Path
 from typing import Any
 
-from mimions.codeintel.sync import auth_env
-from mimions.core.http import git_tls_config
 from mimions.domain.errors import OfficeError
 from mimions.domain.work import ProjectAccess
 from mimions.ports.connection import Capability, ConnectionSpec, ConnectorError, Scope
-from mimions.services.atlassian import code_hosts, parse_pr, pr_host
+from mimions.services.atlassian import code_hosts, parse_pr, pr_host, push_branch, run_git
 from mimions.services.checks import ui_evidence_markdown
 
 from .registry import ToolCtx, ToolDef, ToolError, schema, source_ref
@@ -144,19 +140,6 @@ async def wiki_page(args: dict[str, Any], ctx: ToolCtx) -> str:
 # ---- pull requests -----------------------------------------------------------------------------------------
 
 
-async def _git(cwd: Path, *args: str, timeout: float = 120, env: dict[str, str] | None = None) -> tuple[int, str]:
-    """`env`: extra variables for this one git process (credentials and TLS settings never go into argv or .git/config)."""
-    proc = await asyncio.create_subprocess_exec(
-        "git", "-C", str(cwd), *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env={**os.environ, **env} if env else None
-    )
-    try:
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout)
-    except TimeoutError:
-        proc.kill()
-        return 124, "timeout"
-    return proc.returncode or 0, out.decode("utf-8", "replace").strip()
-
-
 async def pr_create(args: dict[str, Any], ctx: ToolCtx) -> str:
     office = ctx.office
     scope = await _scope(ctx)
@@ -194,7 +177,10 @@ async def open_pull_request(
             "or a person sets the project's connection and repository in Cài đặt › Repo / dự án."
         )
     destination = destination or (project.main_branch if project else "main")
-    branch = await push_branch(office, ticket_id, workspace, hosts, repo=repo, destination=destination)
+    try:
+        branch = await push_branch(office, ticket_id, workspace, hosts, repo=repo, destination=destination)
+    except OfficeError as exc:
+        raise ToolError(str(exc)) from exc
     evidence = ui_evidence_markdown(await office.stages.ui_evidence(ticket.id)) if ticket.stage else ""
     if evidence:  # screenshots of the AC [ui] or why none could be taken (SI-23)
         description = f"{description.rstrip()}\n\n{evidence}".lstrip()
@@ -213,49 +199,6 @@ async def open_pull_request(
     await office.tickets.add_comment(ticket.id, f"🔗 PR #{pr['id']}: {url}", author_kind="actor", author_id=author)
     office.bus.publish("ticket.updated", ticket=(await office.tickets.get(ticket.id)).model_dump())
     return f"Opened PR #{pr['id']} {url} ({branch} → {destination}). It is linked to the ticket."
-
-
-async def push_branch(office: Any, ticket_id: int, workspace: Path, hosts: list[Any], *, repo: str = "", destination: str = "") -> str:
-    """Push the ticket's branch to its remote (before a pull request, and before an external check at stage build,
-    AO-37). Returns the branch; raises ToolError when it cannot."""
-    ticket = await office.tickets.get(ticket_id)
-    project = await office.projects.get(ticket.project_id) if ticket.project_id else None
-    if project is not None and project.code_connection and not hosts:
-        raise ToolError(f"The code host connection «{project.code_connection}» is off, missing its secret or cannot write: a person fixes it in Cài đặt › Kết nối.")
-    bound = hosts[0] if project is not None and project.code_connection else None  # the project's own code host
-    if bound is not None and not repo:
-        raise ToolError("The project has a code host connection but no repository: a person sets it in Cài đặt › Repo / dự án.")
-    code, branch = await _git(workspace, "rev-parse", "--abbrev-ref", "HEAD")
-    if code != 0 or branch in ("HEAD", ""):
-        raise ToolError("The workspace is not on a branch.")
-    destination = destination or (project.main_branch if project else "main")
-    if branch == destination:
-        raise ToolError(f"You are on {destination}; work on the ticket branch.")
-    try:
-        auth = await bound.git_auth(repo, write=True) if bound is not None else None
-    except OfficeError as exc:
-        raise ToolError(str(exc)) from exc
-    if auth is not None:
-        # The branch goes to the connection's repository with the connection's credential, handed to git through its
-        # environment only: nothing is written to .git/config and the token is redacted from whatever git prints.
-        for secret in (auth.password, auth.bearer, base64.b64encode(f"{auth.username}:{auth.password}".encode()).decode() if auth.password else ""):
-            office.redact.register(secret)
-        code, out = await _git(workspace, "push", auth.url, f"HEAD:refs/heads/{branch}", env=auth_env(auth, git_tls_config()))
-        out = office.redact(out)
-        _code, origin = await _git(workspace, "remote", "get-url", "origin")
-        if code == 0 and _code == 0 and origin and bound.same_repo(origin) is False:
-            await office.tickets.add_comment(
-                ticket.id,
-                f"⚠️ origin của thư mục làm việc ({re.sub(r'://[^/@]+@', '://', origin)[:200]}) không phải repo «{bound.repo.slug}» của kết nối "
-                f"«{bound.spec.id}». Nhánh {branch} đã được push lên repo của kết nối, pull request mở ở đó.",
-                author_kind="system",
-                author_id=None,
-            )
-    else:  # no connection bound to the project: the folder's own remote and whatever credential git has on this machine
-        code, out = await _git(workspace, "push", "-u", "origin", branch)
-    if code != 0:
-        raise ToolError(f"git push failed: {out[-800:]}")
-    return branch
 
 
 async def _ticket_pr(args: dict[str, Any], ctx: ToolCtx, *, write: bool = False) -> tuple[Any, str, int]:
@@ -317,7 +260,7 @@ async def repo_fetch(args: dict[str, Any], ctx: ToolCtx) -> str:
     name = re.sub(r"[^a-z0-9\-]+", "-", (str(args.get("name") or "") or url.rstrip("/").split("/")[-1].removesuffix(".git")).lower()).strip("-")[:40] or "repo"
     target = office.settings.data_dir / "refs" / name
     if (target / ".git").exists():
-        code, out = await _git(target, "pull", "--ff-only", timeout=300)
+        code, out = await run_git(target, "pull", "--ff-only", timeout=300)
     else:
         target.parent.mkdir(parents=True, exist_ok=True)
         proc = await asyncio.create_subprocess_exec(

@@ -59,7 +59,7 @@ def red(name: str = "pytest") -> CiCheck:
 
 
 def push_red(commit: str, *checks: CiCheck) -> None:
-    FakeCodeHost.head = commit
+    FakeCodeHost.pr_head = commit
     FakeCodeHost.checks[commit] = list(checks) or [red()]
 
 
@@ -323,7 +323,7 @@ async def test_ac8_reopened_stage_pr_asks_a_person_again_after_two_more_rounds(o
 
 async def test_ac9_commit_without_checks_is_no_ci_and_wakes_nobody(office: Office) -> None:
     ticket = await ticket_at_pr(office)
-    FakeCodeHost.head = "a1b2c3"
+    FakeCodeHost.pr_head = "a1b2c3"
 
     await office.prs.poll()
 

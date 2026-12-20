@@ -1,7 +1,7 @@
 // Team copilot UI: teams and tickets on the left (herdr-like), tabs on top, one or two ticket panes, and a side
 // panel with Files / Changes / Dossier / Nguồn / Rules / Access. Everything is live through the office's WebSocket.
 
-import { answeredText, cardList, sideOrder } from "./cards.js";
+import { answeredText, cardList, inboxTickets, sideOrder, systemLine } from "./cards.js";
 import { icon } from "./icons.js";
 import { mountIde } from "./ide.js";
 import { ciLink, ciView } from "./ci.js";
@@ -385,7 +385,8 @@ function restartLine() {
 }
 
 function renderSidebar() {
-  const { needs_you, closed_count } = state.board;
+  const { closed_count } = state.board;
+  const needsYou = inboxTickets(state.board.tickets).length;  // the number "Cần tôi" lists (AO-52)
   // the mouse is on the list: rows keep their places (a click lands on the ticket aimed at), their dots still change
   const tickets = sideOrder(state.overSide ? state.sideShown : null, state.board.tickets);
   state.sideShown = tickets.map((t) => t.ticket);
@@ -403,7 +404,7 @@ function renderSidebar() {
         </div>`).join("")}` : "";
   $("#sidebar").innerHTML = `
     <div class="brand"><img class="logo" src="/static/team/logo.svg" alt=""> Mimions
-      ${needs_you ? `<span class="badge" title="Việc đang chờ bạn">${needs_you} cần bạn</span>` : ""}</div>
+      ${needsYou ? `<span class="badge" title="Việc đang chờ bạn">${needsYou} cần bạn</span>` : ""}</div>
     ${restartLine()}
     <div class="side-scroll">
       <button class="space chat-home ${state.focus ? "" : "on"}" data-chat-home><span class="ico">${icon("chat-bubble-left-right")}</span><span class="name">Trò chuyện với ${esc(state.chat.ai?.name || "Mimions")}</span>${state.chat.pending.length ? `<span class="badge">${state.chat.pending.length}</span>` : ""}</button>
@@ -420,7 +421,7 @@ function renderSidebar() {
     </div>
     <div class="side-foot">
       <button class="me" data-me title="Tên ghi vào lịch sử cho thao tác trên trình duyệt này. Bấm để đổi (để trống = Owner, chủ máy).">${icon("user-circle")} ${esc(meName())}${state.me === "user" ? " (chủ máy)" : ""}</button>
-      <button data-page="inbox">Cần tôi ${needs_you ? `(${needs_you})` : ""}</button>
+      <button data-page="inbox">Cần tôi ${needsYou ? `(${needsYou})` : ""}</button>
       <button data-page="metrics">Số đo</button><button data-page="rules">Rules</button><button data-page="kb">Kiến thức</button><button data-page="connections">Kết nối</button><button data-page="standard">Chuẩn tài liệu</button><button data-page="setup">Cài đặt</button>
     </div>`;
   $(".side-scroll", $("#sidebar")).scrollTop = scroll;
@@ -454,7 +455,7 @@ function chatMessage(m) {
   if (m.author_kind === "user") {
     return `<div class="ev comment mine"><div class="bubble"><div class="when">Bạn · ${esc(fmtTime(m.created_at))}</div>${esc(m.body)}</div></div>`;
   }
-  if (m.author_kind === "system") return `<div class="chat-sys">${esc(m.body)}</div>`;
+  if (m.author_kind === "system") return systemLine(m, esc);
   const actions = (m.meta?.actions || []).map((a) => chatAction(a.page, a.label)).join("");
   return `<div class="chat-ai"><div class="when">${icon("sparkles")} ${esc(state.chat.ai?.name || "AI")} · ${esc(fmtTime(m.created_at))}</div>
     <div class="doc">${md(m.body)}</div>${actions ? `<div class="opts">${actions}</div>` : ""}</div>`;
@@ -1167,6 +1168,7 @@ function mergeButton(m) {
 
 function renderPane(key) {
   if (key === CHAT) return renderChat();
+  renderInboxCards(key);
   const el = $(`.pane[data-pane="${CSS.escape(key)}"]`);
   if (el && isIde(key)) return renderIde(key, el);
   const d = state.details[key];
@@ -1517,9 +1519,25 @@ function pageReopen(key) {
   body.dataset.page = "reopen";
 }
 
+// "Cần tôi" (AO-52): each ticket waiting for the viewer with its cards, answered right here. A box is a [data-pane]
+// of its ticket, so the cards' buttons work as on the ticket's pane; renderPane(key) draws it again.
 async function pageInbox() {
-  const mine = state.board.tickets.filter((t) => t.needs_viewer || t.status === "needs_you");
-  sheet("Cần tôi", mine.length ? `<table class="list"><tr><th>Việc</th><th>Giai đoạn</th><th>Đang chờ</th></tr>${mine.map((t) => `<tr><td><a href="#" data-open="${esc(t.ticket)}">${esc(t.ticket)} · ${esc(t.title)}</a></td><td>${esc(t.stage_title)}</td><td>${esc((t.who || []).join(", "))}</td></tr>`).join("")}</table>` : `<div class="empty">Không có gì đang chờ bạn.</div>`);
+  const mine = inboxTickets(state.board.tickets);
+  await Promise.all(mine.map((t) => loadTicket(t.ticket)));
+  const body = sheet("Cần tôi", mine.map((t) => `<div class="inbox-item">
+      <div><a href="#" data-open="${esc(t.ticket)}">${esc(t.ticket)} · ${esc(t.title)}</a> <span class="hint">${esc(t.stage_title || t.status_label)}</span></div>
+      <div class="cards" data-pane="${esc(t.ticket)}" data-inbox="${esc(t.ticket)}"></div></div>`).join("") || `<div class="empty">Không có gì đang chờ bạn.</div>`);
+  body.dataset.page = "inbox";
+  for (const t of mine) renderInboxCards(t.ticket);
+}
+
+function renderInboxCards(key) {
+  const box = $(`#overlay [data-inbox="${CSS.escape(key)}"]`);
+  if (!box) return;
+  const cards = paneCards(key, state.details[key]?.detail.pending || []);
+  // the AI stopped for a person without a card: its last comment, on the ticket, says what for
+  box.innerHTML = cards.map((item) => cardHtml(item, key)).join("") || `<div class="hint">AI đang chờ người: mở ticket để xem.</div>`;
+  paintCards(box);
 }
 
 // Outcome numbers (AO-31): computed by the office from what it already stores; one project or all, a number of days.
@@ -2054,6 +2072,7 @@ function projectForm(p, projectOpts) {
       <label>Kết nối code<select data-pf="code_connection" title="Code host chứa repo này: push, pull request và webhook đi qua kết nối này">${projectOpts.conn ? projectOpts.conn(p.code_connection || "") : ""}</select></label>
       <label>Repo trên code host<input data-pf="repo_url" value="${esc(p.repo_url || "")}" placeholder="ICONNECT/tcbs-bond-trading hoặc dán link"></label>
       <label>Nhánh chính<input data-pf="main_branch" value="${esc(p.main_branch || "")}" placeholder="vd. master, develop"></label>
+      <label class="check" title="Webhook CI của GitHub hoặc Bitbucket Cloud báo check đỏ trên nhánh chính: office tạo ticket quick kèm log đã lọc; lỗi lặp lại thì thêm comment vào ticket đang mở"><input type="checkbox" data-pf-ci-tickets ${p.ci_tickets ? "checked" : ""}> Tạo ticket khi CI nhánh chính đỏ</label>
       <label>Lệnh test<textarea data-pf="test" rows="1" placeholder="vd. mvn -q test" title="Nhiều lệnh: mỗi dòng một lệnh">${esc(p.test)}</textarea></label>
       <label>Lệnh build<textarea data-pf="build" rows="1" placeholder="vd. mvn -q package -DskipTests" title="Nhiều lệnh: mỗi dòng một lệnh">${esc(p.build)}</textarea></label>
       <label>Lệnh lint<textarea data-pf="lint" rows="1" title="Nhiều lệnh: mỗi dòng một lệnh">${esc(p.lint)}</textarea></label>
@@ -2200,7 +2219,8 @@ document.addEventListener("click", (e) => {
     const timeouts = Object.fromEntries(Object.entries(kvParse(v("timeouts"))).map(([name, s]) => [name, Number(s)]));
     if (Object.values(timeouts).some((s) => !Number.isInteger(s) || s <= 0)) throw new Error("Timeout: mỗi dòng LỆNH=SỐ GIÂY, vd. test=1800");
     const build = { setup: v("setup"), timeouts, env: kvParse(v("env")), on_edit: v("on_edit"), on_edit_files: v("on_edit_files").split(/[\s,]+/).filter(Boolean) };
-    const r = await api("/api/setup/project", { method: "POST", body: { id: ds.saveProject === "new" ? null : ds.saveProject, name: v("name"), path: v("path"), repo_url: v("repo_url") || null, code_connection: v("code_connection"), main_branch: v("main_branch"), test: v("test"), build: v("build"), lint: v("lint"), ui_seed: v("ui_seed"), ui_start: v("ui_start"), ui_url: v("ui_url"), ui_paths: v("ui_paths"), ...build } });
+    const ciTickets = Boolean($("[data-pf-ci-tickets]", box)?.checked);
+    const r = await api("/api/setup/project", { method: "POST", body: { id: ds.saveProject === "new" ? null : ds.saveProject, name: v("name"), path: v("path"), repo_url: v("repo_url") || null, code_connection: v("code_connection"), main_branch: v("main_branch"), ci_tickets: ciTickets, test: v("test"), build: v("build"), lint: v("lint"), ui_seed: v("ui_seed"), ui_start: v("ui_start"), ui_url: v("ui_url"), ui_paths: v("ui_paths"), ...build } });
     toast(r.imported_rules.length ? `Đã lưu · nhập ${r.imported_rules.length} quy ước từ repo` : "Đã lưu");
     await pageSetup();
     for (const w of r.warnings || []) toast(`Lưu ý: ${w}`, true);

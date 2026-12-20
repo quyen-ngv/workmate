@@ -12,8 +12,27 @@ from .test_answered_cards import BASE, browser  # noqa: F401  (fixture)
 from .test_ui_overhaul import CLIS, FakeOffice, open_page, shot
 
 
+OLLAMA = {"id": "ollama-may", "name": "Ollama", "base_url": "http://127.0.0.1:11434/v1", "models": {"qwen2.5-coder:32b": {"tools": True}, "llama3.1:8b": {"tools": True}}}
+REASONER = {"input_price": 0.55, "output_price": 2.19, "context_window": 128000, "tools": False}
+
+
 class ModelOffice(FakeOffice):
-    """GET /api/setup/clis?prefix= answers that one CLI, now signed in, as the real "Kiểm tra" does."""
+    """GET /api/setup/clis?prefix= answers that one CLI, now signed in, as the real "Kiểm tra" does. `local` is what
+    GET /api/connections/local finds; `stage_models` the office's model per stage; `extra_providers` more connections."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.local: list[dict] = []
+        self.stage_models: dict[str, str] = {}
+        self.extra_providers: list[dict] = []
+
+    def answers(self) -> dict:
+        answers = super().answers()
+        [models] = [a for a in answers["/api/connections"] if a["name"] == "openai_compatible"]
+        models["connections"] = [*models["connections"], *self.extra_providers]
+        answers["/api/connections/local"] = self.local
+        answers["/api/setup"]["ai"]["stage_models"] = self.stage_models
+        return answers
 
     async def handle(self, route: Route) -> None:
         url = route.request.url[len(BASE):]
@@ -79,6 +98,47 @@ async def test_ao101_ac3_failed_catalog_update_shows_the_error_on_the_page(conne
     await connections.click("[data-catalog-update]")
 
     await expect(connections.locator("[data-catalog-error]")).to_contain_text("Danh mục cũ vẫn dùng")  # TC-6
+
+
+# ---- AC-7: an LLM server running here is one click away ------------------------------------------------------------
+
+
+async def test_ao101_ac7_local_server_card_adds_the_connection_in_one_click(browser, office: ModelOffice) -> None:  # noqa: F811
+    office.local = [OLLAMA]
+    page = await open_page(browser, office, focus=None)
+    await page.click('[data-page="connections"]')
+    await page.locator('[data-local="ollama-may"]').wait_for()
+    await shot(page, "ao101-ac7-local")
+
+    await page.click('[data-local-add="ollama-may"]')
+
+    await posted(office, 1)
+    assert office.posted[0] == ("/api/connections", {"id": "ollama-may", "use": "openai_compatible", "config": {"base_url": OLLAMA["base_url"], "models": OLLAMA["models"]}})  # TC-21
+    await page.close()
+
+
+async def test_ao101_ac8_no_local_server_shows_no_card(connections: Page) -> None:
+    cards = connections.locator("[data-local]")
+
+    await expect(cards).to_have_count(0)  # TC-24
+
+
+# ---- AC-15: the stage picker shows price and the tool calling warning --------------------------------------------
+
+
+async def test_ao101_ac15_stage_picker_line_shows_price_and_no_tool_calling(browser, office: ModelOffice) -> None:  # noqa: F811
+    office.stage_models = {"reviewer": "deepseek:deepseek-reasoner"}
+    reasoner = {"id": "deepseek", "use": "openai_compatible", "enabled": True, "write": False, "description": "", "secret_ref": "conn_deepseek",
+                "config": {"base_url": "https://api.deepseek.com", "models": {"deepseek-reasoner": {}}}, "models_effective": {"deepseek-reasoner": REASONER}, "health": {"state": "ok"}}
+    office.extra_providers = [reasoner]
+    page = await open_page(browser, office, focus=None)
+    await page.click('[data-page="setup"]')
+    option = page.locator('[data-stage-model="reviewer"] option[value="deepseek:deepseek-reasoner"]')
+
+    await expect(option).to_have_text("deepseek · deepseek-reasoner · $0.55 / $2.19 mỗi 1M · không có tool calling")  # TC-39
+    await page.click('[data-stage-models] [data-model-browse]')
+    await shot(page, "ao101-ac15-stage-picker")
+    await page.close()
 
 
 # ---- AC-9: one card per CLI with its state and "Kiểm tra" ------------------------------------------------------------

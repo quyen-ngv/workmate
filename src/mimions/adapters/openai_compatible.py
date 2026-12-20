@@ -7,12 +7,13 @@ key is the optional secret `api_key`: a local server has none, and then no Autho
 
 from __future__ import annotations
 
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 
 import httpx
 from pydantic import BaseModel, Field, field_validator
 
 from mimions.adapters._http import TIMEOUT_S, Http, tls
+from mimions.domain.provider_templates import API_KEY_HEADER
 from mimions.ports.connection import Capability, ConnectorError, Health
 
 NAME = "openai_compatible"
@@ -21,19 +22,22 @@ CHAT_TIMEOUT_S = 600.0  # one answer of a large model on a slow local machine
 
 
 class ModelInfo(BaseModel):
-    """What a person says about one model of the provider. Prices in USD per million tokens; None = not known."""
+    """What a person says about one model of the provider. Prices in USD per million tokens; None = not said, so the
+    model catalog (AO-101) tells, and a flag nobody knows reads as tools on, vision and reasoning off."""
 
     input_price: float | None = Field(default=None, ge=0)
     output_price: float | None = Field(default=None, ge=0)
     context_window: int | None = Field(default=None, gt=0)
-    tools: bool = True  # tool calling: a model without it cannot work a ticket (AO-69 Q5)
-    vision: bool = False
-    reasoning: bool = False  # takes `reasoning_effort`
+    tools: bool | None = None  # tool calling: a model without it cannot work a ticket (AO-69 Q5)
+    vision: bool | None = None
+    reasoning: bool | None = None  # takes `reasoning_effort`
 
 
 class ProviderConfig(BaseModel):
     base_url: str = Field(description="Địa chỉ API, vd https://openrouter.ai/api/v1 hoặc http://localhost:11434/v1")
     models: dict[str, ModelInfo] = Field(default_factory=dict, description="id model → giá, context window, cờ tools/vision/reasoning")
+    catalog: str | None = Field(default=None, description="id nhà cung cấp trong danh mục models.dev, vd openrouter: giá/context của model chưa khai lấy từ đó")
+    auth_header: Literal["bearer", "api-key"] = Field(default="bearer", description="Cách gửi API key: Authorization Bearer, hoặc header api-key (Azure OpenAI)")
 
     @field_validator("base_url")
     @classmethod
@@ -49,7 +53,7 @@ def merge_models(known: dict[str, Any], found: list[str]) -> dict[str, Any]:
     GET /models named that were not listed yet."""
     merged = dict(known)
     for model_id in found:
-        merged.setdefault(model_id, ModelInfo().model_dump())
+        merged.setdefault(model_id, {})  # nothing said: the catalog tells
     return merged
 
 
@@ -64,7 +68,9 @@ class OpenAICompatible:
     def __init__(self, config: ProviderConfig, secret: dict[str, str], *, transport: Any = None) -> None:
         self.config = config
         api_key = secret.get("api_key") or ""
-        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        headers = {}
+        if api_key:
+            headers = {"api-key": api_key} if config.auth_header == API_KEY_HEADER else {"Authorization": f"Bearer {api_key}"}
         client = httpx.AsyncClient(
             base_url=config.base_url, headers=headers, transport=transport, verify=tls(transport), timeout=httpx.Timeout(CHAT_TIMEOUT_S, connect=TIMEOUT_S)
         )

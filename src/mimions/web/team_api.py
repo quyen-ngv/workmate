@@ -1104,6 +1104,24 @@ def register_setup(app: FastAPI, office: Office) -> None:
         office.claude_login.clear()
         return {"ok": True, "configured": False}
 
+    @app.get("/api/model-catalog")
+    async def model_catalog() -> dict[str, Any]:
+        """Where the model catalog in use comes from (AO-101), with the ready-made providers and their suggested models."""
+        return {**office.model_catalog.summary(), "templates": office.model_catalog.templates()}
+
+    @app.post("/api/model-catalog/update")
+    async def model_catalog_update() -> dict[str, Any]:
+        """Download the catalog from models.dev now: the only time the office calls it (AO-101 CD-1)."""
+        from mimions.services.model_catalog import CatalogUpdateError
+
+        try:
+            summary = await office.model_catalog.update()
+        except CatalogUpdateError as exc:
+            raise HTTPException(502, f"Không cập nhật được danh mục: {exc}. Danh mục đang dùng được giữ nguyên.") from exc
+        await office.audit.record("model_catalog:update", "updated", detail={"providers": summary["providers"], "models": summary["models"]})
+        office.bus.publish("connections.changed", id="model-catalog")
+        return summary
+
     @app.post("/api/projects/{project_id}/permissions")
     async def project_permissions(project_id: str, body: PermissionsBody) -> dict[str, Any]:
         """The project's permission mode and its "always allow" rules (removing a rule asks again next time)."""

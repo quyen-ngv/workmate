@@ -70,6 +70,7 @@ from mimions.services.mcp_servers import McpServerService
 from mimions.services.mcp_tokens import McpTokenService
 from mimions.services.memory import MemoryService
 from mimions.services.merges import MergeService
+from mimions.services.model_catalog import ModelCatalog
 from mimions.services.network_wait import NetworkWaitService
 from mimions.services.notices import ChatNotifier
 from mimions.services.org import OrgService
@@ -166,6 +167,7 @@ class Office:
         adapter_http.set_tls(core_http.ssl_context)  # adapters verify TLS with what the office trusts
         self.connections = ConnectionService(self)  # accounts on outside systems (Jira, Confluence, Bitbucket, GitHub…)
         self.providers = ProviderService(self)  # model providers over the OpenAI API: "<connection id>:<model>" (AO-69)
+        self.model_catalog = ModelCatalog(settings.data_dir)  # the models' prices and context from models.dev (AO-101)
         self.codeintel = CodeIntelService(self)  # the code index, the code graph and the service map
         self.webhooks = WebhookService(self)  # events pushed by code hosts (POST /hooks/<connection>)
         self.ci_main = MainCiTickets(self)  # red CI on a project's main branch becomes a quick ticket (AO-39)

@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -20,6 +21,7 @@ from mimions.runtimes.base import TurnSpec
 from mimions.runtimes.router import is_kiro
 from mimions.services.chat import handle
 from mimions.services.checks import command_list, run_argv
+from mimions.services.models import pick_effort, pick_model, ticket_models
 from mimions.services.runs import ticket_session_key
 from mimions.tools import groups as tool_groups
 from mimions.tools.atlassian_tools import ATLASSIAN_TOOLS
@@ -102,9 +104,13 @@ class Executor:
             if stage_run is not None:
                 read_dirs += await self._reference_dirs(ticket, project)
             team = await office.teams.get_team(ticket.team_id) if stage_run is not None and ticket.team_id else None
+            effort = office.settings.ai_effort
             if stage_run is not None:
-                model = office.settings.ai_model or actor.model or position.model or office.settings.default_model
-                model = (team.settings.model if team else None) or model
+                # read once, when the run starts: a change while it runs is for the next run (AO-10 BR-4)
+                chosen = ticket_models(ticket.models_json)
+                levels = [team.settings.model if team else None, office.settings.ai_model, actor.model, position.model]
+                model = pick_model(chosen, stage_run.stage, [*levels, office.settings.default_model])
+                effort = pick_effort(chosen, stage_run.stage, effort)
             else:
                 model = _model_for(office, actor, position)
             session_key = ticket_session_key(actor.id, ticket.id)
@@ -126,6 +132,7 @@ class Executor:
                 read_dirs=read_dirs,
                 seen_change_id=changes[-1].id if changes else 0,
                 seen_steer_id=await office.tickets.last_comment_id(ticket.id, "steer"),
+                check_log_dirs=[office.settings.runs_dir / ticket_run for ticket_run in await office.runs.ids_for_ticket(ticket.id)],
             )
             await office.sources.ensure(ticket)  # a ticket from before SI-39 gets its sources now
             new_comments, first_run = await self._new_comments(actor.id, actor.name, ticket.id, run_id)
@@ -202,7 +209,7 @@ class Executor:
                 cwd=ws.path,
                 system_prompt=system,
                 model=model,
-                effort=office.settings.ai_effort,
+                effort=effort,
                 tools=position.tools,
                 coding_preset=position.prompt_preset == "claude_code",
                 resume_session_id=resume,
@@ -684,7 +691,13 @@ class Executor:
                 await self.office.runs.event(
                     spec.run_id,
                     "turn",
-                    {"status": result.status.value, "usage": result.usage.model_dump(), "cost_usd": result.cost_usd, "error": result.error},
+                    {
+                        "status": result.status.value,
+                        "usage": result.usage.model_dump(),
+                        "effort": spec.effort,
+                        "cost_usd": result.cost_usd,
+                        "error": result.error,
+                    },
                 )
                 if result.status != TurnStatus.ERROR:
                     return counted(result)
@@ -693,6 +706,7 @@ class Executor:
                     result.error, progressed=worked, stalled=stall.is_set(), command_killed=guard is not None and guard.stopped_since(mark)
                 )
                 result.failure_kind, result.retries = kind.value, retries
+                result.cut_command = next(reversed(running.values()), None) or None
                 if kind not in failures.RETRIED or retries >= len(delays):
                     return counted(result)
                 spent, spent_cost = _add(spent, spent_cost, result)
@@ -700,7 +714,7 @@ class Executor:
                     session = result.session_id or spec.resume_session_id
                     if session:
                         spec.resume_session_id = session
-                        spec.prompt = failures.resume_prompt(next(reversed(running.values()), None) or None)
+                        spec.prompt = failures.resume_prompt(result.cut_command)
                 delay = delays[retries]
                 retries += 1
                 await self.office.runs.event(
@@ -824,6 +838,23 @@ class Executor:
             await self._fallback(current, run_id, "Hết số bước của một lượt; tự làm tiếp từ chỗ đang dở.", to=S.TODO)
             await self._continue_later(actor_id, ticket.id, run_id)
             return RunStatus.SUCCEEDED, "hết số bước của một lượt, đang làm tiếp"
+
+        if result.status == TurnStatus.ERROR and result.failure_kind == failures.FailureKind.NETWORK and still_mine and not current.paused:
+            # Out of retries for the network (AO-36): the ticket waits for the network and runs again by itself.
+            result.error = failures.run_error(result.failure_kind, runtime, result.retries, result.error)
+            not_before = datetime.now(UTC) + timedelta(seconds=office.settings.network_probe_s)
+            api = failures.api_url(runtime, office.settings.network_probe_urls, os.environ)
+            await office.tickets.transition(
+                ticket.id, S.TODO, by="office", run_id=run_id, comment=f"⏳ Chờ mạng, thử lại lúc {not_before.astimezone():%H:%M}. {result.error}"
+            )
+            await office.wakes.wait_network(
+                actor_id,
+                ticket.id,
+                api=api,
+                command=result.cut_command,
+                not_before=not_before.isoformat(timespec="seconds"),
+            )
+            return RunStatus.FAILED, result.error
 
         if result.status in (TurnStatus.ERROR, TurnStatus.CANCELLED, TurnStatus.MAX_TURNS):
             if result.status == TurnStatus.ERROR:

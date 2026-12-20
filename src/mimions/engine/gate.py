@@ -56,6 +56,8 @@ class OfficeGate:
     stats: RunStats = field(default_factory=RunStats)
     # The team's outside MCP servers of this run: server → globs of its tools that run without asking (set by the executor)
     mcp_allowed: dict[str, list[str]] = field(default_factory=dict)
+    # runs/<run_id> folders of the ticket's runs: the AI may read the check logs in them (set by the executor, AO-42)
+    check_log_dirs: list[Path] = field(default_factory=list)
 
     async def before_tool(self, tool: str, args: dict[str, Any], tool_use_id: str | None) -> GateResult:
         office = self.office
@@ -97,7 +99,7 @@ class OfficeGate:
         project = await self._project()
         check = await evaluate_call(
             office, self.actor.id, self.position, project, self.workspace, self.read_dirs, self.tainted, self.policies,
-            tool, args, on_ticket=self.ticket_id is not None, mcp_allowed=self.mcp_allowed,
+            tool, args, on_ticket=self.ticket_id is not None, mcp_allowed=self.mcp_allowed, check_log_dirs=self.check_log_dirs,
         )
         verdict = check.verdict
         if check.env_dump:
@@ -227,6 +229,7 @@ async def evaluate_call(
     *,
     on_ticket: bool,
     mcp_allowed: dict[str, list[str]] | None = None,
+    check_log_dirs: list[Path] | None = None,
 ) -> CallCheck:
     """The permission decision for one call: env dump, team policies, then the policy engine with the project's mode
     and the "always allow" rules as they are now. The gate and the re-check of pending cards share it."""
@@ -252,6 +255,7 @@ async def evaluate_call(
         mode=project.permission_mode if project else "workspace",
         project_commands=_profile_commands(project),
         mcp_allowed=mcp_allowed or {},
+        check_log_dirs=check_log_dirs or [],
     )
     return CallCheck(office.policy.decide(tool, args, ctx, external=acts_outside(tool)))
 

@@ -56,11 +56,13 @@ from mimions.services.mcp_servers import McpServerService
 from mimions.services.mcp_tokens import McpTokenService
 from mimions.services.memory import MemoryService
 from mimions.services.merges import MergeService
+from mimions.services.network_wait import NetworkWaitService
 from mimions.services.notices import ChatNotifier
 from mimions.services.org import OrgService
 from mimions.services.projects import ProjectService
 from mimions.services.proposals import ProposalService
 from mimions.services.prwatch import PullRequestWatcher
+from mimions.services.restart import RestartService
 from mimions.services.review import ReviewService
 from mimions.services.rules import RuleService
 from mimions.services.runs import RunService
@@ -124,6 +126,7 @@ class Office:
         self.jira = JiraMirror(self)
         self.rules = RuleService(self, settings.data_dir / "rules")
         self.prs = PullRequestWatcher(self)
+        self.network_wait = NetworkWaitService(self)  # tickets waiting for the network run again once it is back (AO-36)
         self.review = ReviewService(self)
         self.access = AccessService(self)
         self.knowledge = KnowledgeService(self)
@@ -155,6 +158,7 @@ class Office:
         )
         self.executor = Executor(self)
         self.scheduler = Scheduler(self, settings.max_concurrent_runs)
+        self.restart = RestartService(self)  # "Khởi động lại khi rảnh" asked by a person (AO-41)
         self.notifier = ChatNotifier(self)
         self.telegram: Any = None  # channels.telegram.TelegramBridge once a bot token is configured
         self._tasks: list[asyncio.Task[None]] = []
@@ -189,9 +193,11 @@ class Office:
             self._tasks.append(asyncio.create_task(self.scheduler.run_forever(), name="scheduler"))
             self._tasks.append(asyncio.create_task(run_timers(self), name="timers"))
             self._tasks.append(asyncio.create_task(self._self_improve_loop(), name="self-improve"))
+            self._tasks.append(asyncio.create_task(self.restart.run_forever(), name="restart"))
             # the mirror asks each cycle whether a tracker is connected: one added later is mirrored without a restart
             self._tasks.append(asyncio.create_task(self.jira.run_forever(), name="jira"))
             self._tasks.append(asyncio.create_task(self.prs.run_forever(), name="pull-requests"))
+            self._tasks.append(asyncio.create_task(self.network_wait.run_forever(), name="network-wait"))
             self._tasks.append(asyncio.create_task(self.access.run_forever(), name="access-expiry"))
             self._tasks.append(asyncio.create_task(self.workspace_care.run_forever(), name="workspace-sweep"))
             self._tasks.append(asyncio.create_task(run_skill_curator(self), name="skills-curate"))
@@ -338,6 +344,8 @@ class Office:
             return await self.stages.answer_waive(item, response, by=by)
         if item.kind == InteractionKind.ROUND_LIMIT:
             return await self.stages.answer_rounds(item, response, by=by)
+        if item.kind == InteractionKind.CI_RED:
+            return await self.stages.answer_ci(item, response, by=by)
         if item.kind == InteractionKind.ENV_ACCESS:
             return await self.access.answer(item, response, by=by)
         if item.kind == InteractionKind.PROPOSE_TICKETS:

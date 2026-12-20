@@ -15,6 +15,12 @@ from mimions.services.check_errors import log_path, render_failed
 
 from .registry import ToolCtx, ToolDef, ToolError, schema
 
+# The AI used to run a whole test command again only to see the output the office had kept (AO-42)
+FULL_LOG_HINT = (
+    "To see a check's full output, Read or Grep the file on a `log:` line (logs of this ticket's runs are readable); "
+    "do not run the command again only to see its output."
+)
+
 
 async def _stage_ctx(ctx: ToolCtx) -> Any:
     if ctx.ticket_id is None:
@@ -125,8 +131,12 @@ async def stage_complete(args: dict[str, Any], ctx: ToolCtx) -> str:
     if not result["ok"]:
         failed = [{**c, "log": log_path(office.settings.runs_dir, ctx.run_id, c.get("output_ref"))} for c in result["failed"]]
         text = f"The stage cannot finish yet. {_round_line(result.get('round'))}Failed checks:\n" + render_failed(failed)
+        if any(c["log"] for c in failed):
+            text += "\n" + FULL_LOG_HINT
         if result.get("waive_refused"):
             text += "\nWaive request refused: " + "; ".join(result["waive_refused"])
+        if result.get("tool_failed"):
+            text += f"\nThe client's tool behind {', '.join(result['tool_failed'])} did not answer: not yours to fix, a person decides on a card."
         if result.get("waive_requested"):
             return (
                 text + f"\nYour request to skip {', '.join(result['waive_requested'])} waits for a person (a card). The check stays "

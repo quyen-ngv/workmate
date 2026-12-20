@@ -577,8 +577,9 @@ def test_ac12_team_js_switch_and_waiting_label() -> None:
     form = _fn(js, "projectForm")
     assert 'data-one-at-a-time="${k}"' in form and 'p.runs_one_at_a_time ? "checked"' in form and "Chạy từng ticket một" in form
     assert "/api/projects/${queue}/one-at-a-time" in js and "enabled: e.target.checked" in js
-    assert 't.waiting_for ? " · " + esc(t.status_label)' in js  # sidebar
-    assert "st.waiting_for ? st.status_label" in _fn(js, "renderPane")  # pane
+    assert "Boolean(t.waiting_for)" in _fn(js, "labelSaysMore")
+    assert 'labelSaysMore(t) ? " · " + esc(t.status_label)' in js  # sidebar
+    assert "labelSaysMore(st) ? st.status_label" in _fn(js, "renderPane")  # pane
 
 
 def test_ac15_pane_shows_the_failure_kind_of_the_last_run(office_client) -> None:

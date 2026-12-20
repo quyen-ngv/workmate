@@ -46,11 +46,17 @@ class Settings(BaseModel):
     transient_retry_delays_s: list[float] = [30, 120, 300]
     # A rate-limited ticket waits this long before it runs again when neither the runtime nor the error text says when.
     rate_limit_wait_s: float = 300
+    # A turn that failed for the network after every retry waits for the network (AO-36): the API address of its
+    # runtime is probed this often, and a person is asked after this long without it.
+    network_probe_s: float = 60
+    network_wait_max_s: float = 86400
+    network_probe_urls: dict[str, str] = {}  # per runtime, over engine/failures.py DEFAULT_API_URLS
     cost_cap_ticket_usd: float = 0  # a ticket pauses and asks a person once its runs cost this much (0 = no cap)
     cost_cap_stage_usd: float = 0  # the same for one attempt of one stage
     context_window: int = 200_000  # tokens of the model's context, for the fill shown on a run
     context_fresh_pct: float = 70  # a stage session filled past this starts fresh next turn, from the dossier (AO-35)
-    auto_pr: bool = True  # stage pr of the code flows: the office pushes and opens the PR itself, the AI is woken only when needed
+    restart_wait_min: float = 10  # "Khởi động lại khi rảnh" waits this long for the runs in progress, then asks a person (AO-41)
+    auto_pr: bool = True # stage pr of the code flows: the office pushes and opens the PR itself, the AI is woken only when needed
     workspace_keep_days: float = 14  # the worktree of a done / cancelled ticket is removed after this many days (0 = never)
     command_timeout_s: float = 900  # hard limit of one AI shell command; a project overrides it in its profile
     max_unattended_agent_messages: int = 8  # actor↔actor chat messages in a row before pausing for the user

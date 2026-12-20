@@ -15,9 +15,11 @@ import contextlib
 import json
 import logging
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from mimions.domain import ci
 from mimions.domain import directives as cd
 from mimions.domain.errors import Conflict, InvalidTransition, NotFound, OfficeError
 from mimions.domain.ids import utcnow
@@ -35,7 +37,7 @@ from mimions.domain.stage import (
 )
 from mimions.domain.work import Interaction, InteractionKind, Ticket, TicketStatus
 
-from . import test_scope
+from . import external_checks, test_scope
 from .checks import CheckResult, CheckRunner, review_acs, ui_evidence
 from .docflow import same_road
 from .review import gate_items
@@ -58,9 +60,10 @@ WAITING_KINDS = (
     InteractionKind.ENV_ACCESS.value,
     InteractionKind.WAIVE_CHECK.value,
     InteractionKind.ROUND_LIMIT.value,
+    InteractionKind.CI_RED.value,
 )
-# cards a new stage run withdraws: they belong to one run (its gate, its waivers, its rounds)
-RUN_CARDS = (InteractionKind.APPROVE_STAGE, InteractionKind.WAIVE_CHECK, InteractionKind.ROUND_LIMIT)
+# cards a new stage run withdraws: they belong to one run (its gate, its waivers, its rounds, its CI rounds)
+RUN_CARDS = (InteractionKind.APPROVE_STAGE, InteractionKind.WAIVE_CHECK, InteractionKind.ROUND_LIMIT, InteractionKind.CI_RED)
 ROUND_SUMMARY_MAX = 500  # what the round-limit card keeps of the summary the AI sent with each round
 
 
@@ -349,16 +352,26 @@ class StageService:
         srun = await self.ensure_run(ticket)
         project = await office.projects.get(ticket.project_id) if ticket.project_id else None
         compiled = await office.rules.compile(ticket=ticket, project=project, stage=stage.id)
-        check_ids = list(stage.checks) + [f"rule:{r.id}" for r in compiled.checks]
+        check_ids = await self._check_ids(ticket, stage)
         results = await self.checks.run(ticket, stage, srun, workspace=workspace, run_id=run_id, only=check_ids, summary=summary)
         results = _apply_waivers(results, srun.waivers)
         await office.db.execute(
             "UPDATE stage_runs SET checks_json = ? WHERE id = ?", (json.dumps([r.model_dump() for r in results], ensure_ascii=False), srun.id)
         )
         failed = [r for r in results if r.failed]
+        # one event per call, not per check: the eval counts the rounds a stage took (AO-32)
+        if run_id:
+            await office.runs.event(run_id, "stage_complete", {"stage": stage.id, "failed": [r.id for r in failed]})
         if failed:
-            out: dict[str, Any] = {"ok": False, "failed": [r.model_dump() for r in failed], "checks": [r.model_dump() for r in results]}
-            asked, refused = await self._request_waivers(ticket, stage, srun, waive or [], failed, run_id=run_id)
+            # the client's tool did not answer: nothing for the AI to fix, the office asks a person on a card (AO-37)
+            tool_failed = {r.id: r for r in failed if r.data.get(external_checks.TOOL_ERROR)}
+            out: dict[str, Any] = {
+                "ok": False, "failed": [r.model_dump() for r in failed if r.id not in tool_failed], "checks": [r.model_dump() for r in results],
+            }  # fmt: skip
+            asks = [w for w in waive or [] if w.get("check") not in tool_failed] + [_tool_card(r) for r in tool_failed.values()]
+            asked, refused = await self._request_waivers(ticket, stage, srun, asks, failed, run_id=run_id)
+            if tool_failed:
+                out["tool_failed"] = list(tool_failed)
             if asked:
                 out["waive_requested"] = asked
                 await self._set_status(ticket.id, S.IN_REVIEW, run_id=run_id, comment=f"Chờ người duyệt xin miễn check: {', '.join(asked)}.")
@@ -765,6 +778,8 @@ class StageService:
             note = "không có code host được ghi: nhánh được review và merge trên máy này"
         await office.tickets.add_comment(ticket.id, f"🤖 Office tự làm bước PR (AI không chạy): {note}", author_kind="system", author_id=None)
         result = await self.complete(ticket.id, run_id=None, summary=f"{title}\n\n{note}", workspace=workspace)
+        if not result.get("ok") and not result.get("failed"):
+            return None  # only the client's tool did not answer: a person decides on its card, nothing for the AI (AO-37)
         if not result.get("ok"):
             failed = "; ".join(f"{f['id']}: {f.get('summary') or ''}"[:300] for f in result.get("failed") or [])
             return f"check của bước PR không qua: {failed}"
@@ -926,10 +941,12 @@ class StageService:
         return await self.get_run(srun.id)
 
     async def _check_ids(self, ticket: Ticket, stage: StageDef) -> list[str]:
-        """The checks `complete` runs for this stage: the stage's own and the team's rule checks."""
+        """The checks `complete` runs for this stage: the stage's own, the team's rule checks and the project's external
+        checks of this stage (AO-37)."""
         project = await self.office.projects.get(ticket.project_id) if ticket.project_id else None
         compiled = await self.office.rules.compile(ticket=ticket, project=project, stage=stage.id)
-        return list(stage.checks) + [f"rule:{r.id}" for r in compiled.checks]
+        external = external_checks.stage_ids(project.profile if project else {}, stage.id)
+        return list(stage.checks) + [f"rule:{r.id}" for r in compiled.checks] + external
 
     # ---- rounds: failed stage_complete calls of one stage run, up to a limit (AO-23) -------------------------------------
 
@@ -1011,6 +1028,42 @@ class StageService:
             await office.tickets.add_comment(
                 ticket.id, f"✋ {name} tự xử lý check còn fail ở giai đoạn {stage_title(ticket.stage)}{suffix}", author_kind="system", author_id=None
             )
+        await self._publish(ticket.id)
+        return resolved
+
+    async def answer_ci(self, item: Interaction, response: dict[str, Any], *, by: str) -> Interaction:
+        """A person answers the red-CI card of stage pr (AO-26): "Cho AI thêm 1 vòng" (approved: the AI is woken once with the
+        errors of that commit) or "Người tự xử lý" (red CI wakes nobody and makes no card for the rest of this run)."""
+        office = self.office
+        if item.kind != InteractionKind.CI_RED or item.ticket_id is None:
+            raise StageError("Không phải thẻ CI đỏ")
+        ticket = await office.tickets.get(item.ticket_id)
+        srun = await self.current_run(ticket)
+        if ticket.stage != "pr" or srun is None or srun.id != item.payload.get("stage_run_id"):
+            await office.interactions.cancel(item.id)
+            raise Conflict(f"{ticket.key} đã sang lượt khác của giai đoạn: thẻ CI đỏ hết hiệu lực")
+        approved = bool(response.get("approved"))
+        note = str(response.get("note") or "").strip()
+        name = await office.teams.name_of(by)
+        resolved = await office.interactions.resolve(item.id, {"approved": approved, "note": note, "by_name": name, "at": utcnow()}, by=by)
+        commit = str(item.payload.get("commit") or "")
+        # read again right before the write: a poll may have kept a newer head commit since current_run
+        row = await office.db.fetchone("SELECT ci_json FROM stage_runs WHERE id = ?", (srun.id,))
+        latest = json.loads(row["ci_json"] or "{}") if row else {}
+        state = ci.give_round(latest, commit, at=utcnow()) if approved else ci.take_over(latest)
+        await office.db.execute("UPDATE stage_runs SET ci_json = ? WHERE id = ?", (json.dumps(state, ensure_ascii=False), srun.id))
+        await office.audit.record(
+            "stage:ci", "more" if approved else "taken", ticket_id=ticket.id, target=ticket.key, detail={"by": by, "by_name": name, "commit": commit, "note": note}
+        )
+        suffix = f": {note}" if note else ""
+        if approved:
+            await office.tickets.add_comment(ticket.id, f"🔁 {name} cho AI thêm 1 vòng sửa CI đỏ{suffix}", author_kind="system", author_id=None)
+            if ticket.assignee_actor_id:
+                payload = {"ci": item.payload.get("errors") or "", "commit": commit, "round": len(state["rounds"]), "limit": ci.MAX_ROUNDS, "note": note}
+                await office.wakes.enqueue(ticket.assignee_actor_id, WakeSource.COMMENT, ticket_id=ticket.id, payload=payload)
+                office.scheduler.kick()
+        else:
+            await office.tickets.add_comment(ticket.id, f"✋ {name} tự xử lý CI đỏ của PR{suffix}", author_kind="system", author_id=None)
         await self._publish(ticket.id)
         return resolved
 
@@ -1152,6 +1205,7 @@ class StageService:
         office = self.office
         ticket = await office.tickets.get(ref)
         await office.db.execute("UPDATE tickets SET paused = 1, updated_at = ? WHERE id = ?", (utcnow(), ticket.id))
+        await office.wakes.drop_network(ticket.id, "paused")  # resume runs it at once, not after the next probe
         for run in await office.runs.for_ticket(ticket.id, limit=5):
             if run.status.value == "running":
                 await office.scheduler.stop_run(run.id)
@@ -1199,6 +1253,7 @@ class StageService:
         await self._open_run(ticket.id, ticket.stage)
         await office.db.execute("UPDATE tickets SET paused = 0 WHERE id = ?", (ticket.id,))
         await self._set_status(ticket.id, S.TODO, run_id=None, comment=f"🔁 Làm lại giai đoạn {stage_title(ticket.stage)} ({await self.office.teams.name_of(by)})")
+        await office.wakes.drop_network(ticket.id, "retried by a person")  # a held wake would hold the new one too
         if ticket.assignee_actor_id:
             await office.wakes.enqueue(ticket.assignee_actor_id, WakeSource.MANUAL, ticket_id=ticket.id, payload={"retry": True})
         office.scheduler.kick()
@@ -1260,9 +1315,12 @@ class StageService:
             needs_viewer = viewer is not None
         elif running:
             status = StageStatus.WORKING
-        elif ticket.assignee_actor_id and await office.wakes.pending_for(ticket.assignee_actor_id, ticket.id):
+        elif ticket.assignee_actor_id and (wake := await office.wakes.pending_for(ticket.assignee_actor_id, ticket.id)):
             status = StageStatus.QUEUED
-            if same := office.scheduler.waiting.get(ticket.id):  # another build touches the same files
+            if wake.payload.get("network") and wake.not_before:
+                status = StageStatus.WAITING_NETWORK
+                label = f"chờ mạng, thử lại lúc {datetime.fromisoformat(wake.not_before).astimezone():%H:%M}"  # the office machine's time
+            elif same := office.scheduler.waiting.get(ticket.id):  # another build touches the same files
                 waiting, label = [same[0]], same[1]
         elif ticket.status == S.BLOCKED or await office.tickets.open_blockers(ticket.id):
             status = StageStatus.BLOCKED
@@ -1358,7 +1416,17 @@ def _stage_run(row: dict[str, Any]) -> StageRun:
         review=json.loads(row["review_json"] or "{}"),
         waivers=json.loads(row["waivers_json"] or "[]"),
         rounds=json.loads(row["rounds_json"] or "[]"),
+        ci=json.loads(row["ci_json"] or "{}"),
     )
+
+
+def _tool_card(result: CheckResult) -> dict[str, str]:
+    """The waiver the office asks for itself when an external check's tool did not answer (AO-37)."""
+    reason = (
+        f"Office tạo thẻ, AI không được giao sửa: {result.summary}. "
+        "Duyệt để miễn check này; từ chối để chạy lại check khi công cụ đã trả lời được."
+    )
+    return {"check": result.id, "reason": reason}
 
 
 def _apply_waivers(results: list[CheckResult], waivers: list[dict[str, Any]]) -> list[CheckResult]:

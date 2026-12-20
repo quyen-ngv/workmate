@@ -185,7 +185,7 @@ async def test_ac1_bam_dap_an_the_hien_da_tra_loi_truoc_khi_tai_lai_ticket_xong(
     page = await open_page(browser, office)
     office.held.clear()
 
-    await card(page, "q1").get_by_role("button", name="⭐ Giữ AO-15").click()
+    await card(page, "q1").get_by_role("button", name="Giữ AO-15").click()
 
     await expect(card(page, "q1").locator(".card-done")).to_have_text("✓ Đã trả lời: Giữ AO-15 · Owner")
     await expect(card(page, "q1").locator("button:enabled")).to_have_count(0)
@@ -208,7 +208,7 @@ async def test_ac1_o_chu_rong_bam_enter_khong_gui_va_the_van_mo(browser):
 
     await card(page, "q1").locator("textarea").press("Enter")
 
-    await expect(card(page, "q1").get_by_role("button", name="⭐ Giữ AO-15")).to_be_enabled()
+    await expect(card(page, "q1").get_by_role("button", name="Giữ AO-15")).to_be_enabled()
     assert office.answers == []
 
 
@@ -220,10 +220,10 @@ async def test_ac2_post_tra_loi_409_the_van_mo_va_bao_loi_trong_the(browser):
     office.fail = [(409, "already answered")]
     page = await open_page(browser, office)
 
-    await card(page, "q1").get_by_role("button", name="⭐ Giữ AO-15").click()
+    await card(page, "q1").get_by_role("button", name="Giữ AO-15").click()
 
     await expect(card(page, "q1").locator(".card-error")).to_have_text("⚠ already answered")
-    await expect(card(page, "q1").get_by_role("button", name="⭐ Giữ AO-15")).to_be_enabled()
+    await expect(card(page, "q1").get_by_role("button", name="Giữ AO-15")).to_be_enabled()
     await expect(page.locator("#toasts .toast.err")).to_have_count(0)
 
 
@@ -231,7 +231,7 @@ async def test_ac2_loi_mang_roi_bam_lai_lan_hai_thi_the_da_tra_loi(browser):
     office = FakeOffice([question("q1")])
     office.fail = [None]
     page = await open_page(browser, office)
-    answer = card(page, "q1").get_by_role("button", name="⭐ Giữ AO-15")
+    answer = card(page, "q1").get_by_role("button", name="Giữ AO-15")
     await answer.click()
     await expect(card(page, "q1").locator(".card-error")).to_have_count(1)
 
@@ -259,7 +259,7 @@ async def test_ac2_post_loi_ghi_chu_da_go_van_con_trong_the(browser, item, butto
 @pytest.mark.parametrize(
     ("item", "button"),
     [
-        (gate("g1"), "👍 Duyệt"),
+        (gate("g1"), "Duyệt"),
         (env_access("e1"), "Cho phép"),
         (approve_tool("t1"), "Cho phép 1 lần"),
         (waive_check("w1"), "Không, sửa đi"),
@@ -281,9 +281,9 @@ async def test_ac3_bam_hoi_o_the_duyet_giai_doan_the_van_mo(browser):
     page = await open_page(browser, office)
     await card(page, "g1").locator("textarea").fill("Vì sao không dùng diff DOM?")
 
-    await card(page, "g1").get_by_role("button", name="❓ Hỏi").click()
+    await card(page, "g1").get_by_role("button", name="Hỏi").click()
 
-    await expect(card(page, "g1").get_by_role("button", name="👍 Duyệt")).to_be_enabled()
+    await expect(card(page, "g1").get_by_role("button", name="Duyệt")).to_be_enabled()
     await expect(card(page, "g1").locator(".card-done")).to_have_count(0)
 
 
@@ -305,7 +305,7 @@ async def test_ac4_su_kien_truc_tiep_ve_lai_pane_the_van_da_tra_loi_tai_cho_cu(b
     office = FakeOffice([question("q1"), question("q2", "Câu thứ hai?")])
     page = await open_page(browser, office)
     loads = office.loads
-    await card(page, "q1").get_by_role("button", name="⭐ Giữ AO-15").click()
+    await card(page, "q1").get_by_role("button", name="Giữ AO-15").click()
     await reloaded(page, office, loads)
     before = await top(page, "q1")
 
@@ -321,7 +321,7 @@ async def test_ac4_ticket_tai_lai_truoc_khi_post_tra_ve_the_van_da_tra_loi_tai_c
     page = await open_page(browser, office)
     before = (await top(page, "q1"), await top(page, "q2"))
     office.replied.clear()
-    await card(page, "q1").get_by_role("button", name="⭐ Giữ AO-15").click()
+    await card(page, "q1").get_by_role("button", name="Giữ AO-15").click()
     async with asyncio.timeout(5):
         while not office.answers:
             await asyncio.sleep(0.02)
@@ -338,7 +338,7 @@ async def test_ac4_ticket_tai_lai_truoc_khi_post_tra_ve_the_van_da_tra_loi_tai_c
 async def test_ac5_tai_lai_trang_the_da_tra_loi_khong_con(browser):
     office = FakeOffice([question("q1")])
     page = await open_page(browser, office)
-    await card(page, "q1").get_by_role("button", name="⭐ Giữ AO-15").click()
+    await card(page, "q1").get_by_role("button", name="Giữ AO-15").click()
     await expect(card(page, "q1").locator(".card-done")).to_have_count(1)
 
     await page.reload()
@@ -350,7 +350,7 @@ async def test_ac5_tai_lai_trang_the_da_tra_loi_khong_con(browser):
 async def test_ac5_dong_tab_roi_mo_lai_the_da_tra_loi_khong_con(browser):
     office = FakeOffice([question("q1")])
     page = await open_page(browser, office)
-    await card(page, "q1").get_by_role("button", name="⭐ Giữ AO-15").click()
+    await card(page, "q1").get_by_role("button", name="Giữ AO-15").click()
     await expect(card(page, "q1").locator(".card-done")).to_have_count(1)
 
     await page.locator(f'[data-close="{KEY}"]').click()
@@ -369,7 +369,7 @@ async def test_ac6_tra_loi_the_dau_toa_do_hai_the_sau_khong_doi(browser):
     before = (await top(page, "q2"), await top(page, "q3"))
     loads = office.loads
 
-    await card(page, "q1").get_by_role("button", name="⭐ Giữ AO-15").click()
+    await card(page, "q1").get_by_role("button", name="Giữ AO-15").click()
     await reloaded(page, office, loads)  # the ticket reloaded behind the card
 
     assert (await top(page, "q2"), await top(page, "q3")) == before
@@ -381,7 +381,7 @@ async def test_ac6_hai_the_tra_loi_the_cuoi_toa_do_the_dau_khong_doi(browser):
     before = await top(page, "q1")
     loads = office.loads
 
-    await card(page, "q2").get_by_role("button", name="⭐ Giữ AO-15").click()
+    await card(page, "q2").get_by_role("button", name="Giữ AO-15").click()
     await reloaded(page, office, loads)
 
     assert await top(page, "q1") == before
@@ -390,7 +390,7 @@ async def test_ac6_hai_the_tra_loi_the_cuoi_toa_do_the_dau_khong_doi(browser):
 async def test_ac7_chuot_roi_vung_the_the_da_tra_loi_thu_gon_mot_dong(browser):
     office = FakeOffice([question("q1"), question("q2", "Câu hai?")])
     page = await open_page(browser, office)
-    await card(page, "q1").get_by_role("button", name="⭐ Giữ AO-15").click()
+    await card(page, "q1").get_by_role("button", name="Giữ AO-15").click()
     await expect(card(page, "q1").locator(".card-done")).to_have_count(1)
 
     await page.mouse.move(640, 5)
@@ -403,12 +403,12 @@ async def test_ac7_chuot_roi_vung_the_the_da_tra_loi_thu_gon_mot_dong(browser):
 async def test_ac7_chuot_di_giua_hai_the_the_da_tra_loi_chua_thu_gon(browser):
     office = FakeOffice([question("q1"), question("q2", "Câu hai?")])
     page = await open_page(browser, office)
-    await card(page, "q1").get_by_role("button", name="⭐ Giữ AO-15").click()
+    await card(page, "q1").get_by_role("button", name="Giữ AO-15").click()
     await expect(card(page, "q1").locator(".card-done")).to_have_count(1)
 
     await card(page, "q2").hover()
 
-    await expect(card(page, "q1").get_by_role("button", name="⭐ Giữ AO-15")).to_be_disabled()
+    await expect(card(page, "q1").get_by_role("button", name="Giữ AO-15")).to_be_disabled()
     await expect(card(page, "q1")).not_to_have_class("card answered folded")
 
 

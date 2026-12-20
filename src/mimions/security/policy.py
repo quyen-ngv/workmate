@@ -66,9 +66,11 @@ class ToolCallContext:
     project_commands: list[str] = field(default_factory=list)  # the project's own test/build/lint commands
     # The team's outside MCP servers of this run: server → globs of its bare tool names that run without asking
     mcp_allowed: dict[str, list[str]] = field(default_factory=dict)
+    # runs/<run_id> folders of this ticket's runs: their check-*.txt logs may be read (AO-42)
+    check_log_dirs: list[Path] = field(default_factory=list)
 
 
-MODES = ("read_only", "workspace", "folder", "full")
+MODES =("read_only", "workspace", "folder", "full")
 MODE_LIMIT = {"read_only": shell.Kind.READ, "workspace": shell.Kind.WORKSPACE, "folder": shell.Kind.LOCAL}
 GIT_PUSH = re.compile(r"(?:^|[;&|(\s])git(?:\s+-[cC]\s+\S+)*\s+push\b")
 GIT_PUSH_REASON = (
@@ -76,6 +78,7 @@ GIT_PUSH_REASON = (
     "the branch is reviewed and merged on this machine, so write the pr-description and call stage_complete."
 )
 FOLDER_MODE_RULE = "mode:folder"  # offered on a card: switch the project to the folder mode
+CHECK_LOG = "check-*.txt"  # the full log of a check the office ran (CheckRunner._save)
 
 
 READ_TOOLS = {"Read", "Glob", "Grep", "LS", "NotebookRead"}
@@ -238,6 +241,8 @@ class PolicyEngine:
                 return Verdict(Decision.ASK, risk, "the project is in read-only mode: changes need approval")
             return Verdict(Decision.ALLOW, risk)
         if not write and any(_within(target, d) for d in self._read_dirs(ctx)):
+            return Verdict(Decision.ALLOW, risk)
+        if not write and _is_check_log(target, ctx.check_log_dirs):
             return Verdict(Decision.ALLOW, risk)
         if write and any(_within(target, d) for d in self._read_dirs(ctx)):
             return Verdict(
@@ -464,6 +469,11 @@ def _decision(rule: Rule, *, allow_means_ask: bool = False) -> Decision:
     if rule == "allow":
         return Decision.ASK if allow_means_ask else Decision.ALLOW
     return Decision.DENY if rule == "deny" else Decision.ASK
+
+
+def _is_check_log(target: Path, run_dirs: list[Path]) -> bool:
+    """`target` (resolved) is the log of a check right in one of the run folders, not in a subfolder of it."""
+    return fnmatch.fnmatchcase(target.name, CHECK_LOG) and any(target.parent == d.resolve() for d in run_dirs)
 
 
 def _within(target: Path, root: Path) -> bool:

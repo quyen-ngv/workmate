@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Iterable
 from typing import TYPE_CHECKING, Any
 
 from mimions.domain.errors import OfficeError
-from mimions.ports.code import CloneAuth, RepoRef
+from mimions.ports.code import CiCheck, CloneAuth, RepoRef
 from mimions.ports.connection import Capability, ConnectionSpec, ConnectorError, Scope
 
 if TYPE_CHECKING:
@@ -95,7 +95,21 @@ class ConnectedCodeHost:
 
     async def pr_get(self, repo: str, pr_id: int) -> dict[str, Any]:
         pr = await self._do(self.adapter.pr_get(self._ref(repo), pr_id))
-        return {"id": pr.id, "state": pr.state.upper(), "title": pr.title, "url": pr.url, "approvals": None}
+        return {"id": pr.id, "state": pr.state.upper(), "title": pr.title, "url": pr.url, "approvals": None, "head": pr.head_commit}
+
+    async def ci(self, repo: str, commit: str) -> list[dict[str, Any]]:
+        """The checks and builds of a commit as {name, state, description, url, ref}. [] when the adapter reads no CI."""
+        read = getattr(self.adapter, "ci_checks", None)
+        if read is None or not commit:
+            return []
+        return [check.model_dump() for check in await self._do(read(self._ref(repo), commit))]
+
+    async def ci_errors(self, repo: str, check: dict[str, Any]) -> str:
+        """What went wrong in one failed check, as the host tells it; "" when it tells nothing more."""
+        read = getattr(self.adapter, "ci_errors", None)
+        if read is None:
+            return ""
+        return str(await self._do(read(self._ref(repo), CiCheck.model_validate(check))) or "")
 
     async def pr_comments(self, repo: str, pr_id: int) -> list[dict[str, Any]]:
         comments = await self._do(self.adapter.pr_comments(self._ref(repo), pr_id))

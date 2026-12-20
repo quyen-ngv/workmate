@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from mimions.app import Office
+from mimions.domain import ci
 from mimions.domain.errors import NotFound, OfficeError
 from mimions.domain.queue import order_board
 from mimions.domain.stage import TEMPLATE_TITLES, default_templates, stage_marks
@@ -24,6 +25,7 @@ from mimions.engine.activity import doing
 from mimions.runtimes import kiro_acp
 from mimions.runtimes.kiro_acp import KiroAcpRuntime
 from mimions.services.docflow import pack_templates
+from mimions.services.models import EFFORTS, clean_choice, ticket_models, with_choice
 from mimions.services.stages import stage_title
 
 
@@ -48,6 +50,14 @@ class TaskBody(BaseModel):
     owner_user_id: str | None = None
     project_id: str | None = None
     mode: str | None = None
+    model: str | None = None  # None / "" = Settings › AI
+    effort: str | None = None
+
+
+class ModelsBody(BaseModel):
+    stage: str | None = None  # None = the ticket's own choice
+    model: str | None = None  # None / "" = remove the choice
+    effort: str | None = None
 
 
 class ControlBody(BaseModel):
@@ -291,10 +301,13 @@ def register(app: FastAPI, office: Office) -> None:
         title = body.title.strip()
         if not title:
             raise HTTPException(422, "Cần tiêu đề")
+        chosen = clean_choice(body.model, body.effort)  # before the ticket exists: a wrong effort creates nothing
         by = await acting_user(request, office)
         ticket = await office.tickets.create(
             title[:200], description=body.description or title, project_id=body.project_id or office.chat.default_project_id, created_by=by
         )
+        if chosen:
+            await office.tickets.set_models(ticket.id, chosen)
         ticket = await office.stages.start(
             ticket.id, template=body.template, by=by, team_id=body.team_id, owner_user_id=body.owner_user_id or (by if by != LOCAL_OWNER_ID else None), mode=body.mode
         )
@@ -337,6 +350,8 @@ def register(app: FastAPI, office: Office) -> None:
             "review_acs": await office.stages.review_acs(ticket.id),
             "ui_evidence": await office.stages.ui_evidence(ticket.id),
             "merge": await office.merges.panel(ticket.key) if ticket.stage == "pr" else {"available": False},
+            # CI of the pull request's head commit, kept on the current stage pr run (AO-26)
+            "ci": ci.view(next((r.ci for r in reversed(runs) if r.stage == "pr"), {})) if ticket.stage == "pr" and ticket.pr_url else None,
             "budget": await office.budget.state(ticket),
             "docs": await docs_panel(ticket),
         }
@@ -758,9 +773,6 @@ class AiBody(BaseModel):
     effort: str | None = None  # "" = the model's default
 
 
-EFFORTS = ("low", "medium", "high", "xhigh", "max")
-
-
 def _argv(text: str) -> list[str] | list[list[str]] | None:
     """The commands of a form field, one per line, quotes respected: one line → an argv list (as before), several
     → a list of argv lists (run in order). None when empty; 422 for a quote that is never closed."""
@@ -1130,6 +1142,16 @@ def register_setup(app: FastAPI, office: Office) -> None:
         ticket = await office.tickets.set_check_options(key, clean_options(chosen))
         await office.audit.record("ticket:checks", "changed", target=ticket.key, detail={"from": ticket_options(before), "to": ticket_options(ticket)})
         return {"ticket": ticket.model_dump(), "options": ticket_options(ticket), "office": _tests_setup(office.settings)}
+
+    @app.post("/api/tickets/{key}/models")
+    async def ticket_model(key: str, body: ModelsBody) -> dict[str, Any]:
+        """The model and effort of this ticket or of one of its stages, over Settings › AI; from the next run on."""
+        before = await office.tickets.get(key)
+        stages = [s.id for s in (await office.stages.template_of(before)).stages] if before.stage_template else []
+        chosen = with_choice(ticket_models(before.models_json), body.stage or None, clean_choice(body.model, body.effort), stages)
+        ticket = await office.tickets.set_models(key, chosen)
+        await office.audit.record("ticket:models", "changed", target=ticket.key, detail={"from": ticket_models(before.models_json), "to": chosen})
+        return ticket.model_dump()
 
     @app.post("/api/setup/ai/kiro-models")
     async def kiro_models() -> dict[str, Any]:

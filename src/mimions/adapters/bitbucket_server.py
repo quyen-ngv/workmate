@@ -19,7 +19,8 @@ import httpx
 from pydantic import BaseModel, Field, field_validator
 
 from mimions.adapters._http import TIMEOUT_S, Http, now_iso, tls
-from mimions.ports.code import ChangedFile, CloneAuth, PrComment, PullRequest, RepoRef, TreeEntry, WebhookEvent
+from mimions.adapters.bitbucket_cloud import build_check
+from mimions.ports.code import ChangedFile, CiCheck, CloneAuth, PrComment, PullRequest, RepoRef, TreeEntry, WebhookEvent
 from mimions.ports.connection import Capability, ConnectorError, Health
 
 LABEL = "Bitbucket Server"
@@ -33,6 +34,7 @@ NAME = "bitbucket_server"
 #   hooks  confluence.atlassian.com/bitbucketserver/manage-webhooks-938025878.html and event-payload-938025882.html
 # What those pages do not say is marked "not documented" below.
 API = "/rest/api/1.0"
+BUILD_STATUS = "/rest/build-status/1.0"  # AO-26; build statuses (SUCCESSFUL, FAILED, INPROGRESS) of a commit
 PAGE = 1000  # asked for; the server applies its own hard limit and says where the next page starts (`nextPageStart`)
 MAX_PAGES = 500
 REQUIRED_SCOPES: dict[Capability, list[str]] = {  # permissions of an HTTP access token
@@ -471,6 +473,7 @@ class BitbucketServer:
             destination=str((data.get("toRef") or {}).get("displayId") or ""),
             author=_person((data.get("author") or {}).get("user")),
             merged=state == "merged",
+            head_commit=str((data.get("fromRef") or {}).get("latestCommit") or ""),
         )
 
     async def pr_create(self, repo: RepoRef, source: str, destination: str, title: str, body: str) -> PullRequest:
@@ -540,6 +543,16 @@ class BitbucketServer:
         if project is None or not _NAME_RE.fullmatch(name) or not self._allowed(project, name):
             return None
         return RepoRef(slug=f"{project}/{name}", url=self._web(project, name)), int(number)
+
+    # ---- CI
+
+    async def ci_checks(self, repo: RepoRef, commit: str) -> list[CiCheck]:
+        """The build statuses of a commit (`/rest/build-status/1.0/commits/{id}`, every Bitbucket version). Build statuses
+        belong to the commit, not to a repository: the repository is only checked against the allow-list. The server sends
+        no webhook when a build status changes, so it is read by polling only."""
+        self._split(repo)
+        found = await self._paged(f"{BUILD_STATUS}/commits/{quote(commit, safe='')}")
+        return [build_check(status) for status in found if isinstance(status, dict)]
 
     # ---- events
 

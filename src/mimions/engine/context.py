@@ -11,6 +11,7 @@ from mimions.domain.knowledge import Memory, Skill
 from mimions.domain.org import Actor, Position
 from mimions.domain.run import WakeRequest
 from mimions.domain.work import Comment, Interaction, InteractionKind, Project, ProjectAccess, Ticket
+from mimions.engine import failures
 
 OFFICE_RULES = """\
 # How this office works
@@ -211,6 +212,9 @@ def ticket_prompt(
     if new_comments:
         lines += ["", "New comments since your last turn:"]
         lines += [f"- [{c.author_id or c.author_kind}] {c.body}" for c in new_comments]
+    for reason in wake.payload.get("reasons", []):
+        if reason.get("retry") == "network":
+            lines += ["", failures.resume_prompt(reason.get("command"))]
     lines += ["", "Continue the ticket workflow. End with ticket_set_status."]
     return "\n".join(lines)
 

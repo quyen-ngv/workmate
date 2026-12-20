@@ -65,6 +65,7 @@ from minions.services.jira import JiraMirror
 from minions.services.knowledge import KnowledgeService
 from minions.services.learning import LearnService
 from minions.services.links import LinkService
+from minions.services.local_models import LocalModels
 from minions.services.logs import LogService
 from minions.services.mcp_servers import McpServerService
 from minions.services.mcp_tokens import McpTokenService
@@ -169,6 +170,7 @@ class Office:
         self.connections = ConnectionService(self)  # accounts on outside systems (Jira, Confluence, Bitbucket, GitHub…)
         self.providers = ProviderService(self)  # model providers over the OpenAI API: "<connection id>:<model>" (AO-69)
         self.model_catalog = ModelCatalog(settings.data_dir)  # the models' prices and context from models.dev (AO-101)
+        self.local_models = LocalModels(self)  # LLM servers on this machine, offered as a connection (AO-101)
         self.codeintel = CodeIntelService(self)  # the code index, the code graph and the service map
         self.webhooks = WebhookService(self)  # events pushed by code hosts (POST /hooks/<connection>)
         self.ci_main = MainCiTickets(self)  # red CI on a project's main branch becomes a quick ticket (AO-39)

@@ -253,7 +253,7 @@ class Executor:
             fresh = False
             if stage_run is not None and result.context_tokens:
                 info = await office.providers.model_info(model)
-                window = info.context_window if info is not None and info.context_window else office.settings.context_window
+                window = result.context_window or (info.context_window if info is not None else None) or office.settings.context_window
                 fresh = await self._context_fill(ticket, run_id, result.context_tokens, window)
             if fresh:
                 await office.db.execute("DELETE FROM sessions WHERE key = ?", (session_key,))
@@ -375,11 +375,13 @@ class Executor:
         return dirs
 
     async def _context_fill(self, ticket: Any, run_id: str, tokens: int, window: int) -> bool:
-        """Record how full the stage session's context of `window` tokens is (AO-35). True: past the limit, the next
-        turn starts a fresh session from the dossier instead of resuming one the CLI would have to compact."""
+        """Record how full the stage session's context of `window` tokens is (AO-35). True: past the percent or the token
+        cap (AO-76 BR-1), the next turn starts a fresh session from the dossier instead of resuming one the CLI would
+        have to compact, and that every later turn pays to read again."""
         office = self.office
         pct = round(100 * tokens / max(window, 1), 1)
-        fresh = pct >= office.settings.context_fresh_pct
+        cap = office.settings.context_fresh_tokens
+        fresh = pct >= office.settings.context_fresh_pct or (cap > 0 and tokens >= cap)
         title = f"Context {pct:g}% ({tokens // 1000}k/{window // 1000}k token)" + (
             ": lượt sau mở phiên mới từ dossier" if fresh else ""
         )
@@ -696,6 +698,7 @@ class Executor:
                 running.pop(str(payload.get("id")), None)
             elif kind == "compacted":
                 gate.rereads.forget()  # a short answer would point at content no longer in the context
+                gate.stats.compactions += 1
             activity = await self.office.runs.event(spec.run_id, kind, payload)
             if gate.watchdog is not None:
                 await gate.watchdog.observe(activity)

@@ -138,3 +138,4 @@ class TurnResult(BaseModel):
     cut_command: str | None = None  # the shell command still running when an ERROR turn ended (named when it resumes)
     structured: dict[str, Any] | None = None  # the answer matching TurnSpec.output_schema, when the runtime supports it
     context_tokens: int = 0  # the size of the context at the last answer of the turn (input + cache), 0 when unknown
+    context_window: int = 0  # tokens of the model's context as the runtime reports it, 0 when it does not

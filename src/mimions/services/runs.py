@@ -259,6 +259,15 @@ class RunService:
             await tx.execute("UPDATE runs SET usage_json = '{}' WHERE id = ?", (run_id,))
         return Usage.model_validate_json(row["usage_json"] or "{}") if row else Usage()
 
+    async def set_model(self, run_id: str, model: str) -> None:
+        """The model a run is asked to use, on its live tokens: a run cut off by a restart is priced with it (AO-48)."""
+        await self.db.execute("UPDATE runs SET usage_json = json_set(usage_json, '$.model', ?) WHERE id = ?", (model, run_id))
+
+    async def stage_run_of(self, run_id: str) -> int | None:
+        """The stage run whose tokens are this run's (None for a chat run and for a review or cross-check run)."""
+        row = await self.db.fetchone("SELECT stage_run_id FROM runs WHERE id = ? AND purpose IS NULL", (run_id,))
+        return row["stage_run_id"] if row else None
+
     async def live_usage(self, ticket_id: int) -> dict[str, int]:
         """Tokens of the ticket's running stage runs so far (review and cross-check runs are not the stage's)."""
         rows = await self.db.fetchall("SELECT usage_json FROM runs WHERE ticket_id = ? AND status = 'running' AND purpose IS NULL", (ticket_id,))

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from mimions.domain.run import RunStatus, WakeSource
 from mimions.domain.work import TicketStatus
+from mimions.services import pricing
 
 if TYPE_CHECKING:
     from mimions.app import Office
@@ -15,7 +16,14 @@ if TYPE_CHECKING:
 async def reap_orphans(office: Office) -> int:
     orphans = await office.runs.by_status(RunStatus.RUNNING, RunStatus.QUEUED)
     for run in orphans:
-        await office.runs.finish(run.id, RunStatus.FAILED, error="process ended while the run was active")
+        # The tokens the runtime reported before the process died are spent: they stay on the run, priced from the
+        # table, and count on the stage like a finished run's (AO-48 BR-3).
+        usage = await office.runs.take_live(run.id)
+        cost = pricing.estimate(usage)
+        stage_run_id = await office.runs.stage_run_of(run.id)
+        await office.runs.finish(run.id, RunStatus.FAILED, usage=usage, cost_usd=cost, error="process ended while the run was active")
+        if stage_run_id is not None and usage.total():
+            await office.stages.add_usage(stage_run_id, usage, cost, None)
         await office.interactions.cancel_for_run(run.id)
         await office.wakes.finish(run.id)
         if run.ticket_id is None:

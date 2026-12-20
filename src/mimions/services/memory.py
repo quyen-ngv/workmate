@@ -20,8 +20,9 @@ from mimions.store import Database
 
 MAX_CONTENT = 400  # one short sentence; a longer memory is refused so the AI shortens it (never cut silently)
 IN_PROJECT = "(project_id IS NULL OR project_id = ?)"
+# a draft (proposed after a ticket, AO-78) is seen by nobody until a person confirms it
 VISIBLE = (
-    "deleted_at IS NULL AND ((scope = 'actor' AND actor_id = ?) OR (scope = 'position' AND position_id = ?) "
+    "deleted_at IS NULL AND draft = 0 AND ((scope = 'actor' AND actor_id = ?) OR (scope = 'position' AND position_id = ?) "
     "OR scope = 'shared')"
 )
 
@@ -44,6 +45,7 @@ class MemoryService:
         pinned: bool = False,
         conversation_id: str | None = None,  # where it was learned, so the 📌 notice shows up there
         project_id: str | None = None,  # the project it holds for; None = everywhere
+        draft: bool = False,  # proposed after a ticket: kept out of prompts until `confirm`
     ) -> Memory:
         # Never keep secrets in memory, even if an actor tries to.
         text = _checked(self.redact(content.strip()))
@@ -56,7 +58,7 @@ class MemoryService:
         async with self.db.tx() as tx:
             cur = await tx.execute(
                 "INSERT INTO memories(actor_id, position_id, scope, kind, content, pinned, created_by, source_ticket_id, "
-                "created_at, updated_at, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "created_at, updated_at, project_id, draft) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     actor.id if scope == MemoryScope.ACTOR else None,
                     actor.position_id if scope == MemoryScope.POSITION else None,
@@ -69,12 +71,21 @@ class MemoryService:
                     now,
                     now,
                     project_id,
+                    1 if draft else 0,
                 ),
             )
             memory_id = int(cur.lastrowid or 0)
             await tx.execute("INSERT INTO memories_fts(rowid, content) VALUES (?, ?)", (memory_id, text))
         memory = await self.get(memory_id)
-        self.bus.publish("memory.saved", memory=memory.model_dump(), actor_id=actor.id, conversation_id=conversation_id)
+        if not draft:
+            self.bus.publish("memory.saved", memory=memory.model_dump(), actor_id=actor.id, conversation_id=conversation_id)
+        return memory
+
+    async def confirm(self, memory_id: int) -> Memory:
+        """A person confirmed a draft memory: prompts and searches have it from now on."""
+        await self.db.execute("UPDATE memories SET draft = 0, updated_at = ? WHERE id = ?", (utcnow(), memory_id))
+        memory = await self.get(memory_id)
+        self.bus.publish("memory.saved", memory=memory.model_dump(), actor_id=memory.actor_id, conversation_id=None)
         return memory
 
     async def get(self, memory_id: int) -> Memory:

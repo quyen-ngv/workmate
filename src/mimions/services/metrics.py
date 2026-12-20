@@ -176,6 +176,55 @@ async def waits(db: Any, *, project_id: str | None = None, days: float = 30) -> 
     return {"since": since, "reasons": list(by_reason.values()), "tickets": tickets[:WAIT_TICKETS_SHOWN]}
 
 
+async def tracking(db: Any, *, project_id: str | None = None, days: float = 30) -> dict[str, Any]:
+    """The numbers AO-78 is judged by, over runs started in the last `days` days: cost and tool calls of an understand
+    run, skill and KB drafts proposed per 3 done tickets, cost of the run after a ticket, and what the team knows that
+    stage prompts were given and used (stats_json.context). None where nothing was measured."""
+    days = min(max(days, 1), MAX_DAYS)
+    since = (datetime.now(UTC) - timedelta(days=days)).isoformat(timespec="seconds")
+    scope, params = ("AND t.project_id = ?", [project_id]) if project_id else ("", [])
+    understand = await db.fetchall(
+        "SELECT r.cost_usd, r.stats_json FROM runs r JOIN stage_runs s ON s.id = r.stage_run_id JOIN tickets t ON t.id = r.ticket_id "
+        f"WHERE s.stage = 'understand' AND r.status <> 'running' AND r.purpose IS NULL AND r.started_at >= ? {scope}",
+        [since, *params],
+    )
+    learn = await db.fetchall(
+        f"SELECT r.cost_usd FROM runs r JOIN tickets t ON t.id = r.ticket_id WHERE r.purpose = 'learn' AND r.started_at >= ? {scope}",
+        [since, *params],
+    )
+    done = await db.fetchone(f"SELECT COUNT(*) AS n FROM tickets t WHERE t.status = 'done' AND t.updated_at >= ? {scope}", [since, *params])
+    drafts = {"skill": 0, "memory": 0, "kb": 0}
+    for row in await db.fetchall(
+        f"SELECT i.payload_json FROM interactions i JOIN tickets t ON t.id = i.ticket_id WHERE i.kind = 'review_learned' AND i.created_at >= ? {scope}",
+        [since, *params],
+    ):
+        for item in json.loads(row["payload_json"] or "{}").get("items") or []:
+            drafts[item.get("type")] = drafts.get(item.get("type"), 0) + 1
+    context = dict.fromkeys(("memories", "kb", "skills", "similar", "skills_used", "similar_used"), 0)
+    for row in await db.fetchall(
+        f"SELECT r.stats_json FROM runs r JOIN tickets t ON t.id = r.ticket_id WHERE r.stage_run_id IS NOT NULL AND r.started_at >= ? {scope}",
+        [since, *params],
+    ):
+        for key, value in (json.loads(row["stats_json"] or "{}").get("context") or {}).items():
+            context[key] = context.get(key, 0) + int(value or 0)
+    done_count = int(done["n"]) if done else 0
+    return {
+        "understand_runs": len(understand),
+        "understand_cost_usd": _mean([float(r["cost_usd"] or 0) for r in understand]),
+        "understand_tool_calls": _mean([float(json.loads(r["stats_json"] or "{}").get("tool_calls") or 0) for r in understand]),
+        "done": done_count,
+        "drafts": drafts,
+        "drafts_per_3_done": round((drafts["skill"] + drafts["kb"]) * 3 / done_count, 2) if done_count else None,
+        "learn_runs": len(learn),
+        "learn_cost_usd": _mean([float(r["cost_usd"] or 0) for r in learn]),
+        "context": context,
+    }
+
+
+def _mean(values: list[float]) -> float | None:
+    return round(sum(values) / len(values), 2) if values else None
+
+
 def _rate(part: int, whole: int) -> float | None:
     return round(part / whole * 100, 1) if whole else None
 

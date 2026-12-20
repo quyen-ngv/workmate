@@ -190,6 +190,7 @@ class InteractionKind(StrEnum):
     ROUND_LIMIT = "round_limit"  # the AI failed the stage's checks as many rounds as allowed; a person takes over or gives more
     CI_RED = "ci_red"  # the pull request's CI is red again after the AI's rounds (AO-26); a person gives one more or takes over
     EXTERNAL_TIMEOUT = "external_timeout"  # a job an external check started ran past its deadline (AO-56); wait, waive or start again
+    REVIEW_LEARNED = "review_learned"  # what the run after a done ticket proposes to remember (AO-78); a person keeps or drops each item
 
 
 class InteractionStatus(StrEnum):

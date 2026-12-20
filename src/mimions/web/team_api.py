@@ -20,7 +20,7 @@ from mimions.domain.errors import NotFound, OfficeError
 from mimions.domain.queue import order_board
 from mimions.domain.stage import TEMPLATE_TITLES, default_templates, stage_marks
 from mimions.domain.team import LOCAL_OWNER_ID, MCP_DEFAULT_ALLOWED, TeamSettings
-from mimions.domain.work import Priority, TicketStatus
+from mimions.domain.work import InteractionKind, Priority, TicketStatus
 from mimions.engine.activity import doing
 from mimions.runtimes import kiro_acp
 from mimions.runtimes.kiro_acp import KiroAcpRuntime
@@ -294,9 +294,12 @@ def register(app: FastAPI, office: Office) -> None:
         statuses = [s for s in TicketStatus if s not in CLOSED]
         open_where = f"t.status IN ({','.join('?' * len(statuses))})"
         open_args = [s.value for s in statuses]
+        # a done ticket too while what its run after it proposes waits for a person (AO-78)
         rows = await office.db.fetchall(
-            f"SELECT id FROM tickets t WHERE {open_where} AND (stage IS NOT NULL OR {BOARD_WITHOUT_WORKFLOW}) ORDER BY updated_at DESC LIMIT 300",
-            [*open_args, *WAITING_KINDS],
+            f"SELECT id FROM tickets t WHERE ({open_where} AND (stage IS NOT NULL OR {BOARD_WITHOUT_WORKFLOW}))"
+            " OR EXISTS (SELECT 1 FROM interactions i WHERE i.ticket_id = t.id AND i.status = 'pending' AND i.kind = ?)"
+            " ORDER BY updated_at DESC LIMIT 300",
+            [*open_args, *WAITING_KINDS, InteractionKind.REVIEW_LEARNED.value],
         )
         # waiting for their date only: under "Đang hẹn", not on VIỆC (AO-92 BR-3)
         scheduled = await office.db.fetchall(
@@ -821,6 +824,10 @@ class AiBody(BaseModel):
     effort: str | None = None  # "" = the model's default
 
 
+class LearnBody(BaseModel):
+    model: str  # the model of the run after a ticket is done (AO-78)
+
+
 class StageModelsBody(BaseModel):
     stage_models: dict[str, str]  # stage → model; only the stages sent change
 
@@ -956,6 +963,7 @@ def register_setup(app: FastAPI, office: Office) -> None:
             "ai": {
                 "name": office.settings.ai_name, "model": office.settings.ai_model or office.settings.default_model,
                 "effort": office.settings.ai_effort or "", "efforts": list(EFFORTS), "kiro": KiroAcpRuntime.options(),
+                "learn_model": office.settings.learn_model,
                 "stage_models": office.settings.stage_models,
             },
             "tests": _tests_setup(office.settings),
@@ -1120,6 +1128,20 @@ def register_setup(app: FastAPI, office: Office) -> None:
         path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
         return {"ok": True, "model": model, "effort": effort}
 
+    @app.post("/api/setup/learn")
+    async def setup_learn(body: LearnBody) -> dict[str, Any]:
+        import yaml
+
+        model = body.model.strip()
+        if not model:
+            raise HTTPException(422, "Chọn model")
+        office.settings.learn_model = model
+        path = office.settings.config_path
+        data = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.exists() else {}
+        data["learn_model"] = model
+        path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+        return {"ok": True, "model": model}
+
     @app.post("/api/setup/stage-models")
     async def setup_stage_models(body: StageModelsBody) -> dict[str, Any]:
         """The office's model of some stages (AO-77 BR-1); "" = the stage follows the team and Settings › AI."""
@@ -1178,10 +1200,11 @@ def register_setup(app: FastAPI, office: Office) -> None:
     @app.get("/api/metrics")
     async def metrics(project: str = "", days: float = 30) -> dict[str, Any]:
         """Outcome numbers of the stage-flow tickets (services/metrics.py): merges, cost, gates sent back, failing checks."""
-        from mimions.services.metrics import outcome, waits
+        from mimions.services.metrics import outcome, tracking, waits
 
         data = await outcome(office.db, project_id=project or None, days=days)
         data["waits"] = await waits(office.db, project_id=project or None, days=days)
+        data["tracking"] = await tracking(office.db, project_id=project or None, days=days)
         data["projects"] = [{"id": p.id, "name": p.name} for p in await office.projects.list() if not p.is_default]
         return data
 

@@ -79,6 +79,7 @@ class Settings(BaseModel):
     ai_name: str = "Mimions"  # the single AI engineer every team works with
     ai_model: str | None = None  # None = default_model; "kiro" / "kiro:<id>" runs it on Kiro CLI
     ai_effort: str | None = None  # low | medium | high | xhigh | max (how hard the model thinks); None = its default
+    learn_model: str = "haiku"  # the run after a ticket is done that proposes skills, memories and KB items (AO-78)
     # The model of a stage ("reviewer" for review and cross-check runs) over the team and ai_model, under the ticket's
     # choice; "" = follow the next level (AO-77 BR-1, BR-2). Settings › AI › Model theo stage.
     stage_models: dict[str, str] = {"reviewer": "claude-sonnet-5-5", "close": "claude-sonnet-5-5", "pr": "claude-sonnet-5-5"}

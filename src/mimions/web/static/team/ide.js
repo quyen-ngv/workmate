@@ -2,6 +2,8 @@
 // Mounted by team.js into a pane: `mountIde(el, ref, {api, toast, esc})`. Saving sends the sha the text was opened
 // with: a file the AI changed meanwhile is a conflict (reopen), never a silent overwrite.
 
+import { icon } from "./icons.js";
+
 export function mountIde(root, ref, { api, toast, esc, titled }) {
   const st = { ref, editable: false, open: new Map(), active: null, expanded: new Set([""]), tree: new Map(), view: "files", changes: null };
 
@@ -72,7 +74,7 @@ export function mountIde(root, ref, { api, toast, esc, titled }) {
       const pad = `data-depth="${depth}"`;  // indented in render(): the page's CSP forbids style attributes
       if (e.dir) {
         const open = st.expanded.has(e.path);
-        return `<div class="ide-row dir" data-ide-dir="${esc(e.path)}" ${pad}>${open ? "▾" : "▸"} ${esc(e.name)}</div>${open ? treeHtml(e.path, depth + 1) : ""}`;
+        return `<div class="ide-row dir" data-ide-dir="${esc(e.path)}" ${pad}>${icon(open ? "chevron-down" : "chevron-right")} ${esc(e.name)}</div>${open ? treeHtml(e.path, depth + 1) : ""}`;
       }
       const dirty = st.open.get(e.path)?.draft !== st.open.get(e.path)?.text;
       return `<div class="ide-row file${st.active === e.path ? " active" : ""}" data-ide-file="${esc(e.path)}" ${pad}>${esc(e.name)}${dirty ? '<span class="ide-dirty"> ●</span>' : ""}</div>`;
@@ -124,7 +126,7 @@ export function mountIde(root, ref, { api, toast, esc, titled }) {
   }
 
   function render() {
-    const tabs = [...st.open.values()].map((f) => `<button class="ide-tab${f.path === st.active && st.view === "files" ? " active" : ""}" data-ide-tab="${esc(f.path)}">${esc(f.path.split("/").pop())}${f.draft !== f.text ? '<span class="ide-dirty"> ●</span>' : ""}<span class="ide-x" data-ide-close="${esc(f.path)}">×</span></button>`).join("");
+    const tabs = [...st.open.values()].map((f) => `<button class="ide-tab${f.path === st.active && st.view === "files" ? " active" : ""}" data-ide-tab="${esc(f.path)}">${esc(f.path.split("/").pop())}${f.draft !== f.text ? '<span class="ide-dirty"> ●</span>' : ""}<span class="ide-x" data-ide-close="${esc(f.path)}">${icon("x-mark")}</span></button>`).join("");
     root.innerHTML = `<div class="ide">
       <div class="ide-tree"><div class="ide-head" title="${esc(ref)}">${esc(st.title || ref)}${st.editable ? "" : ' <span class="chip">chỉ đọc</span>'}</div>
         <input class="ide-search" data-ide-search placeholder="Tìm trong code… (Enter)" value="${esc(st.query || "")}">
@@ -165,7 +167,7 @@ export function mountIde(root, ref, { api, toast, esc, titled }) {
       if (t.dataset.ideClose != null) {
         e.stopPropagation();
         const f = st.open.get(t.dataset.ideClose);
-        if (f && f.draft !== f.text && !f.closeWarned) { f.closeWarned = true; toast("File chưa lưu: bấm × lần nữa để bỏ thay đổi", true); return; }
+        if (f && f.draft !== f.text && !f.closeWarned) { f.closeWarned = true; toast("File chưa lưu: bấm đóng lần nữa để bỏ thay đổi", true); return; }
         st.open.delete(t.dataset.ideClose);
         if (st.active === t.dataset.ideClose) st.active = [...st.open.keys()].pop() || null;
         render();

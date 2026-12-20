@@ -1,0 +1,22 @@
+# AO-13: after a restart code_outline hung behind the background reindex of another, big repo.
+title: Tool code đọc chỉ mục sẵn sàng thay vì chờ lượt index của repo khác
+description: |
+  Sau khi restart, vòng quét nền index lại repo goroute (27k file, ~8 phút) và `code_outline` trên cappybara treo sau
+  khoá duy nhất `CodeIntelService._lock` (src/mimions/services/codeintel.py), vì `ensure` luôn kiểm commit và có thể
+  index lại repo trong lúc một lượt khác giữ khoá.
+
+  Cần, trong `CodeIntelService.ensure(repos)`:
+  - Repo có chỉ mục ở trạng thái "ready" (`self.store.repo(slug)["state"] == "ready"`) trong khi khoá đang bị một lượt
+    khác giữ thì trả ngay `state_of(self.store, slug)` của chỉ mục đang có, không gọi `self.index` và không chờ khoá.
+  - Repo chưa từng index (store không có dòng) vẫn gọi `self.index(repo)` như cũ.
+  - Khoá riêng từng repo, thông báo chỉ mục cũ và đồ thị tăng dần để cho ticket khác.
+base_commit: cbf0e809b1275af9ca2258ed5b47524c41720466
+fix_commit: 7421f016bdbce07f73f7476a90d846d881460e07
+tests:
+  - tests/test_codeintel_service.py::test_a_ready_index_is_read_while_another_pass_holds_the_lock
+must_change:
+  - src/mimions/services/codeintel.py
+profile:
+  setup: uv sync
+  test: uv run pytest
+  lint: uv run ruff check

@@ -210,6 +210,7 @@ CLOSED_TICKET_KINDS = (
     InteractionKind.QUESTION.value,
     InteractionKind.WAIVE_CHECK.value,
     InteractionKind.ROUND_LIMIT.value,
+    InteractionKind.CI_RED.value,
 )
 
 

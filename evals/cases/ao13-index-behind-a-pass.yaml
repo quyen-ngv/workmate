@@ -1,0 +1,27 @@
+# AO-13: a code tool on a ready repo must not wait behind another repo's pass, and says its index is behind.
+title: Tool code đọc chỉ mục sẵn sàng sau một lượt khác và báo đang cập nhật
+description: |
+  Tool code (src/mimions/tools/code_tools.py) gọi `CodeIntelService.ensure` (src/mimions/services/codeintel.py). Khi
+  một lượt index repo lớn đang giữ khoá, repo khác dù đã có chỉ mục vẫn phải chờ tới hết lượt đó.
+
+  Cần:
+  - `IndexState` (src/mimions/ports/intel.py) có trường `updating: bool = False`.
+  - Repo có chỉ mục "ready" nhưng commit nguồn đã đổi, trong khi khoá đang bị giữ: `ensure` trả ngay chỉ mục đang có
+    với `updating=True` và xếp một lượt index nền cho repo đó; nhiều lần gọi chỉ xếp một lượt. Khoá rảnh thì index
+    trước khi trả lời như cũ.
+  - Repo chưa từng index: đi ngay sau lượt đang chạy; khoá rảnh thì index ngay.
+  - Tool code thêm dòng cảnh báo `⚠ <repo>: chỉ mục ở commit <10 ký tự>, đang cập nhật` khi `updating`;
+    repo_list ghi "(đang cập nhật)" sau trạng thái.
+base_commit: 350195f3fccced75fdaa29bac8046f3fb59498b5
+fix_commit: 408de273d2b568164081db169199b6e6f370cd09
+tests:
+  - tests/test_codeintel_service.py::test_ac1_a_ready_repo_answers_from_its_index_while_another_pass_holds_the_lock
+  - tests/test_codeintel_service.py::test_ac1_a_stale_repo_with_the_lock_free_is_indexed_before_the_answer
+  - tests/test_codeintel_service.py::test_ac1_three_calls_queue_one_background_pass
+must_change:
+  - src/mimions/services/codeintel.py
+  - src/mimions/tools/code_tools.py
+profile:
+  setup: uv sync
+  test: uv run pytest
+  lint: uv run ruff check

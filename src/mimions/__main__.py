@@ -326,7 +326,37 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--graceful", action="store_true", help="no new ticket run starts; restart once the runs in progress end")
     p.add_argument("--port", type=int, help="the office's web port (default web_port of the config)")
     p.set_defaults(fn=None)
+
+    p = sub.add_parser("eval", help="run eval cases, each in a temporary office (not the data directory, no Telegram), and print "
+                                    "a table: passed, USD, seconds, check rounds")
+    p.add_argument("cases", nargs="*", default=["evals/cases"], help="case files or folders of them (default: evals/cases)")
+    p.add_argument("--verify", action="store_true", help="only check the cases, without the AI: hidden tests fail at the base "
+                                                         "commit and pass at the fix")
+    p.add_argument("--model", default="sonnet", help="the model the cases run with (default: sonnet)")
+    p.set_defaults(fn=None)
     return parser
+
+
+async def cmd_eval(args: argparse.Namespace) -> int:
+    """`mimions eval`: never opens the data directory; every case gets its own temporary office."""
+    from mimions.domain.evalcase import EvalCaseError, case_files, format_table
+    from mimions.services.evals import EvalConfig, EvalRunner
+
+    logging.getLogger("mimions.services.evals").setLevel(logging.INFO)  # one line per case while a long run goes on
+    runner = EvalRunner(EvalConfig(model=args.model))
+    paths = case_files([Path(p) for p in args.cases])
+    try:
+        if args.verify:
+            reports = await runner.verify_files(paths)
+            for report in reports:
+                out(f"{report.case}: {'hợp lệ' if report.ok else 'KHÔNG hợp lệ — ' + report.reason}")
+            return 0 if all(report.ok for report in reports) else 1
+        results = await runner.run_files(paths)
+    except EvalCaseError as exc:
+        out(f"error: {exc}")
+        return 1
+    out(format_table(results))
+    return 0
 
 
 async def _main(args: argparse.Namespace) -> int:
@@ -355,6 +385,8 @@ def main() -> None:
         sys.exit(supervise(args))
     if args.command == "restart":
         sys.exit(cmd_restart(args))
+    if args.command == "eval":
+        sys.exit(asyncio.run(cmd_eval(args)))
     try:
         sys.exit(asyncio.run(_main(args)))
     except KeyboardInterrupt:

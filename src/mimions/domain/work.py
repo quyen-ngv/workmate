@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 import shlex
 import sys
+import unicodedata
 from enum import StrEnum
 from typing import Any
 
@@ -144,6 +146,16 @@ class Ticket(BaseModel):
     checks_json: str | None = None  # this ticket's own choices for the test checks (services/test_scope.py)
 
 
+def branch_name(root: Ticket) -> str:
+    return f"t/{root.key.lower()}-{_slug(root.title)}"
+
+
+def _slug(text: str, limit: int = 24) -> str:
+    ascii_text = unicodedata.normalize("NFD", text.lower().replace("đ", "d")).encode("ascii", "ignore").decode()
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_text).strip("-")
+    return slug[:limit].rstrip("-") or "work"
+
+
 class Comment(BaseModel):
     id: int
     ticket_id: int
@@ -175,6 +187,7 @@ class InteractionKind(StrEnum):
     PROPOSE_TICKETS = "propose_tickets"  # the AI proposes a list of tickets; an owner or lead approves it once
     WAIVE_CHECK = "waive_check"  # the AI asks to skip a failing check that does not apply; a person decides
     ROUND_LIMIT = "round_limit"  # the AI failed the stage's checks as many rounds as allowed; a person takes over or gives more
+    CI_RED = "ci_red"  # the pull request's CI is red again after the AI's rounds (AO-26); a person gives one more or takes over
 
 
 class InteractionStatus(StrEnum):

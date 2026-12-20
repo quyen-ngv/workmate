@@ -9,6 +9,7 @@ from mimions.domain.ids import utcnow
 from mimions.domain.run import WakeRequest, WakeSource
 from mimions.store import Database, Tx
 
+HOLD = "UPDATE wake_requests SET not_before = ?, payload_json = json_set(payload_json, ?, json(?)) WHERE id = ? AND status = 'pending'"
 
 class WakeService:
     def __init__(self, db: Database) -> None:
@@ -102,12 +103,51 @@ class WakeService:
             (reason, ticket_id),
         )
 
+    async def hold(self, wake_id: int, key: str, body: dict[str, Any], not_before: str) -> None:
+        """Hold a pending wake under `key` ("network" or "sign_in") until NetworkWaitService lets it go (AO-49: the
+        check before a run failed); `not_before` is the time of the next check."""
+        await self.db.execute(HOLD, (not_before, f"$.{key}", json.dumps(body), wake_id))
+
+    async def wait_sign_in(self, actor_id: str, ticket_id: int, *, runtime: str, not_before: str) -> int:
+        """Hold the ticket's wake until `runtime` is signed in again (AO-49), like wait_network."""
+        async with self.db.tx() as tx:
+            wake_id = await self._enqueue(tx, actor_id, WakeSource.MANUAL, ticket_id, None, {"retry": "sign_in"}, not_before)
+            await tx.execute(HOLD, (not_before, "$.sign_in", json.dumps({"runtime": runtime, "since": utcnow()}), wake_id))
+        return wake_id
+
+    async def sign_in_waits(self) -> list[WakeRequest]:
+        """The pending wakes held until their runtime is signed in, oldest first."""
+        rows = await self.db.fetchall(
+            "SELECT * FROM wake_requests WHERE status = 'pending' AND json_extract(payload_json, '$.sign_in') IS NOT NULL ORDER BY id"
+        )
+        return [_wake(r) for r in rows]
+
+    async def release_sign_in(self, wake_ids: list[int]) -> None:
+        """Signed in: the wakes are due now, marked so a run that fails to sign in again goes to a person (AO-49 BR-3)."""
+        for wake_id in wake_ids:
+            await self.db.execute(
+                "UPDATE wake_requests SET not_before = NULL, payload_json = json_set(json_remove(payload_json, '$.sign_in'), '$.after_sign_in', json('true')) "
+                "WHERE id = ? AND status = 'pending'",
+                (wake_id,),
+            )
+
+    async def drop_sign_in(self, ticket_id: int, reason: str) -> None:
+        """A person took the ticket over: it no longer waits for a sign-in."""
+        await self.db.execute(
+            "UPDATE wake_requests SET status = 'dropped', payload_json = json_set(payload_json, '$.dropped', ?) "
+            "WHERE ticket_id = ? AND status = 'pending' AND json_extract(payload_json, '$.sign_in') IS NOT NULL",
+            (reason, ticket_id),
+        )
+
     async def pending(self, limit: int = 100, *, due_only: bool = False) -> list[WakeRequest]:
         sql = "SELECT * FROM wake_requests WHERE status = 'pending'"
         params: list[Any] = []
         if due_only:
-            # a wake held for the network is due only once NetworkWaitService lets it go
-            sql += " AND (not_before IS NULL OR not_before <= ?) AND json_extract(payload_json, '$.network') IS NULL"
+            # a wake held for the network or a sign-in is due only once NetworkWaitService lets it go
+            sql += (
+                " AND (not_before IS NULL OR not_before <= ?) AND json_extract(payload_json, '$.network') IS NULL"
+                " AND json_extract(payload_json, '$.sign_in') IS NULL"
+            )
             params.append(utcnow())
         rows = await self.db.fetchall(sql + " ORDER BY id LIMIT ?", (*params, limit))
         return [_wake(r) for r in rows]

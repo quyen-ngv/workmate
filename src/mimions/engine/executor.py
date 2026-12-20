@@ -131,6 +131,7 @@ class Executor:
                 read_dirs=read_dirs,
                 seen_change_id=changes[-1].id if changes else 0,
                 seen_steer_id=await office.tickets.last_comment_id(ticket.id, "steer"),
+                check_log_dirs=[office.settings.runs_dir / ticket_run for ticket_run in await office.runs.ids_for_ticket(ticket.id)],
             )
             await office.sources.ensure(ticket)  # a ticket from before SI-39 gets its sources now
             new_comments, first_run = await self._new_comments(actor.id, actor.name, ticket.id, run_id)

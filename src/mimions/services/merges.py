@@ -71,6 +71,10 @@ class MergeService:
         self._busy: set[str] = set()  # repos with a merge reserved: from the accepted click (or merge()) to its end
         self._jobs: dict[str, asyncio.Task[None]] = {}  # root key → background merge started from the button
 
+    def merging(self) -> bool:
+        """A merge is between its accepted click (or merge()) and its end: a restart now would cut it (AO-83)."""
+        return bool(self._busy)
+
     async def status(self, key: str) -> dict[str, Any]:
         """What a merge of this ticket's tree would do (shown on the ticket page of the classic UI)."""
         office = self.office

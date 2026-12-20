@@ -63,6 +63,7 @@ MAX_CONTINUATIONS = 3  # automatic "continue" wakes in a row after an actor sets
 PROGRESS_EVENTS = {"text", "thinking", "tool_use"}  # once one arrives, only a network/API failure is re-run
 SHELL_TOOLS = {"Bash", "PowerShell"}
 ABORT_GRACE_S = 15.0  # a stalled runtime that was stopped has this long to return before its turn is cancelled
+YIELD_NOTE = "⏸ Tạm dừng để office khởi động lại chạy bản mới sau merge; tự làm tiếp từ chỗ đang dở trên bản mới."
 
 
 class Executor:
@@ -70,6 +71,7 @@ class Executor:
         self.office = office
         self._stopped: set[str] = set()  # runs stopped by a person; checked between tries of a failed turn
         self._retry_waits: dict[str, asyncio.Event] = {}  # run_id → wakes the wait before the next try
+        self._yielding: set[str] = set()  # runs asked to stop at their next tool call for a restart after a merge (AO-83)
         # chat session key → memories (id, content) already in that session's transcript: a resumed chat is not
         # told the same memories with every message (they would pile up in its context)
         self._chat_memories: dict[str, set[tuple[int, str]]] = {}
@@ -240,7 +242,7 @@ class Executor:
             edits = _edit_notifier(office, ws.path, f"project:{project.id}" if ws.direct and project else f"ticket:{root.key}")
             result = await self._turn(spec, gate, extra_sink=edits)
             for _ in range(office.settings.corrective_turns):
-                if not await self._needs_disposition(result, ticket.id, run_id):
+                if gate.yielded or not await self._needs_disposition(result, ticket.id, run_id):
                     break
                 reminder = prompt_pack.disposition_reminder if stage_run is not None else context.disposition_reminder
                 spec.prompt = reminder(ticket.key)
@@ -275,6 +277,7 @@ class Executor:
             await self._fallback(ticket, run_id, "Lượt chạy bị dừng đột ngột; xem nhật ký ở mục Hoạt động.")
         finally:
             office.gates.pop(run_id, None)
+            self._yielding.discard(run_id)
             if gate is not None and gate.watchdog is not None:
                 await gate.watchdog.stop()
             if guard is not None:
@@ -816,6 +819,13 @@ class Executor:
                 with contextlib.suppress(BaseException):
                     await turn
 
+    def yield_run(self, run_id: str) -> None:
+        """Ask a ticket run to stop at its next tool call: the office restarts on merged code (AO-83)."""
+        self._yielding.add(run_id)
+
+    def yielding(self, run_id: str) -> bool:
+        return run_id in self._yielding
+
     def stop(self, run_id: str) -> None:
         """Stop a run between two tries of a failed turn (the runtime has no process to interrupt then)."""
         self._stopped.add(run_id)
@@ -884,6 +894,13 @@ class Executor:
                 actor_id, WakeSource.MANUAL, ticket_id=ticket.id, payload={"retry": "rate_limit"}, not_before=not_before.isoformat(timespec="seconds")
             )
             return RunStatus.FAILED, "rate limited"
+
+        if gate.yielded and result.status in (TurnStatus.COMPLETED, TurnStatus.CANCELLED):
+            # Stopped at a tool call for the restart after a merge (AO-83): the session is kept, so the wake, held until
+            # the office runs the new code, resumes it where it stopped.
+            await self._fallback(current, run_id, YIELD_NOTE)
+            await office.wakes.enqueue(actor_id, WakeSource.MANUAL, ticket_id=ticket.id, payload={"restart_yield": True})
+            return RunStatus.CANCELLED, "dừng ở lần gọi tool kế tiếp để office khởi động lại"
 
         if result.status == TurnStatus.MAX_TURNS and await self._can_continue(run_id):
             # Out of steps for one run, not stuck: the session keeps the progress, so carry on in a fresh run.

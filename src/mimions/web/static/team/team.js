@@ -1132,7 +1132,7 @@ function renderPane(key) {
       <div class="pane-meta">
         ${st.who?.length ? `<span>chờ ${esc(st.who.join(", "))}</span>` : ""}
         ${steps.length ? `<span>bước ${st.steps_done}/${steps.length}</span>` : ""}
-        <span>lần ${st.attempt || 1}</span><span>${(tokens(st.usage) / 1000).toFixed(1)}k tok${st.usage?.credits ? ` · ${Number(st.usage.credits).toFixed(2)} credit` : ""}</span>
+        <span>lần ${st.attempt || 1}</span><span title="stage: lần chạy hiện tại của giai đoạn · ticket: mọi lần chạy của ticket, kể cả review (cùng phạm vi với $)">stage ${(tokens(st.usage) / 1000).toFixed(1)}k · ticket ${(tokens(st.ticket_usage) / 1000).toFixed(1)}k tok${st.usage?.credits ? ` · ${Number(st.usage.credits).toFixed(2)} credit` : ""}</span>
         ${budgetChip(d.stage?.budget)}
         ${t.jira_url ? `<a href="${esc(t.jira_url)}" target="_blank" rel="noreferrer">${esc(t.jira_key)}</a>` : ""}
         ${t.pr_url ? `<a href="${esc(t.pr_url)}" target="_blank" rel="noreferrer">PR</a>` : ""}
@@ -2560,8 +2560,12 @@ function connect() {
     }
     if (kind === "run.usage") {
       const key = state.runTicket[data.run_id] || keyOfTicketId(data.ticket_id);
-      const st = key && !data.purpose ? state.details[key]?.stage?.status : null;
-      if (st) { st.usage = addUsage(st.usage, data.delta); if (paneKeys().includes(key)) renderPane(key); }
+      const st = key ? state.details[key]?.stage?.status : null;
+      if (st) {
+        st.ticket_usage = addUsage(st.ticket_usage, data.delta);  // review runs count for the ticket, not the stage (AO-46)
+        if (!data.purpose) st.usage = addUsage(st.usage, data.delta);
+        if (paneKeys().includes(key)) renderPane(key);
+      }
       return;
     }
     if (kind === "run.event" && data.activity) {

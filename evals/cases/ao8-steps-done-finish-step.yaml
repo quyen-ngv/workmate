@@ -1,0 +1,28 @@
+# AO-8: the AI listed "Gọi stage_complete" as a step; steps_done could never pass.
+title: Check steps_done bỏ qua bước chỉ gọi stage_complete
+description: |
+  AI hay khai một bước "Gọi stage_complete" bằng plan_steps. Bước đó không thể tick trước khi check chạy, nên
+  `check_steps_done` (src/mimions/services/checks.py) luôn fail với "còn 1 bước".
+
+  Cần:
+  - `check_steps_done` không tính bước chưa xong mà nội dung chỉ là gọi stage_complete: có thể có "Gọi", "Call",
+    "Run" hoặc "chạy" ở đầu (không phân biệt hoa thường), tên viết `stage_complete` hoặc "stage complete", có thể
+    trong dấu backtick, có thể kèm "(…)" và dấu câu ở cuối. Vd: "Gọi stage_complete", "stage_complete",
+    "Gọi `stage_complete` (summary)", "chạy stage complete.".
+  - Bước khác vẫn tính, kể cả bước chỉ nhắc tới stage_complete như "Sửa stage_complete trong services/stages.py";
+    summary vẫn nêu bước còn lại và "còn 1 bước". Không khai bước nào thì vẫn fail.
+  - Mô tả tool plan_steps (STAGE_TOOLS trong src/mimions/tools/stage_tools.py) thêm câu:
+    "Do not list calling stage_complete as a step: it ends the stage, it is not part of the work."
+base_commit: 9cfbf36229c7fcde972e35050c186376bfd97980
+fix_commit: a07d88feb68b367315e766b3278b90ea3006b359
+tests:
+  - tests/test_checks_steps_done.py::test_ac1_finish_step_left_open_passes
+  - tests/test_checks_steps_done.py::test_ac2_other_step_left_open_fails
+  - tests/test_checks_steps_done.py::test_ac3_plan_steps_description_says_not_a_step
+must_change:
+  - src/mimions/services/checks.py
+  - src/mimions/tools/stage_tools.py
+profile:
+  setup: uv sync
+  test: uv run pytest
+  lint: uv run ruff check

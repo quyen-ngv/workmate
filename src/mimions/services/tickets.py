@@ -173,6 +173,15 @@ class TicketService:
         self.bus.publish("ticket.updated", ticket=updated.model_dump())
         return updated
 
+    async def set_models(self, ref: int | str, models: dict[str, Any]) -> Ticket:
+        """This ticket's model and effort, and each stage's; an empty dict follows Settings › AI again. A run already
+        going keeps the model it started with: the next run reads this."""
+        ticket = await self.get(ref)
+        await self.db.execute("UPDATE tickets SET models_json = ?, updated_at = ? WHERE id = ?", (json.dumps(models) if models else None, utcnow(), ticket.id))
+        updated = await self.get(ticket.id)
+        self.bus.publish("ticket.updated", ticket=updated.model_dump())
+        return updated
+
     async def change_notice(
         self,
         source: int | str,

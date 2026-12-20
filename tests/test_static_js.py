@@ -40,3 +40,27 @@ def test_ac10_waive_and_force_are_inline_forms_without_dialogs() -> None:
     assert 'text.trim() ? "" : "disabled"' in forms and 'form.text.trim() ? "" : "disabled"' in forms
     assert 'form.status === "done"' in forms  # the warning: the stages left are skipped
     assert "bypassInput(e)" in js
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        ("function aiForm(", "async function pageSetup("),
+        ("async function pageNewTask(", "// What the ticket spent"),
+        ("async function pageTicketModels(", '// "Mở lại" a closed ticket'),
+    ],
+)
+def test_ac1_ac3_every_model_picker_uses_the_settings_list(start: str, end: str) -> None:
+    """AO-10 BR-3: Settings › AI, the new-task form and a ticket's Model sheet offer the same models and efforts."""
+    page = _between((STATIC / "team" / "team.js").read_text(encoding="utf-8"), start, end)
+    assert ("modelOptions(" in page, "effortOptions(" in page) == (True, True)
+
+
+def test_ac1_new_task_sends_the_chosen_model_and_effort() -> None:
+    handler = _between((STATIC / "team" / "team.js").read_text(encoding="utf-8"), "if (ds.createTask !== undefined)", "if (ds.addRule")
+    assert 'model: f("model"), effort: f("effort")' in handler
+
+
+def test_ac3_ticket_model_row_posts_to_the_models_endpoint() -> None:
+    handler = _between((STATIC / "team" / "team.js").read_text(encoding="utf-8"), "if (ds.saveTicketModel !== undefined)", "if (ds.openTicket)")
+    assert "/models`, { method: \"POST\", body: { stage: stage || null" in handler

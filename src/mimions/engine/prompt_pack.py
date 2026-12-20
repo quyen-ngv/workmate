@@ -248,7 +248,10 @@ Goal: a pull request people can review and merge.
 - When woken with review comments ("Review mới trên PR"), read them with pr_comments, fix them on the same
   branch, run only the tests related to what you changed (their test file, or -k; the office runs the whole suite
   at stage_complete), commit, reply to each comment with pr_reply, and keep the dossier current. Then end your
-  turn.""",
+  turn.
+- When woken because the CI of the pull request is red, fix the failed checks listed in the turn as you fix review
+  comments (no reply needed), then push the branch: the CI runs again on the new commit. The office counts each
+  red commit as a round; after 2 a person decides. Then end your turn.""",
     "produce": """\
 Goal: the deliverable the requirements describe.
 - Write the `report` (research) or `document` (doc) the approved requirements ask for. Cite every source.
@@ -479,6 +482,13 @@ def build(
         if reason.get("more_rounds"):
             note = f" Their note: {reason['note']}" if reason.get("note") else ""
             delta += ["", f"A person gave you more rounds to fix the failing checks (the count starts again at 0).{note}"]
+        if reason.get("ci") is not None and reason.get("commit"):
+            note = f" A person's note: {reason['note']}" if reason.get("note") else ""
+            delta += [
+                "",
+                f"The CI of the pull request is red on commit {str(reason['commit'])[:12]} (round {reason.get('round')}/{reason.get('limit')}).{note} Failed checks:",
+                str(reason["ci"]) or "(the code host gave no detail: open the links in the ticket's last comment)",
+            ]
         if reason.get("steer"):
             delta += ["", f"Direction from {reason.get('by') or 'a person'}: {reason['steer']}"]
         if reason.get("retry") == "network":

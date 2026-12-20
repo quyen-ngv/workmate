@@ -135,6 +135,7 @@ class StageRun(BaseModel):
     review: dict[str, Any] = Field(default_factory=dict)  # review findings with ids and replies (services/review.py)
     waivers: list[dict[str, Any]] = Field(default_factory=list)  # checks people waived in this run (services/stages.py waive)
     rounds: list[dict[str, Any]] = Field(default_factory=list)  # failed stage_complete rounds since the last reset (AO-23)
+    ci: dict[str, Any] = Field(default_factory=dict)  # CI of the pull request at stage pr (domain/ci.py, AO-26)
 
 
 STAGE_TITLES = {

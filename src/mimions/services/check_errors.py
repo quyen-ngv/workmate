@@ -90,6 +90,22 @@ def render_failed(checks: list[dict[str, Any]], *, budget: int = TOTAL_CHARS) ->
     return "\n".join(parts)
 
 
+def render_ci(checks: list[dict[str, Any]], *, budget: int = TOTAL_CHARS) -> str:
+    """Red CI checks of a pull request (AO-26) in the same list: name, then state · description · link, then the error
+    lines the host gave. `checks`: {name, state, description?, url?, errors?} each."""
+    return render_failed(
+        [
+            {
+                "id": check["name"],
+                "summary": " · ".join(part for part in (check.get("state"), check.get("description"), check.get("url")) if part),
+                "detail": check.get("errors"),
+            }
+            for check in checks
+        ],
+        budget=budget,
+    )
+
+
 def _head(check: dict[str, Any]) -> str:
     log = check.get("log")
     return f"- {check['id']}: {check.get('summary') or ''}" + (f"\n  log: {log}" if log else "")

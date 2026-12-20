@@ -72,6 +72,7 @@ class Usage(BaseModel):
     # A model provider that reported no token count / a cost the office cannot know (AO-69): shown "không đo được", not 0
     unmeasured: bool = False
     cost_unmeasured: bool = False
+    cost_estimated: bool = False  # a CLI's tokens priced from services/pricing.py, not a cost it reported (AO-70 BR-5)
 
     @classmethod
     def from_sdk(cls, raw: dict[str, Any] | None) -> Usage:

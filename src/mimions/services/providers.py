@@ -14,14 +14,15 @@ from urllib.parse import urlsplit
 
 from mimions.adapters import registry
 from mimions.adapters.openai_compatible import NAME, ModelInfo, OpenAICompatible, merge_models
-from mimions.domain.run import Usage, is_kiro, split_model
+from mimions.domain.cli_agents import RESERVED_PREFIXES, profile_of
+from mimions.domain.run import Usage, split_model
 from mimions.ports.connection import ConnectorError
 
 if TYPE_CHECKING:
     from mimions.app import Office
 
 PROVIDER_USE = NAME
-RESERVED_IDS = ("claude", "kiro")  # R-2: these prefixes already name a runtime
+RESERVED_IDS = ("claude", *sorted(RESERVED_PREFIXES))  # R-2: these prefixes already name a runtime (AO-70: the CLIs)
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
@@ -71,10 +72,14 @@ class ProviderService:
         return bool(name) and prefix in self._known
 
     def runtime_name(self, model: str | None) -> str:
-        """The runtime a model runs on, as people read it: the provider's connection id, "Kiro" or "Claude"."""
+        """The runtime a model runs on, as people read it: a CLI's name ("Kiro", "Codex"…), the provider's connection id
+        or "Claude"."""
+        profile = profile_of(model)
+        if profile is not None:
+            return profile.name
         if self.is_provider(model):
             return split_model(model)[0]
-        return "Kiro" if is_kiro(model) else "Claude"
+        return "Claude"
 
     def api_url(self, runtime: str) -> str | None:
         """The API address of a provider (by its connection id), None for any other runtime."""

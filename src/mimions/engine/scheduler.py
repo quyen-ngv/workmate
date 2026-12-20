@@ -1,7 +1,7 @@
 """Turns pending wake requests into runs, within the concurrency and quota limits.
 
 Limits: one run per ticket (here, and enforced again by checkout), one chat run per actor, at most `max_runs`
-in total: an actor works several tickets at once, each in its own worktree. A rate-limit warning drops the cap to 1; a rejection pauses until the reset.
+in total: an actor works several tickets at once, each in its own worktree. A rate-limit warning lowers the cap by its kind and usage (see _warning_cap); a rejection pauses until the reset.
 """
 
 from __future__ import annotations
@@ -30,6 +30,22 @@ log = logging.getLogger(__name__)
 CLOSED = {TicketStatus.DONE, TicketStatus.CANCELLED}
 FOOTPRINT_TTL_S = 30.0
 QUOTA_HOLD = 0.95  # share of the quota used from which no new ticket run starts until the reset (AO-49 BR-4)
+# A seven-day warning comes early and lasts until the reset (AO-82): the cap stays whole below the first share, halves
+# below the second and drops to 1 from there. Any other warning (five_hour, unknown kind or usage) drops it to 1.
+WEEKLY_HALF_CAP = 0.85
+WEEKLY_ONE_RUN = 0.90
+
+
+def _warning_cap(info: dict[str, Any], max_runs: int) -> int:
+    """How many runs a rate-limit warning of one kind leaves."""
+    utilization = info.get("utilization")
+    if not str(info.get("kind") or "").startswith("seven_day") or utilization is None:
+        return 1
+    if float(utilization) < WEEKLY_HALF_CAP:
+        return max_runs
+    if float(utilization) < WEEKLY_ONE_RUN:
+        return max(1, max_runs // 2)
+    return 1
 
 
 def _quota_hold(info: dict[str, Any]) -> float:
@@ -66,7 +82,7 @@ class Scheduler:
         self.hold: str | None = None  # why no new ticket run starts now (a restart waits for the runs in progress)
         self._quota_file = office.settings.data_dir / "quota.json"
         self.last_rate_limit: dict[str, Any] | None = self._load_quota()
-        self._throttled = False
+        self._warnings: dict[str, dict[str, Any]] = {}  # kind → its last report while it warns or rejects
         self._kick = asyncio.Event()
         self._stopping = False
 
@@ -87,7 +103,11 @@ class Scheduler:
         if status == "rejected" and info.get("resets_at"):
             self._paused_until = float(info["resets_at"])
             log.warning("usage limit reached; pausing new runs until %s", info["resets_at"])
-        self._throttled = status in ("allowed_warning", "rejected")
+        kind = str(info.get("kind") or "")
+        if status in ("allowed_warning", "rejected"):
+            self._warnings[kind] = info
+        else:
+            self._warnings.pop(kind, None)
 
     def _load_quota(self) -> dict[str, Any] | None:
         try:
@@ -105,23 +125,35 @@ class Scheduler:
     def capacity(self) -> int:
         if time.time() < self._paused_until:
             return 0
-        return 1 if self._throttled else self.max_runs
+        limiting = self._limiting_warning()
+        return self.max_runs if limiting is None else _warning_cap(limiting, self.max_runs)
+
+    def _limiting_warning(self) -> dict[str, Any] | None:
+        """The warning still in force that leaves the fewest runs, or None when none lowers the cap."""
+        now = time.time()
+        live = [info for info in self._warnings.values() if not info.get("resets_at") or float(info["resets_at"]) > now]
+        limiting = min(live, key=lambda info: _warning_cap(info, self.max_runs), default=None)
+        if limiting is None or _warning_cap(limiting, self.max_runs) >= self.max_runs:
+            return None
+        return limiting
 
     def quota_hold(self) -> dict[str, Any] | None:
-        """{until, utilization} while the quota holds new ticket runs: used up to QUOTA_HOLD, rejected, or a warning
-        that drops the cap to 1 (`until` is a Unix time, None when the report gave no reset in the future); else None."""
+        """{until, utilization, kind} while the quota holds new ticket runs: used up to QUOTA_HOLD, rejected, or a
+        warning that lowers the cap (`until` is a Unix time, None when the report gave no reset in the future; `kind`
+        is the limit that holds, e.g. five_hour or seven_day); else None."""
         now = time.time()
         info = self.last_rate_limit or {}
-        resets = info.get("resets_at")
         if now < self._paused_until:
             until: float | None = self._paused_until
         elif now < self._tickets_held_until:
             until = self._tickets_held_until
-        elif self._throttled:
+        elif (limiting := self._limiting_warning()) is not None:
+            info = limiting
+            resets = info.get("resets_at")
             until = float(resets) if resets and float(resets) > now else None
         else:
             return None
-        return {"until": until, "utilization": info.get("utilization")}
+        return {"until": until, "utilization": info.get("utilization"), "kind": info.get("kind")}
 
     @property
     def running(self) -> dict[str, str]:

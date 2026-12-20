@@ -118,6 +118,11 @@ async def _code_project(office: Office, tmp_path: Path, *, one_at_a_time: bool |
     return project
 
 
+async def _shared_project(office: Office) -> str:
+    """Only tickets of one project can clash on code (AO-97)."""
+    return (await office.projects.create("Shop", path=None, access=ProjectAccess.READ_ONLY)).id
+
+
 def _ago(**delta: float) -> str:
     return (datetime.now(UTC) - timedelta(**delta)).isoformat(timespec="seconds")
 
@@ -127,8 +132,9 @@ def _ago(**delta: float) -> str:
 
 async def test_ac1_build_on_the_same_lines_as_a_running_build_waits_for_overlap_with_its_key(office: Office, runtime: FakeRuntime) -> None:
     runtime.hold = asyncio.Event()
-    a = await _ticket(office, "A", plan="sửa `src/app/x.py:10-40`")
-    b = await _ticket(office, "B", plan="sửa `src/app/x.py:20-30`")
+    shop = await _shared_project(office)
+    a = await _ticket(office, "A", plan="sửa `src/app/x.py:10-40`", project_id=shop)
+    b = await _ticket(office, "B", plan="sửa `src/app/x.py:20-30`", project_id=shop)
 
     await office.scheduler.tick()
 
@@ -138,8 +144,9 @@ async def test_ac1_build_on_the_same_lines_as_a_running_build_waits_for_overlap_
 
 async def test_ac1_overlap_wait_ends_when_the_waiting_ticket_starts(office: Office, runtime: FakeRuntime) -> None:
     runtime.hold = asyncio.Event()
-    a = await _ticket(office, "A", plan="sửa `src/app/x.py:10-40`")
-    b = await _ticket(office, "B", plan="sửa `src/app/x.py:20-30`")
+    shop = await _shared_project(office)
+    a = await _ticket(office, "A", plan="sửa `src/app/x.py:10-40`", project_id=shop)
+    b = await _ticket(office, "B", plan="sửa `src/app/x.py:20-30`", project_id=shop)
     await office.scheduler.tick()
 
     runtime.hold.set()
@@ -152,8 +159,9 @@ async def test_ac1_overlap_wait_ends_when_the_waiting_ticket_starts(office: Offi
 
 async def test_ac1_lines_just_beyond_the_margin_do_not_wait(office: Office, runtime: FakeRuntime) -> None:
     runtime.hold = asyncio.Event()
-    a = await _ticket(office, "A", plan="sửa `src/app/x.py:10-40`")
-    b = await _ticket(office, "B", plan="sửa `src/app/x.py:66-80`")  # 26 lines after A: MARGIN (25) + 1
+    shop = await _shared_project(office)
+    a = await _ticket(office, "A", plan="sửa `src/app/x.py:10-40`", project_id=shop)
+    b = await _ticket(office, "B", plan="sửa `src/app/x.py:66-80`", project_id=shop)  # 26 lines after A: MARGIN (25) + 1
 
     await office.scheduler.tick()
 
@@ -163,8 +171,9 @@ async def test_ac1_lines_just_beyond_the_margin_do_not_wait(office: Office, runt
 
 async def test_ac1_waiting_many_ticks_for_the_same_reason_keeps_one_row(office: Office, runtime: FakeRuntime) -> None:
     runtime.hold = asyncio.Event()
-    await _ticket(office, "A", plan="sửa `src/app/x.py:10-40`")
-    b = await _ticket(office, "B", plan="sửa `src/app/x.py:20-30`")
+    shop = await _shared_project(office)
+    await _ticket(office, "A", plan="sửa `src/app/x.py:10-40`", project_id=shop)
+    b = await _ticket(office, "B", plan="sửa `src/app/x.py:20-30`", project_id=shop)
 
     for _ in range(3):
         await office.scheduler.tick()
@@ -178,8 +187,9 @@ async def test_ac1_waiting_many_ticks_for_the_same_reason_keeps_one_row(office: 
 async def test_cd3_ticket_that_built_first_goes_on_while_a_later_build_on_the_same_lines_runs(office: Office, runtime: FakeRuntime) -> None:
     # AO-45 finished its build and only has to hand the stage in; AO-39 started its build later and runs for hours
     runtime.hold = asyncio.Event()
-    first = await _ticket(office, "sửa main đỏ", plan="sửa `services/atlassian.py:100-140`")
-    later = await _ticket(office, "việc mới", plan="sửa `services/atlassian.py:110-130`")
+    shop = await _shared_project(office)
+    first = await _ticket(office, "sửa main đỏ", plan="sửa `services/atlassian.py:100-140`", project_id=shop)
+    later = await _ticket(office, "việc mới", plan="sửa `services/atlassian.py:110-130`", project_id=shop)
     await _entered(office, first, "build", _ago(hours=2))
     await _entered(office, later, "build", _ago(minutes=5))
     await _drop_wakes(office, first)
@@ -194,8 +204,9 @@ async def test_cd3_ticket_that_built_first_goes_on_while_a_later_build_on_the_sa
 
 async def test_cd3_ticket_that_came_later_still_waits_for_the_running_one(office: Office, runtime: FakeRuntime) -> None:
     runtime.hold = asyncio.Event()
-    first = await _ticket(office, "đang build", plan="sửa `services/atlassian.py:100-140`")
-    later = await _ticket(office, "mới tới build", plan="sửa `services/atlassian.py:110-130`")
+    shop = await _shared_project(office)
+    first = await _ticket(office, "đang build", plan="sửa `services/atlassian.py:100-140`", project_id=shop)
+    later = await _ticket(office, "mới tới build", plan="sửa `services/atlassian.py:110-130`", project_id=shop)
     await _entered(office, first, "build", _ago(hours=2))
     await _entered(office, later, "build", _ago(minutes=5))
 

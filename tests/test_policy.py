@@ -140,7 +140,7 @@ def test_allowlisted_command_is_allowed_but_chaining_asks(engine, ws):
         verdict = engine.decide("Bash", {"command": cmd}, c)
         assert verdict.decision == Decision.DENY and "Write tool" in verdict.reason, cmd
     # merging stderr into stdout is harmless: an allowed command stays allowed
-    assert engine.decide("Bash", {"command": "uv run pytest -q 2>&1"}, c).decision == Decision.ALLOW
+    assert engine.decide("Bash", {"command": "uv run pytest tests/test_policy.py -q 2>&1"}, c).decision == Decision.ALLOW
 
 
 def test_web_and_taint(engine, ws):

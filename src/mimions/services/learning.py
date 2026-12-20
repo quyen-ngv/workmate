@@ -218,7 +218,7 @@ class LearnService:
         (a name already taken, too long) is left out."""
         office = self.office
         items: list[dict[str, Any]] = []
-        for raw in _dicts(answer.get("skills")):
+        for raw in _dicts(answer.get("skills"))[:MAX_ITEMS]:
             name = slug(str(raw.get("name") or ""))
             try:
                 skill = await office.skills.save_draft(
@@ -228,7 +228,7 @@ class LearnService:
                 log.info("learn %s: skill %r left out: %s", ticket.key, name, exc)
                 continue
             items.append({"type": "skill", "ref": skill.ref.name, "owner": ai.name, "title": skill.ref.name, "text": skill.description})
-        for raw in _dicts(answer.get("memories")):
+        for raw in _dicts(answer.get("memories"))[:MAX_ITEMS]:
             try:
                 memory = await office.memory.add(
                     ai, str(raw.get("content") or ""), kind=_memory_kind(raw.get("kind")), created_by=PURPOSE,
@@ -240,7 +240,7 @@ class LearnService:
             if memory.created_by != PURPOSE or memory.source_ticket_id != ticket.id:
                 continue  # the team already remembers it
             items.append({"type": "memory", "ref": memory.id, "title": memory.kind.value, "text": memory.content})
-        for raw in _dicts(answer.get("kb")) if with_kb else []:
+        for raw in _dicts(answer.get("kb"))[:MAX_ITEMS] if with_kb else []:
             try:
                 item = await office.knowledge.note(
                     kind=str(raw.get("kind") or "fact"), title=str(raw.get("title") or ""), content=str(raw.get("content") or ""),
@@ -318,7 +318,7 @@ def _memory_kind(value: Any) -> MemoryKind:
 def _dicts(value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         return []
-    return [v for v in value if isinstance(v, dict)][:MAX_ITEMS]
+    return [v for v in value if isinstance(v, dict)]
 
 
 def _line(text: Any, limit: int) -> str:

@@ -279,6 +279,46 @@ async def test_ac7_memory_nhap_duoc_xac_nhan_thi_co_trong_context(office: Office
     assert [m.content for m in await office.memory.context_for(ai, "ruff format cappybara")] == [MEMORY["content"]]
 
 
+# ---- AO-102: a card of more than 5 items keeps every choice --------------------------------------------------------
+
+SEVEN_ITEMS = {
+    "skills": [SKILL, {**SKILL, "name": "merge-main-local"}],
+    "memories": [
+        {"content": "Dự án cappybara: chạy python bằng py.", "kind": "fact"},
+        {"content": "Dự án cappybara: chưa có UI profile nên không chụp được màn hình.", "kind": "fact"},
+        {"content": "Token Claude hết hạn thì chờ đăng nhập, không quay về ~/.claude.", "kind": "decision"},
+        {"content": "Trả lời mọi finding của review trước khi báo xong ticket.", "kind": "lesson"},
+        {"content": "Khi hook báo office sắp restart, dừng lượt ngay.", "kind": "lesson"},
+    ],
+}
+DROP_FIRST_AND_SEVENTH = {
+    "approved": True,
+    "items": [{"n": 1, "keep": False}, *({"n": n, "keep": True} for n in range(2, 7)), {"n": 7, "keep": False}],
+}
+
+
+async def test_ao102_the_bay_muc_bo_muc_1_va_7_thi_kept_la_2_den_6(office: Office, runtime: FakeRuntime) -> None:
+    ticket = await ticket_in(office, "code")
+    runtime.scripts.append(answer(SEVEN_ITEMS))
+    card = await finish(office, ticket)
+
+    resolved = await office.answer(card.id, DROP_FIRST_AND_SEVENTH, by="user")
+
+    assert resolved.response["kept"] == [2, 3, 4, 5, 6]
+
+
+async def test_ao102_the_bay_muc_bo_muc_7_thi_memory_cua_muc_7_bi_xoa(office: Office, runtime: FakeRuntime) -> None:
+    ticket = await ticket_in(office, "code")
+    runtime.scripts.append(answer(SEVEN_ITEMS))
+    card = await finish(office, ticket)
+    seventh = card.payload["items"][6]
+
+    await office.answer(card.id, DROP_FIRST_AND_SEVENTH, by="user")
+
+    row = await office.db.fetchone("SELECT deleted_at FROM memories WHERE id = ?", (seventh["ref"],))
+    assert (seventh["type"], row["deleted_at"] is not None) == ("memory", True)
+
+
 # ---- AC-8: one card -----------------------------------------------------------------------------------------------
 
 

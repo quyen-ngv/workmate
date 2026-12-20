@@ -114,6 +114,17 @@ class MainRerun:
 
 
 @dataclass
+class RerunTarget:
+    """Where red tests run again (AO-61): the repo to read commit `sha` from, its project, the ticket naming the
+    scratch worktree."""
+
+    repo: Path
+    project: Project | None
+    key: str
+    sha: str
+
+
+@dataclass
 class CheckContext:
     office: Office
     ticket: Ticket
@@ -356,7 +367,6 @@ class CheckRunner:
         # The commit that was tested, taken before the command runs: flaky_rerun reuses this result when it is unchanged.
         state: dict[str, Any] = {}
         note = ""
-        full = argv_list
         preexisting: list[str] = []  # red tests that are red on the tip of main too (AO-58)
         if key == "test":
             head, clean = await git_state(ctx.workspace)
@@ -373,7 +383,7 @@ class CheckRunner:
             if code == 0:
                 continue
             nodeids = test_scope.failed_tests(out) if key == "test" and test_scope.runs_pytest(argv) else []
-            rerun = await self._on_main(ctx, full, nodeids) if nodeids else None
+            rerun = await self._on_main(ctx, nodeids) if nodeids else None
             if rerun is not None:
                 outputs.append(rerun.output)
                 preexisting += rerun.preexisting
@@ -382,18 +392,17 @@ class CheckRunner:
                     continue  # red on main too: not the branch's doing, the next command still runs
             ref = self._save(ctx, check_id, "\n\n".join(outputs))
             return CheckResult(
-                id=check_id, status="failed", summary=f"`{' '.join(argv)[:80]}` → exit {code}{_against_main(rerun)}{note}", output_ref=ref,
+                id=check_id, status="failed", summary=f"`{' '.join(argv)[:80]}` → exit {code}{against_main(rerun)}{note}", output_ref=ref,
                 data={**state, "exit": code}, detail=self._detail(out),
             )  # fmt: skip
         ref = self._save(ctx, check_id, "\n\n".join(outputs))
         summary = f"{len(argv_list)} lệnh chạy thành công{note}"
         if preexisting:
-            summary = f"⚠️ chỉ có test đỏ sẵn trên main {state['main'][:7]}: {_named(preexisting)}{note}"
+            summary = f"⚠️ chỉ có test đỏ sẵn trên main {state['main'][:7]}: {named(preexisting)}{note}"
         return CheckResult(id=check_id, status="passed", summary=summary, output_ref=ref, data=state)
 
-    async def _on_main(self, ctx: CheckContext, full: list[list[str]], nodeids: list[str]) -> MainRerun:
-        """Run the branch's red tests again on the tip of main in a scratch worktree, like tests_catch_change: a test main
-        does not have is the branch's without running (AO-58 BR-2, BR-3)."""
+    async def _on_main(self, ctx: CheckContext, nodeids: list[str]) -> MainRerun:
+        """Run the branch's red tests again on the tip of main (AO-58)."""
         ws = ctx.workspace
         if ws is None:
             return MainRerun(problem="không có workspace")
@@ -401,17 +410,25 @@ class CheckRunner:
         code, out, _ = await run_argv(["git", "rev-parse", "--verify", "-q", f"{main}^{{commit}}"], ws, timeout=30)
         if code != 0 or not out.strip():
             return MainRerun(problem=f"không đọc được commit đỉnh của nhánh {main}")
-        rerun = MainRerun(sha=out.strip())
+        return await self.rerun_on(RerunTarget(ws, ctx.project, ctx.ticket.key, out.strip()), nodeids)
+
+    async def rerun_on(self, target: RerunTarget, nodeids: list[str]) -> MainRerun:
+        """Run red tests again on commit `target.sha` in a scratch worktree, like tests_catch_change: a test the commit
+        does not have is the branch's without running (AO-58 BR-2, BR-3). repo:test and the merge gate (AO-61) use it."""
+        ws = target.repo
+        rerun = MainRerun(sha=target.sha)
         on_main = [n for n in nodeids if await _on_commit(ws, rerun.sha, n)]
         rerun.branch = [n for n in nodeids if n not in on_main]
         if not on_main:
             return rerun
-        profile = ctx.project.profile if ctx.project else {}
+        profile = target.project.profile if target.project else {}
+        main = target.project.main_branch if target.project else "main"
+        full = command_list(profile, "test")
         commands = test_scope.gate_commands(profile, full, on_main, command_list)  # the runner commands, given node ids
         if not commands:
             rerun.problem = "lệnh test của project không nhận danh sách test"
             return rerun
-        scratch = self.office.settings.workspaces_dir / f"{MAIN_RERUN_PREFIX}{ctx.ticket.key}"
+        scratch = self.office.settings.workspaces_dir / f"{MAIN_RERUN_PREFIX}{target.key}"
         await drop_worktree(ws, scratch)  # left over by an office that stopped mid-check
         scratch.parent.mkdir(parents=True, exist_ok=True)
         made, out, _ = await run_argv(["git", "worktree", "add", "--detach", str(scratch), rerun.sha], ws, timeout=120)
@@ -420,7 +437,7 @@ class CheckRunner:
             rerun.problem = f"không tạo được worktree tạm: {out.strip()[-200:]}"
             return rerun
         try:
-            red, rerun.problem, output = await self._run_in(ctx, scratch, commands)
+            red, rerun.problem, output = await self._run_in(target.project, scratch, commands)
         finally:
             await drop_worktree(ws, scratch)
         rerun.output = f"# chạy lại {len(on_main)} test đỏ trên {main} {rerun.sha[:7]}\n\n{output}"
@@ -428,20 +445,21 @@ class CheckRunner:
         rerun.branch += [n for n in on_main if n not in red]
         return rerun
 
-    async def _run_in(self, ctx: CheckContext, scratch: Path, commands: list[list[str]]) -> tuple[list[str], str, str]:
+    async def _run_in(self, project: Project | None, scratch: Path, commands: list[list[str]]) -> tuple[list[str], str, str]:
         """The profile's setup then `commands` in the scratch worktree: (the node ids red there, why the commands ran
         nothing to compare — setup failed, a time-out… — or "", their output)."""
-        profile = ctx.project.profile if ctx.project else {}
+        profile = project.profile if project else {}
         timeout = _timeout(profile, "test")
+        env = project_env(self.office, project)
         outputs: list[str] = []
         for argv in command_list(profile, "setup"):  # a fresh worktree has no dependencies yet
-            done, out, secs = await run_argv(argv, scratch, timeout=timeout, env=self._env(ctx))
+            done, out, secs = await run_argv(argv, scratch, timeout=timeout, env=env)
             outputs.append(f"$ {' '.join(argv)}\n{out}\n(exit {done}, {secs:.0f}s)")
             if done != 0:
                 return [], f"lệnh setup `{' '.join(argv)[:80]}` lỗi trong worktree tạm (exit {done})", "\n\n".join(outputs)
         red: list[str] = []
         for argv in commands:
-            code, out, secs = await self.run_tests(argv, scratch, timeout=timeout, env=self._env(ctx))
+            code, out, secs = await self.run_tests(argv, scratch, timeout=timeout, env=env)
             outputs.append(f"$ {' '.join(argv)}\n{out}\n(exit {code}, {secs:.0f}s)")
             if code not in (0, 1):  # pytest: 1 = some tests red; any other exit ran nothing to compare
                 problem = "lệnh test hết giờ trên main" if code == 124 else f"lệnh test trên main thoát mã {code}"
@@ -728,21 +746,22 @@ async def _on_commit(workspace: Path, sha: str, nodeid: str) -> bool:
     return code == 0
 
 
-def _named(nodeids: list[str]) -> str:
+def named(nodeids: list[str]) -> str:
     """Red tests for a summary: the first RED_TESTS_NAMED by name, the rest counted."""
     more = f" và {len(nodeids) - RED_TESTS_NAMED} test khác" if len(nodeids) > RED_TESTS_NAMED else ""
     return ", ".join(nodeids[:RED_TESTS_NAMED]) + more
 
 
-def _against_main(rerun: MainRerun | None) -> str:
-    """What repo:test's failed summary adds about the run on main (AO-58); "" when it did not run there."""
+def against_main(rerun: MainRerun | None) -> str:
+    """What a failure of repo:test or the merge gate adds about the run on main (AO-58, AO-61); "" when it did not run
+    there."""
     if rerun is None:
         return ""
     if rerun.problem:
         return f" · không so được với main: {rerun.problem}"
-    text = f" · test đỏ do nhánh (qua trên main {rerun.sha[:7]} hoặc main chưa có): {_named(rerun.branch)} — gộp main hoặc sửa test"
+    text = f" · test đỏ do nhánh (qua trên main {rerun.sha[:7]} hoặc main chưa có): {named(rerun.branch)} — gộp main hoặc sửa test"
     if rerun.preexisting:
-        text += f" · đỏ sẵn trên main: {_named(rerun.preexisting)}"
+        text += f" · đỏ sẵn trên main: {named(rerun.preexisting)}"
     return text
 
 

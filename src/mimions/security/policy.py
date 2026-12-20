@@ -77,6 +77,12 @@ GIT_PUSH_REASON = (
     "Do not push. The office pushes the branch itself: call pr_create when a code host is connected; when none is, "
     "the branch is reviewed and merged on this machine, so write the pr-description and call stage_complete."
 )
+GIT_WORKTREE_ADD = re.compile(r"(?:^|[;&|(\s])git(?:\s+-[cC]\s+\S+)*\s+worktree\s+add\b")
+GIT_WORKTREE_ADD_REASON = (
+    "Do not build a worktree (git worktree add): the office cannot remove it for you and it stays in your working "
+    "directory. To know whether a test is red on main too, read the result of the office's checks: repo:test and the "
+    "merge gate run the branch's red tests again on main by themselves and name the ones red there."
+)
 FOLDER_MODE_RULE = "mode:folder"  # offered on a card: switch the project to the folder mode
 CHECK_LOG = "check-*.txt"  # the full log of a check the office ran (CheckRunner._save)
 
@@ -342,6 +348,9 @@ class PolicyEngine:
         if GIT_PUSH.search(cmd):
             # AO-23 pushed its branch to GitHub by itself at stage pr: the office pushes (pr_create, merge), never the AI
             return Verdict(Decision.DENY, Risk.EXTERNAL, GIT_PUSH_REASON)
+        if ctx.workspace is not None and GIT_WORKTREE_ADD.search(cmd):
+            # AO-50, AO-56, AO-59 built worktrees in .ao-tmp to look at main, then could not remove them (AO-61)
+            return Verdict(Decision.DENY, Risk.WRITE_LOCAL, GIT_WORKTREE_ADD_REASON)
         policy = ctx.position.policy
         if any(fnmatch.fnmatchcase(cmd, pat) for pat in policy.bash_deny):
             return Verdict(Decision.DENY, Risk.EXEC, "command is denied for this position")

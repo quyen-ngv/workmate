@@ -842,3 +842,185 @@ def test_ac6_a_ticket_turns_the_gate_off_for_itself(office_client, tmp_path: Pat
     r = c.post(f"/api/tickets/{root.key}/checks", json={"merge_gate": False}, headers=HEADERS)
 
     assert r.json()["options"] == {"merge_gate": False}
+
+
+# ---- AO-61: the merge gate runs its red tests again on the main commit of the merge ---------------------------
+
+ROOTDIR = {"pytest.ini": "[pytest]\n"}  # pytest's rootdir is the repo, so FAILED lines name tests/... on Windows too
+HOLIDAY_RED = "def test_holiday():\n    assert 'tết' == 'noel'\n\n\ndef test_weekend():\n    assert 6 == 7\n"
+NEW_RED = "def test_new():\n    assert 'phép năm' == 'phép ốm'\n"
+DAYS_TEST = """\
+from pathlib import Path
+
+
+def test_days():
+    assert Path("days.txt").read_text(encoding="utf-8") == "12"
+"""
+CLOSED_TEST = """\
+from pathlib import Path
+
+import pytest
+
+
+@pytest.mark.parametrize("day", ["sat", "sun"])
+def test_open(day):
+    assert day not in Path("closed.txt").read_text(encoding="utf-8").split()
+"""
+
+
+def many_tests(count: int) -> str:
+    return "".join(f"def test_day_{n}():\n    pass\n\n\n" for n in range(count))
+
+
+def failed_lines(count: int) -> str:
+    return "\n".join(f"FAILED tests/test_days.py::test_day_{n} - assert False" for n in range(count))
+
+
+async def merge_and_wait(office: Office, root: Ticket) -> None:
+    await office.merges.start(root.key, by="user")
+    await office.merges.wait(root.key)
+
+
+async def test_ao61_ac1_gate_red_only_on_a_test_red_on_main_merges_with_a_warning(office: Office, tmp_path: Path) -> None:
+    root, repo, ws = await at_pr(office, tmp_path)
+    m0 = commit(repo, {**ROOTDIR, "tests/test_holiday.py": "def test_holiday():\n    assert 'tết' == 'noel'\n"}, "holiday")
+    git(ws, "merge", "-q", "main")
+    tip = commit(ws, {"leave.py": "x = 1\n"}, "leave")
+    await gate_on(office, tmp_path, [PYTEST], listed=["tests/test_holiday.py"])
+
+    await merge_and_wait(office, root)
+
+    assert tip in git(repo, "rev-list", "main")
+    assert f"⚠️ test đỏ sẵn trên main {m0[:7]}: tests/test_holiday.py::test_holiday" in await comments(office, root)
+
+
+async def test_ao61_ac1_next_gate_command_still_runs_after_tests_red_on_main(office: Office, tmp_path: Path) -> None:
+    root, repo, ws = await at_pr(office, tmp_path)
+    commit(repo, {**ROOTDIR, "tests/test_holiday.py": HOLIDAY_RED}, "holiday")
+    git(ws, "merge", "-q", "main")
+    tip = commit(ws, {"leave.py": "x = 1\n"}, "leave")
+    log = await gate_on(office, tmp_path, [PYTEST, RUNNER], listed=["tests/test_holiday.py"])
+
+    await merge_and_wait(office, root)
+
+    assert ["--runner=pytest", "tests/test_holiday.py"] in calls(log)
+    assert tip in git(repo, "rev-list", "main")
+
+
+async def test_ao61_ac1_warning_names_every_test_red_on_main(office: Office, tmp_path: Path) -> None:
+    root, repo, ws = await at_pr(office, tmp_path)
+    m0 = commit(repo, {**ROOTDIR, "tests/test_holiday.py": HOLIDAY_RED}, "holiday")
+    git(ws, "merge", "-q", "main")
+    commit(ws, {"leave.py": "x = 1\n"}, "leave")
+    await gate_on(office, tmp_path, [PYTEST, RUNNER], listed=["tests/test_holiday.py"])
+
+    await merge_and_wait(office, root)
+
+    expected = f"⚠️ test đỏ sẵn trên main {m0[:7]}: tests/test_holiday.py::test_holiday, tests/test_holiday.py::test_weekend"
+    assert expected in await comments(office, root)
+
+
+async def test_ao61_ac2_test_green_on_main_keeps_main_and_blames_the_branch(office: Office, tmp_path: Path) -> None:
+    root, repo, ws = await at_pr(office, tmp_path)
+    m0 = commit(repo, {**ROOTDIR, "tests/test_days.py": DAYS_TEST, "days.txt": "12"}, "days")
+    git(ws, "merge", "-q", "main")
+    commit(ws, {"days.txt": "10"}, "fewer days")
+    await gate_on(office, tmp_path, [PYTEST], listed=["tests/test_days.py"])
+
+    await merge_and_wait(office, root)
+
+    assert git(repo, "rev-parse", "main") == m0
+    assert f"test đỏ do nhánh (qua trên main {m0[:7]} hoặc main chưa có): tests/test_days.py::test_days" in await comments(office, root)
+
+
+async def test_ao61_ac2_red_test_main_does_not_have_blames_the_branch(office: Office, tmp_path: Path) -> None:
+    root, repo, ws = await at_pr(office, tmp_path)
+    m0 = commit(repo, ROOTDIR, "pytest rootdir")
+    git(ws, "merge", "-q", "main")
+    commit(ws, {"tests/test_new.py": NEW_RED}, "new test")
+    await gate_on(office, tmp_path, [PYTEST], listed=[])
+
+    await merge_and_wait(office, root)
+
+    assert git(repo, "rev-parse", "main") == m0
+    assert f"test đỏ do nhánh (qua trên main {m0[:7]} hoặc main chưa có): tests/test_new.py::test_new" in await comments(office, root)
+
+
+async def test_ao61_ac3_red_on_main_and_red_by_the_branch_are_listed_apart(office: Office, tmp_path: Path) -> None:
+    root, repo, ws = await at_pr(office, tmp_path)
+    m0 = commit(repo, {**ROOTDIR, "tests/test_holiday.py": "def test_holiday():\n    assert 'tết' == 'noel'\n"}, "holiday")
+    git(ws, "merge", "-q", "main")
+    commit(ws, {"tests/test_new.py": NEW_RED}, "new test")
+    await gate_on(office, tmp_path, [PYTEST], listed=["tests/test_holiday.py"])
+
+    await merge_and_wait(office, root)
+
+    expected = (f"test đỏ do nhánh (qua trên main {m0[:7]} hoặc main chưa có): tests/test_new.py::test_new — gộp main hoặc sửa test"
+                " · đỏ sẵn trên main: tests/test_holiday.py::test_holiday")
+    assert expected in await comments(office, root)
+
+
+async def test_ao61_ac3_parameters_of_one_test_are_split_by_where_they_are_red(office: Office, tmp_path: Path) -> None:
+    root, repo, ws = await at_pr(office, tmp_path)
+    m0 = commit(repo, {**ROOTDIR, "tests/test_closed.py": CLOSED_TEST, "closed.txt": "sat"}, "closed days")
+    git(ws, "merge", "-q", "main")
+    commit(ws, {"closed.txt": "sat sun"}, "close on sunday")
+    await gate_on(office, tmp_path, [PYTEST], listed=["tests/test_closed.py"])
+
+    await merge_and_wait(office, root)
+
+    expected = (f"test đỏ do nhánh (qua trên main {m0[:7]} hoặc main chưa có): tests/test_closed.py::test_open[sun] — gộp main hoặc sửa test"
+                " · đỏ sẵn trên main: tests/test_closed.py::test_open[sat]")
+    assert expected in await comments(office, root)
+
+
+async def test_ao61_ac4_red_gate_without_failed_lines_runs_nothing_on_main(office: Office, tmp_path: Path) -> None:
+    root, repo, ws = await at_pr(office, tmp_path)
+    m0 = commit(repo, {**ROOTDIR, "tests/test_x.py": "def test_x():\n    pass\n"}, "x")
+    git(ws, "merge", "-q", "main")
+    commit(ws, {"leave.py": "x = 1\n"}, "leave")
+    say = "ERROR tests/test_x.py - ImportError: cannot import name 'DAYS'"
+    log = await gate_on(office, tmp_path, [RUNNER], listed=["tests/test_x.py"], env={"GATE_EXIT": "1", "GATE_SAY": say})
+
+    await merge_and_wait(office, root)
+
+    assert (git(repo, "rev-parse", "main"), calls(log)) == (m0, [["--runner=pytest", "tests/test_x.py"]])
+
+
+async def test_ao61_ac4_red_gate_of_another_runner_runs_nothing_on_main(office: Office, tmp_path: Path) -> None:
+    root, repo, ws = await at_pr(office, tmp_path)
+    m0 = commit(repo, {**ROOTDIR, "tests/leave.test.js": "def test_x(): pass\n"}, "js test")
+    git(ws, "merge", "-q", "main")
+    commit(ws, {"leave.py": "x = 1\n"}, "leave")
+    jest = [sys.executable, "-c", RECORD, "--runner=jest"]
+    env = {"GATE_EXIT": "1", "GATE_SAY": "FAILED tests/leave.test.js::test_x"}
+    log = await gate_on(office, tmp_path, [jest], listed=["tests/leave.test.js"], env=env)
+
+    await merge_and_wait(office, root)
+
+    assert (git(repo, "rev-parse", "main"), calls(log)) == (m0, [["--runner=jest", "tests/leave.test.js"]])
+
+
+async def test_ao61_ac5_twenty_tests_red_on_main_are_run_again_and_merge(office: Office, tmp_path: Path) -> None:
+    root, repo, ws = await at_pr(office, tmp_path)
+    m0 = commit(repo, {**ROOTDIR, "tests/test_days.py": many_tests(20)}, "days")
+    git(ws, "merge", "-q", "main")
+    tip = commit(ws, {"leave.py": "x = 1\n"}, "leave")
+    await gate_on(office, tmp_path, [RUNNER], listed=["tests/test_days.py"], env={"GATE_EXIT": "1", "GATE_SAY": failed_lines(20)})
+
+    await merge_and_wait(office, root)
+
+    assert tip in git(repo, "rev-list", "main")
+    assert f"⚠️ test đỏ sẵn trên main {m0[:7]}: tests/test_days.py::test_day_0" in await comments(office, root)
+
+
+async def test_ao61_ac5_twenty_one_red_tests_run_nothing_on_main(office: Office, tmp_path: Path) -> None:
+    root, repo, ws = await at_pr(office, tmp_path)
+    m0 = commit(repo, {**ROOTDIR, "tests/test_days.py": many_tests(21)}, "days")
+    git(ws, "merge", "-q", "main")
+    commit(ws, {"leave.py": "x = 1\n"}, "leave")
+    log = await gate_on(office, tmp_path, [RUNNER], listed=["tests/test_days.py"], env={"GATE_EXIT": "1", "GATE_SAY": failed_lines(21)})
+
+    await merge_and_wait(office, root)
+
+    assert (git(repo, "rev-parse", "main"), calls(log)) == (m0, [["--runner=pytest", "tests/test_days.py"]])

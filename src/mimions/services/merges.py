@@ -25,7 +25,7 @@ from mimions.engine.workspace import drop_worktree
 from mimions.proctree import kill_tree
 from mimions.services import test_scope
 from mimions.services.atlassian import has_code_host
-from mimions.services.checks import IDENTITY, command_list, merge_failure, project_env
+from mimions.services.checks import IDENTITY, RerunTarget, against_main, command_list, merge_failure, named, project_env
 
 if TYPE_CHECKING:
     from mimions.app import Office
@@ -34,6 +34,7 @@ log = logging.getLogger(__name__)
 
 LOG_TAIL = 1500
 MAX_FAILING_NAMES = 20
+MAX_MAIN_RERUN = 20  # red tests of the merge gate run again on main; more fail the gate without it (AO-61 BR-2)
 # what the AI is told to do when a merge comes back to it (AO-51)
 CONFLICT_STEPS = "merge nhánh chính mới nhất vào nhánh, gỡ xung đột giữ cả hai phía, chạy lại test liên quan, commit, gọi stage_complete"
 TEST_STEPS = "merge nhánh chính mới nhất vào nhánh, sửa nhánh để test qua trên kết quả merge, chạy lại test liên quan, commit, gọi stage_complete"
@@ -350,15 +351,25 @@ class MergeService:
             return "chốt nhanh không có test để chạy"
         env, timeout = project_env(office, project), _test_timeout(profile)
         secs = 0.0
+        preexisting: list[str] = []  # red on the main commit of the merge too: not the branch's doing (AO-61)
         for argv in commands:
             code, out, took = await office.stages.checks.run_tests(argv, cwd, timeout=timeout, env=env)
             secs += took
-            if code != 0:
-                raise MergeGateError(office.redact(f"Chốt nhanh đỏ trên kết quả merge (`{' '.join(argv)}` → exit {code}). "
-                                                   f"{_failing_tests(out)}\nBước PR được mở lại cho AI sửa trên nhánh rồi merge lại."))
+            if code == 0:
+                continue
+            nodeids = test_scope.failed_tests(out) if test_scope.runs_pytest(argv) else []
+            rerun = None
+            if 0 < len(nodeids) <= MAX_MAIN_RERUN:
+                rerun = await office.stages.checks.rerun_on(RerunTarget(Path(project.path or ""), project, root.key, main_sha), nodeids)
+            if rerun is not None and not rerun.problem and not rerun.branch:
+                preexisting += rerun.preexisting
+                continue
+            raise MergeGateError(office.redact(f"Chốt nhanh đỏ trên kết quả merge (`{' '.join(argv)}` → exit {code}){against_main(rerun)}. "
+                                               f"{_failing_tests(out)}\nBước PR được mở lại cho AI sửa trên nhánh rồi merge lại."))
         cap = office.settings.merge_gate_cap_s
         over = f", ⚠️ quá trần {cap:g} s (chạy {secs:.1f} s)" if cap and secs > cap else f", {secs:.1f} s"
-        return f"chốt nhanh pass trên kết quả merge: {len(tests)} file test{over}"
+        red = f"; ⚠️ test đỏ sẵn trên main {main_sha[:7]}: {named(preexisting)}" if preexisting else ""
+        return f"chốt nhanh pass trên kết quả merge: {len(tests)} file test{over}{red}"
 
     async def _test(self, project: Project, cwd: Path) -> str | None:
         """Run the project's test command on the merge result: profile "test" (the old `test_command` is read as

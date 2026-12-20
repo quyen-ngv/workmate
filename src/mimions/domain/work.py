@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 import shlex
 import sys
+import unicodedata
 from enum import StrEnum
 from typing import Any
 
@@ -142,6 +144,16 @@ class Ticket(BaseModel):
     pr_url: str | None = None
     confluence_url: str | None = None
     checks_json: str | None = None  # this ticket's own choices for the test checks (services/test_scope.py)
+
+
+def branch_name(root: Ticket) -> str:
+    return f"t/{root.key.lower()}-{_slug(root.title)}"
+
+
+def _slug(text: str, limit: int = 24) -> str:
+    ascii_text = unicodedata.normalize("NFD", text.lower().replace("đ", "d")).encode("ascii", "ignore").decode()
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_text).strip("-")
+    return slug[:limit].rstrip("-") or "work"
 
 
 class Comment(BaseModel):

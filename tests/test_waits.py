@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import shutil
 import subprocess
 import time
@@ -783,3 +784,55 @@ async def test_ao82_ac2_five_hour_report_without_warning_keeps_the_weekly_warnin
     office.scheduler.observe_rate_limit({"status": "allowed", "kind": "five_hour", "utilization": 0.4, "resets_at": int(time.time() + 3300)})
 
     assert office.scheduler.capacity == 2
+
+
+def _restarted(office: Office) -> scheduler_module.Scheduler:
+    return scheduler_module.Scheduler(office, office.settings.max_concurrent_runs)
+
+
+@pytest.mark.parametrize(("utilization", "runs"), [(0.87, 2), (0.92, 1)])
+async def test_ao100_ac1_weekly_warning_lowers_the_cap_after_a_restart(make_office: Callable[..., Any], utilization: float, runs: int) -> None:
+    office = await make_office(max_runs=4)
+    office.scheduler.observe_rate_limit(_weekly_warning(utilization))
+
+    scheduler = _restarted(office)
+
+    assert scheduler.capacity == runs
+
+
+async def test_ao100_ac1_quota_file_saved_before_the_fix_keeps_the_weekly_cap(make_office: Callable[..., Any]) -> None:
+    office = await make_office(max_runs=4)
+    old_report = {**_weekly_warning(0.87), "seen_at": time.time(), "tickets_held_until": 0.0}
+    (office.settings.data_dir / "quota.json").write_text(json.dumps(old_report), encoding="utf-8")
+
+    scheduler = _restarted(office)
+
+    assert scheduler.capacity == 2
+
+
+async def test_ao100_ac2_weekly_warning_past_its_reset_keeps_every_slot_after_a_restart(make_office: Callable[..., Any]) -> None:
+    office = await make_office(max_runs=4)
+    office.scheduler.observe_rate_limit(_weekly_warning(0.92, resets_in_s=-60))
+
+    scheduler = _restarted(office)
+
+    assert scheduler.capacity == 4
+
+
+async def test_ao100_ac3_five_hour_report_after_the_weekly_warning_keeps_its_cap_after_a_restart(make_office: Callable[..., Any]) -> None:
+    office = await make_office(max_runs=4)
+    office.scheduler.observe_rate_limit(_weekly_warning(0.87))
+    office.scheduler.observe_rate_limit({"status": "allowed", "kind": "five_hour", "utilization": 0.4, "resets_at": int(time.time() + 3300)})
+
+    scheduler = _restarted(office)
+
+    assert scheduler.capacity == 2
+
+
+async def test_ao100_ac3_last_report_after_a_restart_has_no_map_of_warnings(make_office: Callable[..., Any]) -> None:
+    office = await make_office(max_runs=4)
+    office.scheduler.observe_rate_limit(_weekly_warning(0.87))
+
+    scheduler = _restarted(office)
+
+    assert "warnings" not in scheduler.last_rate_limit

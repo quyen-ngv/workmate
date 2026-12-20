@@ -81,8 +81,8 @@ class Scheduler:
         self._tickets_held_until = 0.0  # the quota is almost used up: no new ticket run before this (AO-49 BR-4)
         self.hold: str | None = None  # why no new ticket run starts now (a restart waits for the runs in progress)
         self._quota_file = office.settings.data_dir / "quota.json"
-        self.last_rate_limit: dict[str, Any] | None = self._load_quota()
         self._warnings: dict[str, dict[str, Any]] = {}  # kind → its last report while it warns or rejects
+        self.last_rate_limit: dict[str, Any] | None = self._load_quota()
         self._kick = asyncio.Event()
         self._stopping = False
 
@@ -95,10 +95,6 @@ class Scheduler:
             if self._tickets_held_until > time.time():
                 log.warning("usage at %s of the limit; no new ticket run until %s", info["utilization"], info.get("resets_at"))
         self.last_rate_limit = {**info, "seen_at": time.time(), "tickets_held_until": self._tickets_held_until}
-        try:  # kept across restarts so the quota line is never blank
-            self._quota_file.write_text(json.dumps(self.last_rate_limit), encoding="utf-8")
-        except OSError:
-            log.warning("could not save the last rate limit")
         status = info.get("status")
         if status == "rejected" and info.get("resets_at"):
             self._paused_until = float(info["resets_at"])
@@ -108,6 +104,10 @@ class Scheduler:
             self._warnings[kind] = info
         else:
             self._warnings.pop(kind, None)
+        try:  # kept across restarts so the quota line is never blank and the cap of every warning holds (AO-100)
+            self._quota_file.write_text(json.dumps({**self.last_rate_limit, "warnings": self._warnings}), encoding="utf-8")
+        except OSError:
+            log.warning("could not save the last rate limit")
 
     def _load_quota(self) -> dict[str, Any] | None:
         try:
@@ -119,6 +119,14 @@ class Scheduler:
             self._paused_until = float(resets)  # still over the limit: do not start runs that would fail
         held = info.get("tickets_held_until")
         self._tickets_held_until = float(held) if isinstance(held, int | float) else _quota_hold(info)
+        # a file saved before AO-100 has no map of warnings: its last report is the only one known
+        saved = info.pop("warnings", None)
+        reports = saved.values() if isinstance(saved, dict) else [info]
+        now = time.time()
+        for report in reports:
+            resets = report.get("resets_at")
+            if report.get("status") in ("allowed_warning", "rejected") and resets and float(resets) > now:
+                self._warnings[str(report.get("kind") or "")] = report
         return info
 
     @property

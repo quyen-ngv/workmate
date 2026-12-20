@@ -6,9 +6,12 @@ is resolved again (graph.Dirty). A source at the commit already indexed is left 
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import json
 import re
+import sqlite3
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -92,9 +95,14 @@ def _owner(parsed: ParsedFile, line: int) -> str:
     return max(inside, key=lambda s: s.start).qualified if inside else ""
 
 
-def index_repo(store: IndexStore, slug: str, source: Source, options: IndexOptions | None = None, **repo_fields: object) -> IndexState:
+def index_repo(
+    store: IndexStore, slug: str, source: Source, options: IndexOptions | None = None, *, stop: threading.Event | None = None, **repo_fields: object
+) -> IndexState:
     """Bring the index of one repository to the source's commit. Returns its state; a failure is recorded on the
-    repository row and returned, never raised (one broken repository must not stop the others)."""
+    repository row and returned, never raised (one broken repository must not stop the others).
+
+    `stop` set (the office shuts down): the pass ends before its next file and before the graph is resolved, without
+    moving `indexed_commit`. A thread cannot be cancelled, so this is how a pass of a big repo lets the process exit."""
     opts = options or IndexOptions()
     level = opts.level if opts.level in LEVELS else "graph"
     if level != "text" and not parse.available():
@@ -137,6 +145,16 @@ def index_repo(store: IndexStore, slug: str, source: Source, options: IndexOptio
     errors: list[str] = []
     old_ids = [int(r["id"]) for r in removed] + [int(known[v[0].path]["id"]) for v in changed if v[0].path in known]
     shapes_before = graph.shapes(store, old_ids) if partial and level == "graph" else {}
+
+    def stopped() -> IndexState:
+        # nothing of this pass was committed: the row goes back to what it was
+        store.rollback()
+        with contextlib.suppress(sqlite3.Error):  # interrupted again while the office closes: 'indexing' is read as before
+            store.update_repo(repo_id, state=before["state"])
+        return state_of(store, slug)
+
+    if _stopping(stop):
+        return stopped()
     store.begin()
     try:
         for row in removed:
@@ -158,8 +176,12 @@ def index_repo(store: IndexStore, slug: str, source: Source, options: IndexOptio
                 errors.append(f"{f.path}: {type(exc).__name__}: {exc}"[:200])
                 parsed = ParsedFile(path=f.path, lang=lang, text=text)
             _write_file(store, repo_id, f, kind, parsed, active, errors, facts)
+            if _stopping(stop):
+                return stopped()  # before the next file is read
         store.commit()
     except BaseException as exc:
+        if _stopping(stop):  # a statement cut by IndexStore.conn.interrupt()
+            return stopped()
         store.rollback()
         store.update_repo(repo_id, state="error", error=f"{type(exc).__name__}: {exc}"[:300], updated_at=_now())
         if isinstance(exc, Exception):
@@ -167,7 +189,7 @@ def index_repo(store: IndexStore, slug: str, source: Source, options: IndexOptio
         raise
 
     resolved = 0
-    if level == "graph":
+    if level == "graph" and not _stopping(stop):
         dirty = None
         if partial:
             new_ids = [int(r["id"]) for r in store.all("SELECT id FROM files WHERE repo_id = ? AND path IN (SELECT value FROM json_each(?))",
@@ -183,6 +205,11 @@ def index_repo(store: IndexStore, slug: str, source: Source, options: IndexOptio
             except Exception as exc:
                 store.rollback()
                 errors.append(f"graph: {type(exc).__name__}: {exc}"[:200])  # a partial resolve that broke: from scratch
+                if _stopping(stop):
+                    break
+    if _stopping(stop):
+        # the files are committed, the graph is not: the row stays 'indexing', so the next pass resolves it all
+        return state_of(store, slug)
     stats = {
         "files": int(store.one("SELECT count(*) FROM files WHERE repo_id = ?", (repo_id,))[0]),  # type: ignore[index]
         "symbols": int(store.one("SELECT count(*) FROM nodes WHERE repo_id = ? AND kind = 'symbol'", (repo_id,))[0]),  # type: ignore[index]
@@ -196,6 +223,10 @@ def index_repo(store: IndexStore, slug: str, source: Source, options: IndexOptio
     }
     store.update_repo(repo_id, state="ready", level=level, indexed_commit=commit, stats=stats, updated_at=_now())
     return state_of(store, slug)
+
+
+def _stopping(stop: threading.Event | None) -> bool:
+    return stop is not None and stop.is_set()
 
 
 def _write_file(

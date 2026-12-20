@@ -148,7 +148,7 @@ so every Claude run of the office (ticket, reviewer, crosscheck, chat, meta, lea
 `CLAUDE.md` still reaches the AI through the office's rules.
 
 Known limit: the CLI still puts the email of the signed-in Claude account in the first message; the CLI has no
-switch for it. A follow-up ticket of AO-95 tries a separate `CLAUDE_CONFIG_DIR` for the office.
+switch for it. AO-98 (follow-up of AO-95) tries a separate `CLAUDE_CONFIG_DIR` for the office.
 
 ## Development
 

@@ -75,7 +75,7 @@ def test_cd_into_the_workspace_then_read(engine, ws):
 @pytest.mark.parametrize(
     "command",
     [
-        "git push -u origin t/ao-4",  # network
+        "git fetch origin t/ao-4",  # network
         "git remote add origin https://github.com/acme/x.git",
         "curl https://example.com/api",
         "uvx ruff check src tests spikes",  # a program we do not know
@@ -112,19 +112,20 @@ def test_read_only_mode_asks_for_every_change(engine, ws):
 def test_full_mode_runs_everything_but_the_hard_denies(engine, ws):
     c = ctx(ws, "full")
     assert decide(engine, c, "uvx ruff check src") == Decision.ALLOW
-    assert decide(engine, c, "git push -u origin t/x") == Decision.ALLOW
+    assert decide(engine, c, "git fetch origin t/x") == Decision.ALLOW
+    assert decide(engine, c, "git push -u origin t/x") == Decision.DENY  # the office pushes, never the AI
 
 
 def test_always_allow_by_prefix_matches_inside_chains(engine, ws):
     c = ctx(ws)
-    verdict = engine.decide("Bash", {"command": "uvx ruff check src && git push origin t/x"}, c)
+    verdict = engine.decide("Bash", {"command": "uvx ruff check src && git fetch origin t/x"}, c)
     assert verdict.decision == Decision.ASK
-    assert [s["rule"] for s in verdict.suggestions] == ["Bash(uvx ruff*)", "Bash(git push*)"]
+    assert [s["rule"] for s in verdict.suggestions] == ["Bash(uvx ruff*)", "Bash(git fetch*)"]
     c.allow_rules = ["Bash(uvx ruff*)"]
     assert decide(engine, c, "uvx ruff check src tests --output-format concise") == Decision.ALLOW
-    assert decide(engine, c, "uvx ruff check src && git push origin t/x") == Decision.ASK  # push still asks
-    c.allow_rules.append("Bash(git push*)")
-    assert decide(engine, c, "uvx ruff check src && git push origin t/x") == Decision.ALLOW
+    assert decide(engine, c, "uvx ruff check src && git fetch origin t/x") == Decision.ASK  # fetch still asks
+    c.allow_rules.append("Bash(git fetch*)")
+    assert decide(engine, c, "uvx ruff check src && git fetch origin t/x") == Decision.ALLOW
 
 
 def test_the_projects_own_commands_run(engine, ws):
@@ -190,7 +191,7 @@ def test_folder_mode_runs_any_program_that_stays_in_the_folder(engine, ws, comma
 @pytest.mark.parametrize(
     "command",
     [
-        "git push origin t/x",
+        "git fetch origin t/x",
         "curl https://example.com",
         "npm install left-pad",
         "py -m pip install requests",
@@ -211,8 +212,8 @@ def test_folder_mode_still_asks_for_the_network_and_other_folders(engine, ws, co
 def test_workspace_mode_offers_to_switch_to_folder_mode_when_only_local_programs_asked(engine, ws):
     local = engine.decide("Bash", {"command": "uvx ruff check src && rm -r build"}, ctx(ws))
     assert local.decision == Decision.ASK and local.suggestions[0] == {"scope": "mode", "rule": "mode:folder"}
-    network = engine.decide("Bash", {"command": "uvx ruff check src && git push origin t/x"}, ctx(ws))
-    assert all(s["scope"] != "mode" for s in network.suggestions)  # the folder mode would not cover the push
+    network = engine.decide("Bash", {"command": "uvx ruff check src && git fetch origin t/x"}, ctx(ws))
+    assert all(s["scope"] != "mode" for s in network.suggestions)  # the folder mode would not cover the network
 
 
 def test_newlines_inside_quotes_are_text_and_outside_they_split(engine, ws):

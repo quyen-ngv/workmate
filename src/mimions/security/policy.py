@@ -179,10 +179,27 @@ def _home_sensitive() -> list[Path]:
     return paths
 
 
+def _protected_forms(prot: Path) -> list[str]:
+    """The ways a shell command can spell a protected location, lowercase with forward slashes."""
+    # AO-49 read office.db through `py -c "sqlite3.connect('C:/Users/.../office.db')"`: on Windows str(prot) has
+    # backslashes, so a command written with /, /c/ (Git Bash) or ~ slipped past a plain substring match.
+    posix = prot.as_posix().lower()
+    forms = [posix]
+    if prot.drive.endswith(":"):
+        forms.append("/" + prot.drive[0].lower() + posix[len(prot.drive):])
+    try:
+        relative = prot.relative_to(Path.home().resolve()).as_posix().lower()
+    except ValueError:
+        return forms
+    forms += [f"{home}/{relative}" for home in ("~", "$home", "${home}", "%userprofile%", "$env:userprofile")]
+    return forms
+
+
 class PolicyEngine:
     def __init__(self, *, protected_dirs: list[Path] | None = None) -> None:
         # protected_dirs: our own data dir (db, config, secrets) — never reachable by actors.
         self.protected = [p.resolve() for p in [*_home_sensitive(), *(protected_dirs or [])]]
+        self._protected_spellings = [form for prot in self.protected for form in _protected_forms(prot)]
 
     def decide(self, tool: str, args: dict[str, Any], ctx: ToolCallContext, *, external: bool = False) -> Verdict:
         """external: one of our own tools that acts outside the machine (Jira comment, pull request…)."""
@@ -273,9 +290,9 @@ class PolicyEngine:
         for pattern in HARD_DENY_COMMANDS:
             if pattern.search(cmd):
                 return Verdict(Decision.DENY, Risk.DESTRUCTIVE, "command matches a hard safety rule")
-        for prot in self.protected:
-            if str(prot).lower() in cmd.lower():
-                return Verdict(Decision.DENY, Risk.DESTRUCTIVE, "command touches a protected location")
+        normalized = cmd.replace("\\", "/").lower()
+        if any(form in normalized for form in self._protected_spellings):
+            return Verdict(Decision.DENY, Risk.DESTRUCTIVE, "command touches a protected location")
         if GIT_PUSH.search(cmd):
             # AO-23 pushed its branch to GitHub by itself at stage pr: the office pushes (pr_create, merge), never the AI
             return Verdict(Decision.DENY, Risk.EXTERNAL, GIT_PUSH_REASON)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -63,6 +64,56 @@ def test_read_only_dirs_are_not_writable(engine, ws, tmp_path):
 def test_hard_denied_commands(engine, ws, command):
     v = engine.decide("Bash", {"command": command}, ctx(ws, exec_default="allow", bash_allow=["*"]))
     assert v.decision == Decision.DENY
+
+
+def allow_all(ws: Path) -> ToolCallContext:
+    return ctx(ws, exec_default="allow", bash_allow=["*"])
+
+
+def test_ac1_shell_naming_protected_db_with_forward_slashes_is_denied(engine, ws, tmp_path):
+    db = (tmp_path / "appdata" / "office.db").resolve().as_posix()
+    command = f"py -c \"import sqlite3; sqlite3.connect('file:{db}?mode=ro')\""
+
+    verdict = engine.decide("Bash", {"command": command}, allow_all(ws))
+
+    assert (verdict.decision, verdict.reason) == (Decision.DENY, "command touches a protected location")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Git Bash drive paths exist only on Windows")
+def test_ac1_shell_naming_protected_db_as_git_bash_path_is_denied(engine, ws, tmp_path):
+    db = (tmp_path / "appdata" / "office.db").resolve()
+    git_bash_path = "/" + db.drive[0].lower() + db.as_posix()[len(db.drive):]
+
+    verdict = engine.decide("Bash", {"command": f"cat {git_bash_path}"}, allow_all(ws))
+
+    assert (verdict.decision, verdict.reason) == (Decision.DENY, "command touches a protected location")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "py -c \"import sqlite3; sqlite3.connect('~/.mimions-ao53/office.db')\"",
+        "cat $HOME/.mimions-ao53/office.db",
+        "cat ${HOME}/.mimions-ao53/office.db",
+        "type %USERPROFILE%\\.mimions-ao53\\office.db",
+        "Get-Content $env:USERPROFILE\\.mimions-ao53\\office.db",
+    ],
+)
+def test_ac2_shell_naming_protected_db_from_home_is_denied(ws, command):
+    engine = PolicyEngine(protected_dirs=[Path.home() / ".mimions-ao53" / "office.db"])
+
+    verdict = engine.decide("Bash", {"command": command}, allow_all(ws))
+
+    assert (verdict.decision, verdict.reason) == (Decision.DENY, "command touches a protected location")
+
+
+@pytest.mark.parametrize("command", ["git status", "py -c \"print(1)\"", "cat src/app.py", "cat ~/.mimions-ao53/notes.md"])
+def test_ac3_shell_not_naming_protected_location_is_allowed(ws, command):
+    engine = PolicyEngine(protected_dirs=[Path.home() / ".mimions-ao53" / "office.db"])
+
+    verdict = engine.decide("Bash", {"command": command}, allow_all(ws))
+
+    assert verdict.decision == Decision.ALLOW
 
 
 def test_allowlisted_command_is_allowed_but_chaining_asks(engine, ws):

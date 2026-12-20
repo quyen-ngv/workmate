@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 
 import pytest
@@ -166,3 +167,35 @@ async def test_question_from_ticket_lands_in_actor_dm(office, runtime):
     assert dm.kind == ConversationKind.DM
     kinds = [m.kind for m in await office.chat.messages(dm.id)]
     assert MessageKind.INTERACTION in kinds
+
+
+async def interaction_line(office: Office, conv_id: str, interaction_id: str, timeout: float = 5.0):
+    """The chat line the notifier posts for a card, polled until it is there."""
+    deadline = asyncio.get_running_loop().time() + timeout
+    while asyncio.get_running_loop().time() < deadline:
+        for m in await office.chat.messages(conv_id):
+            if m.meta.get("interaction_id") == interaction_id:
+                return m
+        await asyncio.sleep(0.02)
+    raise AssertionError(f"no chat line for {interaction_id}")
+
+
+async def test_ao52_ac3_question_line_of_a_ticket_carries_its_key(office):
+    minh = await hire(office, "dev", "Minh")
+    conv = await office.chat.dm(minh.id)
+    ticket = await office.tickets.create("Kích job CI rồi chờ", origin_conversation_id=conv.id)
+
+    item = await office.interactions.create(InteractionKind.QUESTION, {"question": "Chờ tối đa bao lâu?", "asked_by": "Minh"}, ticket_id=ticket.id)
+
+    line = await interaction_line(office, conv.id, item.id)
+    assert (line.body, line.meta["ticket_key"]) == ("Minh hỏi: Chờ tối đa bao lâu?", ticket.key)
+
+
+async def test_ao52_ac3_question_line_without_a_ticket_has_no_key(office):
+    minh = await hire(office, "dev", "Minh")
+    conv = await office.chat.dm(minh.id)
+
+    item = await office.interactions.create(InteractionKind.QUESTION, {"question": "Đặt tên repo là gì?", "asked_by": "Minh", "conversation_id": conv.id})
+
+    line = await interaction_line(office, conv.id, item.id)
+    assert "ticket_key" not in line.meta

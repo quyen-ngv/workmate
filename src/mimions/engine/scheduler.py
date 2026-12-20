@@ -330,13 +330,16 @@ class Scheduler:
         Rivals: the tickets running a code stage (what their plan names and their worktree changed), then the open
         tickets of the project that already had a code stage and whose worktree still differs from main (not merged
         yet). Of two tickets on the same lines, the one that came to its code stage first goes on (CD-3): a ticket that
-        finished its build is never held behind one that just started."""
-        if not ticket.stage or not await self._edits_code(ticket):
+        finished its build is never held behind one that just started. Only tickets of the same project share a repo,
+        so only they can clash (AO-97)."""
+        if not ticket.project_id or not ticket.stage or not await self._edits_code(ticket):
             return None
         since = await self._code_since(ticket)
         running = {int(slot.split(":", 1)[1]) for (_, slot) in self._busy if slot.startswith("ticket:")} - {ticket.id}
         for other_id in sorted(running):
             other = await self.office.tickets.get(other_id)
+            if other.project_id != ticket.project_id:
+                continue
             if not other.stage or not await self._edits_code(other) or _came_first(since, await self._code_since(other)):
                 continue
             if files := await self._clash(ticket, other, overlap.footprint_lines):

@@ -21,6 +21,7 @@ from minions.ports.connection import ConnectionSpec, ConnectorError
 from minions.runtimes.openai_compat import OpenAICompatRuntime
 from minions.runtimes.router import RuntimeRouter
 from minions.runtimes.session_store import DbSessionStore
+from minions.security.policy import OFFICE_DATA_HINT
 from minions.services.preflight import Preflight
 from minions.web.server import create_app
 
@@ -248,7 +249,7 @@ async def test_cd1_bash_reading_the_secrets_folder_is_denied_by_policy(office: O
 
     await run_ticket(office, f"openrouter:{MODEL}")
 
-    assert (tool_results(api.bodies()[1]), await audit(office, "tool:Bash")) == (["command touches a protected location"], ["denied"])
+    assert (tool_results(api.bodies()[1]), await audit(office, "tool:Bash")) == ([f"command touches a protected location. {OFFICE_DATA_HINT}"], ["denied"])
 
 
 async def test_cd1_read_of_the_secret_file_is_denied_by_policy(office: Office, api: FakeApi) -> None:
@@ -258,7 +259,7 @@ async def test_cd1_read_of_the_secret_file_is_denied_by_policy(office: Office, a
 
     await run_ticket(office, f"openrouter:{MODEL}")
 
-    assert tool_results(api.bodies()[1]) == [f"{secret_file.resolve()} is a protected location"]
+    assert tool_results(api.bodies()[1]) == [f"{secret_file.resolve()} is a protected location. {OFFICE_DATA_HINT}"]
 
 
 @pytest.mark.parametrize("tool", ["Write", "Edit"])

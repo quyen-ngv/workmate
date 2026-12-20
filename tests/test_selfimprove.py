@@ -51,6 +51,21 @@ async def add_run(office: Office, *, status: str = "failed", error: str | None =
     return run_id
 
 
+async def add_stage_run(office: Office, ticket: Ticket, stage: str, *, cost: float, minutes: int, purpose: str | None = None) -> str:
+    """A finished run of `ticket` that worked in `stage`, ended 2026-12-20 10:00 UTC."""
+    actor = await office.ensure_ai()
+    stage_run = await office.db.execute(
+        "INSERT INTO stage_runs(ticket_id, stage, attempt, started_at) VALUES (?, ?, 1, '2026-12-20T09:00:00+00:00')", (ticket.id, stage)
+    )
+    run_id = f"run_stage_{stage_run.lastrowid}"
+    await office.db.execute(
+        "INSERT INTO runs(id, actor_id, kind, ticket_id, status, started_at, finished_at, cost_usd, stage_run_id, purpose) "
+        "VALUES (?, ?, 'ticket', ?, 'succeeded', datetime('2026-12-20 10:00:00', ?), '2026-12-20 10:00:00', ?, ?, ?)",
+        (run_id, actor.id, ticket.id, f"-{minutes} minutes", cost, stage_run.lastrowid, purpose),
+    )
+    return run_id
+
+
 async def add_event(office: Office, run_id: str, kind: str, payload: dict) -> None:
     await office.db.execute("INSERT INTO run_events(run_id, kind, payload_json, created_at) VALUES (?, ?, ?, ?)",
                             (run_id, kind, json.dumps(payload), utcnow()))
@@ -90,6 +105,81 @@ async def test_the_digest_groups_what_went_wrong(office: Office) -> None:
     assert "## Run lỗi" in text and "process ended" in text
     assert "- Bash ×1" in text and "no kiro-cli" in text
     assert "[looping]" in text and "tests_changed" in text
+
+
+async def test_ac1_a_build_run_of_a_ticket_now_at_pr_is_named_with_build(office: Office) -> None:
+    ticket = await office.tickets.create("Runtime chạy agent qua CLI")
+    run = await add_stage_run(office, ticket, "build", cost=2.0, minutes=10)
+    await add_event(office, run, "check", {"id": "review_clean", "status": "failed", "summary": "1 medium chưa trả lời"})
+    await office.db.execute("UPDATE tickets SET stage = 'pr' WHERE id = ?", (ticket.id,))
+
+    text, _signals, _light = await office.self_improve.digest("2000-01-01")
+
+    assert f"- review_clean — {ticket.key}/build ({run}): 1 medium chưa trả lời" in text
+
+
+async def test_ac1_a_run_without_a_stage_run_is_named_without_a_stage(office: Office) -> None:
+    ticket = await office.tickets.create("Runtime chạy agent qua CLI")
+    await office.db.execute("UPDATE tickets SET stage = 'pr' WHERE id = ?", (ticket.id,))
+    run = await add_run(office, status="succeeded", ticket_id=ticket.id)
+    await add_event(office, run, "check", {"id": "review_clean", "status": "failed", "summary": "1 medium chưa trả lời"})
+
+    text, _signals, _light = await office.self_improve.digest("2000-01-01")
+
+    assert f"- review_clean — {ticket.key} ({run}): 1 medium chưa trả lời" in text
+
+
+async def seed_usual_runs(office: Office) -> None:
+    """Five build runs near $6 / 20 minutes and five pr runs near $0.50 / 2 minutes."""
+    earlier = await office.tickets.create("Cảnh báo hạn mức 7 ngày")
+    for cost in (5.5, 5.8, 6.0, 6.2, 6.5):
+        await add_stage_run(office, earlier, "build", cost=cost, minutes=20)
+    for cost in (0.4, 0.45, 0.5, 0.55, 0.6):
+        await add_stage_run(office, earlier, "pr", cost=cost, minutes=2)
+
+
+async def test_ac2_a_build_run_near_other_build_runs_is_not_heavy(office: Office) -> None:
+    await seed_usual_runs(office)
+    ticket = await office.tickets.create("Runtime chạy agent qua CLI")
+    await add_stage_run(office, ticket, "build", cost=7.19, minutes=25)
+
+    text, _signals, _light = await office.self_improve.corrections("2000-01-01")
+
+    assert "Run tốn hoặc lâu bất thường" not in text
+
+
+async def test_ac2_a_build_run_three_times_the_build_median_is_heavy_against_build(office: Office) -> None:
+    await seed_usual_runs(office)
+    ticket = await office.tickets.create("Runtime chạy agent qua CLI")
+    run = await add_stage_run(office, ticket, "build", cost=19.0, minutes=25)
+
+    text, _signals, _light = await office.self_improve.corrections("2000-01-01")
+
+    assert f"- {ticket.key}/build ({run}): $19.00, 25 phút (thường ở build: $6.20, 20 phút)" in text
+
+
+async def test_ac2_a_stage_with_fewer_than_five_runs_is_compared_with_all_stages(office: Office) -> None:
+    await seed_usual_runs(office)
+    ticket = await office.tickets.create("Runtime chạy agent qua CLI")
+    run = await add_stage_run(office, ticket, "plan", cost=19.0, minutes=25)
+
+    text, _signals, _light = await office.self_improve.corrections("2000-01-01")
+
+    assert f"- {ticket.key}/plan ({run}): $19.00, 25 phút (thường: $5.50, 20 phút)" in text
+
+
+async def test_ac3_cheap_reviewer_runs_do_not_pull_the_usual_down(office: Office) -> None:
+    earlier = await office.tickets.create("Cảnh báo hạn mức 7 ngày")
+    for _ in range(10):
+        await add_stage_run(office, earlier, "build", cost=0.1, minutes=1, purpose="review")
+    for cost in (5.5, 6.0, 6.5):
+        await add_stage_run(office, earlier, "build", cost=cost, minutes=20)
+    ticket = await office.tickets.create("Runtime chạy agent qua CLI")
+    await add_stage_run(office, ticket, "build", cost=7.19, minutes=25)
+
+    text, _signals, _light = await office.self_improve.corrections("2000-01-01")
+
+    assert "Run tốn hoặc lâu bất thường" not in text
 
 
 async def test_a_review_opens_one_ticket_within_the_limits(office: Office) -> None:

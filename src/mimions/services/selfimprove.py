@@ -47,6 +47,7 @@ MARKER = "self_restart.json"  # written before the exit: which ticket, main befo
 RESULT = "self_restart_result.json"  # written by the supervisor when it rolled back
 MAX_ROLLBACKS = 2  # a change rolled back this many times is given up
 DIGEST_LIMIT = 9000
+USUAL_MIN_RUNS = 5  # a stage with fewer main runs than this is compared with all stages
 OPEN_STATES = ("open", "merged", "restarting")
 CLOSED = {TicketStatus.DONE, TicketStatus.CANCELLED}
 
@@ -158,8 +159,10 @@ class SelfImproveService:
         db = self.office.db
         own = "AND (r.ticket_id IS NULL OR r.ticket_id NOT IN (SELECT ticket_id FROM self_improve))"
         runs = await db.fetchall(
-            f"SELECT r.id, r.status, r.error, r.error_kind, r.ticket_id, r.kind, r.purpose, t.key, t.stage FROM runs r "
-            f"LEFT JOIN tickets t ON t.id = r.ticket_id WHERE r.finished_at >= ? {own} ORDER BY r.finished_at DESC LIMIT 200",
+            # the stage the run worked in, not the one the ticket stands at now
+            f"SELECT r.id, r.status, r.error, r.error_kind, r.ticket_id, r.kind, r.purpose, t.key, s.stage FROM runs r "
+            f"LEFT JOIN tickets t ON t.id = r.ticket_id LEFT JOIN stage_runs s ON s.id = r.stage_run_id "
+            f"WHERE r.finished_at >= ? {own} ORDER BY r.finished_at DESC LIMIT 200",
             (since,),
         )
         names = {r["id"]: f"{r['key'] or r['kind']}{'/' + r['stage'] if r['stage'] else ''} ({r['id']})" for r in runs}
@@ -259,26 +262,7 @@ class SelfImproveService:
         ):
             line = f"- {keys.get(row['ticket_id'], '?')}: {cut(row['body'], 300)}"
             (steers if row["author_kind"] == "steer" else reopened).append(line)
-        # runs far above the usual: 3 times the median cost or time of the last 200 ticket runs
-        usual = await db.fetchall(
-            "SELECT cost_usd, (julianday(finished_at) - julianday(started_at)) * 86400 AS seconds FROM runs "
-            "WHERE ticket_id IS NOT NULL AND finished_at IS NOT NULL ORDER BY finished_at DESC LIMIT 200"
-        )
-        costs = sorted(float(r["cost_usd"] or 0) for r in usual if float(r["cost_usd"] or 0) > 0)
-        times = sorted(float(r["seconds"] or 0) for r in usual if float(r["seconds"] or 0) > 0)
-        cost_mid = costs[len(costs) // 2] if costs else 0.0
-        time_mid = times[len(times) // 2] if times else 0.0
-        heavy = []
-        for row in await db.fetchall(
-            f"SELECT id, ticket_id, cost_usd, (julianday(finished_at) - julianday(started_at)) * 86400 AS seconds FROM runs "
-            f"WHERE ticket_id IS NOT NULL AND finished_at >= ? AND {own} ORDER BY cost_usd DESC LIMIT 200",
-            (since,),
-        ):
-            cost, seconds = float(row["cost_usd"] or 0), float(row["seconds"] or 0)
-            dear = cost_mid > 0 and cost >= max(3 * cost_mid, 1.0)
-            long = time_mid > 0 and seconds >= max(3 * time_mid, 1800)
-            if dear or long:
-                heavy.append(f"- {keys.get(row['ticket_id'], '?')} ({row['id']}): ${cost:.2f}, {seconds / 60:.0f} phút (thường: ${cost_mid:.2f}, {time_mid / 60:.0f} phút)")
+        heavy = await self._heavy_runs(since, keys)
         # where the AI stood still waiting on a person or on another ticket, and what the policy refused it
         asked: dict[str, list[str]] = {}
         for row in await db.fetchall(
@@ -309,6 +293,43 @@ class SelfImproveService:
         ]  # fmt: skip
         parts = [f"## {title}\n" + "\n".join(lines[:limit]) for title, lines, limit in groups if lines]
         return "\n\n".join(parts), sum(len(lines) for _title, lines, _limit in groups), len(tool_asks) + len(steers)
+
+    async def _heavy_runs(self, since: str, keys: dict[int, str]) -> list[str]:
+        """Runs since `since` far above the usual: 3 times the median cost or time of the last 200 main runs (no
+        reviewer or crosscheck) of the same stage, or of all stages when that stage has fewer than USUAL_MIN_RUNS."""
+        db = self.office.db
+        seconds = "(julianday(r.finished_at) - julianday(r.started_at)) * 86400 AS seconds"
+        usual = await db.fetchall(
+            f"SELECT r.cost_usd, {seconds}, s.stage FROM runs r LEFT JOIN stage_runs s ON s.id = r.stage_run_id "
+            "WHERE r.ticket_id IS NOT NULL AND r.finished_at IS NOT NULL AND r.purpose IS NULL ORDER BY r.finished_at DESC LIMIT 200"
+        )
+        by_stage: dict[str, list[Any]] = {}
+        for row in usual:
+            if row["stage"]:
+                by_stage.setdefault(row["stage"], []).append(row)
+
+        def median(rows: list[Any], column: str) -> float:
+            values = sorted(float(r[column] or 0) for r in rows if float(r[column] or 0) > 0)
+            return values[len(values) // 2] if values else 0.0
+
+        heavy = []
+        for row in await db.fetchall(
+            f"SELECT r.id, r.ticket_id, r.cost_usd, {seconds}, s.stage FROM runs r LEFT JOIN stage_runs s ON s.id = r.stage_run_id "
+            "WHERE r.ticket_id IS NOT NULL AND r.finished_at >= ? AND r.ticket_id NOT IN (SELECT ticket_id FROM self_improve) "
+            "ORDER BY r.cost_usd DESC LIMIT 200",
+            (since,),
+        ):
+            stage = row["stage"] if len(by_stage.get(row["stage"], [])) >= USUAL_MIN_RUNS else None
+            sample = by_stage[stage] if stage else usual
+            cost_mid, time_mid = median(sample, "cost_usd"), median(sample, "seconds")
+            cost, spent = float(row["cost_usd"] or 0), float(row["seconds"] or 0)
+            dear = cost_mid > 0 and cost >= max(3 * cost_mid, 1.0)
+            long = time_mid > 0 and spent >= max(3 * time_mid, 1800)
+            if dear or long:
+                where = f"{keys.get(row['ticket_id'], '?')}{'/' + row['stage'] if row['stage'] else ''}"
+                usual_in = f"thường ở {stage}" if stage else "thường"
+                heavy.append(f"- {where} ({row['id']}): ${cost:.2f}, {spent / 60:.0f} phút ({usual_in}: ${cost_mid:.2f}, {time_mid / 60:.0f} phút)")
+        return heavy
 
     async def review(self, reason: str, *, manual: bool = False) -> Ticket | None:
         """Open one self-improvement ticket from what went wrong since the last review. None when a limit or a

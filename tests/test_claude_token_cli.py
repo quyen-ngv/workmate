@@ -33,7 +33,7 @@ from .test_claude_private_sources_cli import BUNDLED_CLI, MODEL, _AllowGate
 ENV_PROMPT = "KIEM_ENV"  # the fake API answers this prompt with a Bash call that prints the environment
 ENV_COMMAND = 'env; printenv CLAUDE_CODE_OAUTH_TOKEN; echo "VAL=$CLAUDE_CODE_OAUTH_TOKEN"'
 RESET_AT = 1_893_456_000  # 2030-01-01 00:00 UTC, in the reset header
-OWNER_TOKEN = "oauth-gia-chu-may-dang-nhap"
+OWNER_TOKEN = f"oauth-gia-chu-may-{secrets.token_hex(8)}"
 
 pytestmark = pytest.mark.skipif(not BUNDLED_CLI.exists(), reason="the Claude CLI bundled with claude-agent-sdk is not installed")
 

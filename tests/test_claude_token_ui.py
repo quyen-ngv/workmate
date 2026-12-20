@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import secrets
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -11,7 +12,7 @@ from playwright.async_api import Page, Route, expect
 from .test_answered_cards import browser  # noqa: F401  (fixture)
 from .test_ui_overhaul import FakeOffice, open_page
 
-TOKEN = "oauth-gia-token-cua-office-cho-trang-cai-dat"
+TOKEN = f"oauth-gia-{secrets.token_hex(16)}"
 
 
 class TokenOffice(FakeOffice):

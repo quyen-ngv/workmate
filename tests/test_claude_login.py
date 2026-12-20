@@ -103,7 +103,7 @@ def test_ac2_saving_blank_token_is_refused(login: ClaudeLogin) -> None:
 def test_ac3_spec_config_dir_and_token_lose_to_office_values(login: ClaudeLogin, tmp_path: Path) -> None:
     token = _fake_token()
     login.save(token)
-    spec = _spec(env={"CLAUDE_CONFIG_DIR": str(tmp_path / ".claude"), "CLAUDE_CODE_OAUTH_TOKEN": "oauth-gia-cua-spec", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "0"})
+    spec = _spec(env={"CLAUDE_CONFIG_DIR": str(tmp_path / ".claude"), "CLAUDE_CODE_OAUTH_TOKEN": _fake_token(), "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "0"})
 
     env = _env(login, spec)
 

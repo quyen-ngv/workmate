@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import secrets
+
 from mimions.security.redact import Redactor
 from mimions.services.claude_login import ClaudeLogin
 
 from .test_web import HEADERS, client, login  # noqa: F401  (fixture re-export)
 
-TOKEN = "oauth-gia-token-cua-office-cho-api-cai-dat"
+TOKEN = f"oauth-gia-{secrets.token_hex(16)}"
 
 
 def test_ac10_setup_tra_trang_thai_da_nhap_khong_tra_token(client, tmp_path):  # noqa: F811

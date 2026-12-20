@@ -138,6 +138,18 @@ uv run mimions serve --view-only                      # or plain `serve` to let 
 Data lives in `~/.mimions` (override with `--home` or `MIMIONS_HOME`). The ticket workspaces are in
 `~/.mimions/ws/<ticket>`.
 
+### What the AI does not see
+
+An actor sees the data of its ticket and team, not the machine owner's own files. The Claude CLI loads the owner's
+auto-memory (`~/.claude/projects/<folder>/memory/MEMORY.md`) and `CLAUDE.md` files even with `setting_sources=[]`,
+so every Claude run of the office (ticket, reviewer, crosscheck, chat, meta, learn) starts it with
+`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` and `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`. They are set last
+(`PRIVATE_SOURCES_OFF` in `runtimes/claude_sdk.py`): no spec or machine env turns them back on. A repo's own
+`CLAUDE.md` still reaches the AI through the office's rules.
+
+Known limit: the CLI still puts the email of the signed-in Claude account in the first message; the CLI has no
+switch for it. AO-98 (follow-up of AO-95) tries a separate `CLAUDE_CONFIG_DIR` for the office.
+
 ## Development
 
 ```bash

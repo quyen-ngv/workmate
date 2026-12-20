@@ -11,9 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from mimions.codeintel.index import IndexOptions, index_repo
-from mimions.codeintel.store import IndexStore
-from mimions.codeintel.sync import FolderSource, Source, local_source
+from minions.codeintel.index import IndexOptions, index_repo
+from minions.codeintel.store import IndexStore
+from minions.codeintel.sync import FolderSource, Source, local_source
 
 from .seed import IDENT, build_repo, git
 

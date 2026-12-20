@@ -1,8 +1,8 @@
-// AO-16: the page's live view of a running turn (src/mimions/web/static/team/live.js). Run: node --test tests/js
+// AO-16: the page's live view of a running turn (src/minions/web/static/team/live.js). Run: node --test tests/js
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { addUsage, dueText, lineText, nextWaiting, nowText, quotaText, restartHoldText, slotsText, waitView, waitingOf } from "../../src/mimions/web/static/team/live.js";
+import { addUsage, dueText, lineText, nextWaiting, nowText, quotaText, restartHoldText, slotsText, waitView, waitingOf } from "../../src/minions/web/static/team/live.js";
 
 const START = "2026-12-19T09:00:00Z";
 const at = (seconds) => Date.parse(START) + seconds * 1000;

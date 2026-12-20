@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from mimions.domain.directives import Directive, number, render, unanswered
+from minions.domain.directives import Directive, number, render, unanswered
 
 TWO = [Directive(1, "Owner", "duyệt cổng requirement", "không dùng prompt()"), Directive(2, "Lan", "duyệt cổng plan", "giữ API")]
 

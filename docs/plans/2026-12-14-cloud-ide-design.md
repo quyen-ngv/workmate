@@ -1,4 +1,4 @@
-# Mimions as a cloud IDE with a live AI pair
+# Minions as a cloud IDE with a live AI pair
 
 Date: 2026-12-14 · Status: in progress · Branch: team-copilot
 
@@ -109,15 +109,15 @@ Some metrics below come from secondary write-ups of talks, so treat them as appr
 - **AWS**:
   - [Q Developer Java upgrade](https://docs.aws.amazon.com/amazonq/latest/qdeveloper-ug/how-CT-works.html): plan, then step-by-step build and test, then a planned-vs-changed summary with the diff. Nothing touches your files until you accept.
   - [Kiro autonomous agent](https://kiro.dev/docs/autonomous-agent/sandbox): one sandbox per task that keeps its files with the session so a person can reattach. Triggered by an issue label, a comment or cron. Every run ends in a PR; nothing auto-merges.
-- **Stripe Minions** ([part 1](https://stripe.dev/blog/minions-stripes-one-shot-end-to-end-coding-agents), 2026-02), the closest to Mimions:
+- **Stripe Minions** ([part 1](https://stripe.dev/blog/minions-stripes-one-shot-end-to-end-coding-agents), 2026-02), the closest to Minions:
   - Started from a Slack thread.
   - Warm devboxes, ready in about 10 s.
   - "Blueprints": fixed steps (lint, push) mixed with agent steps.
   - At most two CI rounds, then a human reviews.
 
-### What Mimions takes from them
+### What Minions takes from them
 
-| # | Idea | Where in Mimions | Effort |
+| # | Idea | Where in Minions | Effort |
 | --- | --- | --- | --- |
 | 1 | Live session per chat, streamed answer, transcript in the database | phase 1 (this branch) | M |
 | 2 | Same workspace for chat and background work: a person can open a ticket's worktree in the IDE, edit, and hand it back | phases 2–3 | M |

@@ -9,10 +9,10 @@ from typing import Any
 import httpx
 import pytest
 
-from mimions.adapters.bitbucket_cloud import BitbucketCloud, BitbucketCloudConfig
-from mimions.adapters.bitbucket_server import BitbucketServer, BitbucketServerConfig
-from mimions.adapters.github import GitHub, GitHubConfig
-from mimions.ports.code import CiCheck, RepoRef
+from minions.adapters.bitbucket_cloud import BitbucketCloud, BitbucketCloudConfig
+from minions.adapters.bitbucket_server import BitbucketServer, BitbucketServerConfig
+from minions.adapters.github import GitHub, GitHubConfig
+from minions.ports.code import CiCheck, RepoRef
 
 from .test_adapters_codehost import Fake, signed
 

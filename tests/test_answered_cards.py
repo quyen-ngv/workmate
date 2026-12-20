@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from playwright.async_api import Browser, Page, Route, WebSocketRoute, async_playwright, expect
 
-STATIC = Path(__file__).resolve().parents[1] / "src" / "mimions" / "web" / "static" / "team"
+STATIC = Path(__file__).resolve().parents[1] / "src" / "minions" / "web" / "static" / "team"
 BASE = "http://office.test"
 TYPES = {".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml"}
 CHANNELS = ("chrome", "msedge")
@@ -21,7 +21,7 @@ KEY = "AO-38"
 
 
 def question(id_: str, text: str = "Thứ tự danh sách VIỆC?", options: tuple[str, ...] = ("Giữ AO-15", "Sắp cố định")) -> dict[str, Any]:
-    return {"id": id_, "kind": "question", "payload": {"asked_by": "Mimions", "question": text, "options": list(options), "recommended": options[0]}}
+    return {"id": id_, "kind": "question", "payload": {"asked_by": "Minions", "question": text, "options": list(options), "recommended": options[0]}}
 
 
 def gate(id_: str) -> dict[str, Any]:
@@ -49,7 +49,7 @@ def round_limit(id_: str) -> dict[str, Any]:
 def proposal(id_: str) -> dict[str, Any]:
     items = [{"n": 1, "title": "Sửa thẻ trả lời", "description": "AC-1", "why": "bấm nhầm", "workflow": "code"},
              {"n": 2, "title": "Giữ thứ tự VIỆC", "description": "AC-9", "why": "mở nhầm", "workflow": "quick"}]
-    return {"id": id_, "kind": "propose_tickets", "payload": {"proposed_by": "Mimions", "items": items}}
+    return {"id": id_, "kind": "propose_tickets", "payload": {"proposed_by": "Minions", "items": items}}
 
 
 def row(key: str, status: str = "idle", sub: str = "") -> dict[str, Any]:
@@ -111,7 +111,7 @@ class FakeOffice:
             await route.fulfill(json=self.detail())
             self.loads += 1
         elif url == "/api/copilot":
-            await route.fulfill(json={"conversation": {"id": "c1"}, "ai": {"name": "Mimions"}, "messages": [], "pending": self.chat_pending, "thinking": False})
+            await route.fulfill(json={"conversation": {"id": "c1"}, "ai": {"name": "Minions"}, "messages": [], "pending": self.chat_pending, "thinking": False})
         elif url.startswith("/api/interactions/") and url.endswith("/answer"):
             await self.answer(route, url.split("/")[3], route.request.post_data_json)
         elif url.startswith("/api/runs/"):

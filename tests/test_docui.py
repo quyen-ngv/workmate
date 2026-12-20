@@ -5,10 +5,10 @@ from __future__ import annotations
 
 import asyncio
 
-from mimions.channels import tg_format as fmt
-from mimions.channels.telegram import TelegramBridge
-from mimions.domain.work import InteractionKind
-from mimions.services.notices import ChatNotifier, _summary, reminder_text
+from minions.channels import tg_format as fmt
+from minions.channels.telegram import TelegramBridge
+from minions.domain.work import InteractionKind
+from minions.services.notices import ChatNotifier, _summary, reminder_text
 
 from .test_docflow import analysis, put
 from .test_docweb import web  # noqa: F401  (fixture)
@@ -31,7 +31,7 @@ GATE = {
 def as_user(name: str) -> dict[str, str]:
     from urllib.parse import quote
 
-    return {**HEADERS, "X-Mimions-Name": quote(name)}
+    return {**HEADERS, "X-Minions-Name": quote(name)}
 
 
 # ---- Telegram and chat text (no office needed) ---------------------------------------------------------------------
@@ -75,8 +75,8 @@ def gate_for(office, c, team, people, project):
 
     async def open_gate():
         ticket = await office.tickets.get(task["key"])
-        await office.tickets.put_document(ticket.id, "requirements", "AC-1: Given a When b Then c", author="Mimions", base_revision=None)
-        await office.tickets.put_document(ticket.id, "dossier", "# Dossier", author="Mimions", base_revision=None)
+        await office.tickets.put_document(ticket.id, "requirements", "AC-1: Given a When b Then c", author="Minions", base_revision=None)
+        await office.tickets.put_document(ticket.id, "dossier", "# Dossier", author="Minions", base_revision=None)
         item = await office.stages._open_gate(ticket, await office.stages.stage_def(ticket), "requirement", "xong", [], run_id=None)
         return item.id
 
@@ -123,7 +123,7 @@ def test_document_diff_tells_items_added_changed_and_removed(web) -> None:  # no
         second = first.replace("Hạn mức hoàn tiền mỗi ngày là 9", "Hạn mức hoàn tiền mỗi ngày là 12")
         second = second.replace("## 3. Hiện trạng", "### REQ-9: Ghi nhật ký mỗi lần từ chối\nMới thêm.\n\n## 3. Hiện trạng")
         assert second != first
-        await office.tickets.put_document(ticket.id, "analysis", second, author="Mimions", base_revision=1)
+        await office.tickets.put_document(ticket.id, "analysis", second, author="Minions", base_revision=1)
 
     c.portal.call(two_revisions)
     assert c.get(f"/api/tickets/{key}/documents/analysis/diff?from=1&to=1").status_code == 404
@@ -156,7 +156,7 @@ def test_documents_panel_is_reused_between_live_events(web, monkeypatch) -> None
 
     async def new_document():
         ticket = await office.tickets.get(key)
-        await office.tickets.put_document(ticket.id, "analysis", analysis(ticket.key), author="Mimions", base_revision=None)
+        await office.tickets.put_document(ticket.id, "analysis", analysis(ticket.key), author="Minions", base_revision=None)
 
     c.portal.call(new_document)  # a document changed: not served from the cache
     assert [d["key"] for d in c.get(f"/api/tickets/{key}/stage").json()["docs"]["docs"]] == ["analysis"] and len(calls) == 2

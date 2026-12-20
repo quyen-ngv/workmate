@@ -7,10 +7,10 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.run import TurnResult, TurnStatus
-from mimions.domain.work import InteractionKind, InteractionStatus, TicketStatus
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.run import TurnResult, TurnStatus
+from minions.domain.work import InteractionKind, InteractionStatus, TicketStatus
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import person, seed_db

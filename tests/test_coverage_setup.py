@@ -15,12 +15,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from mimions.app import Office
-from mimions.cli_team import cmd_project
-from mimions.config import Settings
-from mimions.domain.errors import OfficeError
-from mimions.domain.work import ProjectAccess
-from mimions.services.checks import CheckResult, check_coverage_changed_lines
+from minions.app import Office
+from minions.cli_team import cmd_project
+from minions.config import Settings
+from minions.domain.errors import OfficeError
+from minions.domain.work import ProjectAccess
+from minions.services.checks import CheckResult, check_coverage_changed_lines
 
 from .fakes import FakeRuntime
 from .seed import IDENT, build_repo, copy_repo, git, seed_db

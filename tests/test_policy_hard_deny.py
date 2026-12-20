@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from mimions.domain.org import Position, PositionPolicy
-from mimions.security.policy import Decision, PolicyEngine, ToolCallContext
+from minions.domain.org import Position, PositionPolicy
+from minions.security.policy import Decision, PolicyEngine, ToolCallContext
 
 
 @pytest.fixture

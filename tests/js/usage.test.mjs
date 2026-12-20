@@ -1,10 +1,10 @@
-// AO-72: tokens and cost on the page (src/mimions/web/static/team/usage.js), the same cases as tests/test_usage_format.py.
+// AO-72: tokens and cost on the page (src/minions/web/static/team/usage.js), the same cases as tests/test_usage_format.py.
 // Run: node --test tests/js
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { cacheHitText, costText, formatCost, formatTokens, usageText } from "../../src/mimions/web/static/team/usage.js";
+import { cacheHitText, costText, formatCost, formatTokens, usageText } from "../../src/minions/web/static/team/usage.js";
 
 const CASES = JSON.parse(readFileSync(new URL("../fixtures/usage_format.json", import.meta.url), "utf-8"));
 

@@ -13,14 +13,14 @@ from typing import Any
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.ids import new_id
-from mimions.domain.rules import Rule, RuleKind, RuleStatus
-from mimions.domain.run import Run, RunKind, TurnResult, TurnStatus
-from mimions.domain.work import ProjectAccess
-from mimions.engine.gate import OfficeGate
-from mimions.services.rules import inline_scoped
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.ids import new_id
+from minions.domain.rules import Rule, RuleKind, RuleStatus
+from minions.domain.run import Run, RunKind, TurnResult, TurnStatus
+from minions.domain.work import ProjectAccess
+from minions.engine.gate import OfficeGate
+from minions.services.rules import inline_scoped
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import person, seed_db

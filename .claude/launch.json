@@ -2,9 +2,9 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "mimions",
+      "name": "minions",
       "runtimeExecutable": "uv",
-      "runtimeArgs": ["run", "mimions", "serve", "--no-browser"],
+      "runtimeArgs": ["run", "minions", "serve", "--no-browser"],
       "port": 8765,
       "url": "http://localhost:8765"
     },

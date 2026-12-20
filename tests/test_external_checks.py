@@ -16,13 +16,13 @@ from typing import Any
 import httpx
 import pytest
 
-from mimions.adapters import registry
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.work import InteractionKind, TicketStatus
-from mimions.ports.connection import ConnectionSpec
-from mimions.services import external_checks
-from mimions.services.checks import CheckResult, ProfileError, check_profile
+from minions.adapters import registry
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.work import InteractionKind, TicketStatus
+from minions.ports.connection import ConnectionSpec
+from minions.services import external_checks
+from minions.services.checks import CheckResult, ProfileError, check_profile
 
 from .fakes import FakeRuntime
 from .seed import IDENT, copy_repo, git, seed_db
@@ -456,7 +456,7 @@ async def test_ac7_office_run_pr_stage_does_not_wake_the_ai_for_a_tool_error(off
     (workspace / "refund.py").write_text("LIMIT = 5\n", encoding="utf-8")
     git(workspace, "add", "-A")
     git(workspace, *IDENT, "commit", "-q", "-m", "Add refund limit")
-    await office.tickets.put_document(ticket_id, "pr-description", "Thêm hạn mức hoàn tiền\n\nVì sao: x", author="Mimions", base_revision=None)
+    await office.tickets.put_document(ticket_id, "pr-description", "Thêm hạn mức hoàn tiền\n\nVì sao: x", author="Minions", base_revision=None)
     await office.tickets.assign(ticket_id, (await office.ensure_ai()).id, by="user")
     await office.db.execute("UPDATE tickets SET stage = 'pr', pr_url = NULL WHERE id = ?", (ticket_id,))
     wakes_before = (await office.db.fetchone("SELECT COUNT(*) AS n FROM wake_requests WHERE ticket_id = ?", (ticket_id,)))["n"]

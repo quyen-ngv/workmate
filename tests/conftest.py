@@ -4,19 +4,19 @@ from collections.abc import AsyncIterator, Iterator
 
 import pytest
 
-from mimions.core.events import EventBus
-from mimions.domain.org import Position
-from mimions.services.org import OrgService
-from mimions.services.tickets import TicketService
-from mimions.services.wakes import WakeService
-from mimions.store import Database
+from minions.core.events import EventBus
+from minions.domain.org import Position
+from minions.services.org import OrgService
+from minions.services.tickets import TicketService
+from minions.services.wakes import WakeService
+from minions.store import Database
 
 from . import seed
 
 
 @pytest.fixture(scope="session", autouse=True)
 def _outside_an_office_run() -> Iterator[None]:
-    """The suite run by Mimions on its own repository inherits what the office sets for the AI's commands
+    """The suite run by Minions on its own repository inherits what the office sets for the AI's commands
     (engine/executor.py: the commit author, Node's certificate authorities); tests that check those would fail."""
     with pytest.MonkeyPatch.context() as mp:
         for name in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "NODE_EXTRA_CA_CERTS"):

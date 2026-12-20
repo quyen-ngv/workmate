@@ -9,10 +9,10 @@ from pathlib import Path
 import httpx
 import pytest
 
-from mimions.adapters import _http as adapter_http
-from mimions.codeintel.sync import auth_env
-from mimions.core import http as core_http
-from mimions.ports.code import CloneAuth
+from minions.adapters import _http as adapter_http
+from minions.codeintel.sync import auth_env
+from minions.core import http as core_http
+from minions.ports.code import CloneAuth
 
 
 @pytest.fixture(autouse=True)

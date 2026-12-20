@@ -11,10 +11,10 @@ from pathlib import Path
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.work import Ticket
-from mimions.services.merges import MergeError
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.work import Ticket
+from minions.services.merges import MergeError
 
 from .fakes import FakeRuntime
 from .seed import install_positions, seed_db

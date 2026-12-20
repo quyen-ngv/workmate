@@ -13,26 +13,26 @@ from typing import Any, ClassVar
 import pytest
 from pydantic import BaseModel
 
-from mimions.adapters import registry
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.run import TurnResult, TurnStatus
-from mimions.engine.activity import describe_call
-from mimions.engine.executor import TICKET_TOOLS
-from mimions.engine.gate import acts_outside
-from mimions.ports.code import PrComment, PullRequest, RepoRef
-from mimions.ports.connection import Capability, ConnectionSpec, ConnectorError, Health, Scope
-from mimions.ports.docs import DocContent, DocRef, Issue, PageRef
-from mimions.security.policy import brings_untrusted
-from mimions.services.atlassian import parse_pr
-from mimions.services.sources import _matches
-from mimions.tools.atlassian_tools import ATLASSIAN_TOOLS
-from mimions.tools.chat_tools import CHAT_TOOLS
-from mimions.tools.infra_tools import INFRA_TOOLS
-from mimions.tools.knowledge_tools import KNOWLEDGE_TOOLS
-from mimions.tools.registry import ToolCtx, ToolDef, ToolError, catalog, schema, tool_def
-from mimions.tools.stage_tools import STAGE_TOOLS
-from mimions.tools.work_tools import CHAT_WORK_TOOLS
+from minions.adapters import registry
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.run import TurnResult, TurnStatus
+from minions.engine.activity import describe_call
+from minions.engine.executor import TICKET_TOOLS
+from minions.engine.gate import acts_outside
+from minions.ports.code import PrComment, PullRequest, RepoRef
+from minions.ports.connection import Capability, ConnectionSpec, ConnectorError, Health, Scope
+from minions.ports.docs import DocContent, DocRef, Issue, PageRef
+from minions.security.policy import brings_untrusted
+from minions.services.atlassian import parse_pr
+from minions.services.sources import _matches
+from minions.tools.atlassian_tools import ATLASSIAN_TOOLS
+from minions.tools.chat_tools import CHAT_TOOLS
+from minions.tools.infra_tools import INFRA_TOOLS
+from minions.tools.knowledge_tools import KNOWLEDGE_TOOLS
+from minions.tools.registry import ToolCtx, ToolDef, ToolError, catalog, schema, tool_def
+from minions.tools.stage_tools import STAGE_TOOLS
+from minions.tools.work_tools import CHAT_WORK_TOOLS
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import seed_db

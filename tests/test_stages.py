@@ -11,13 +11,13 @@ from pathlib import Path
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.ids import new_id
-from mimions.domain.run import TurnResult, TurnStatus, Usage
-from mimions.domain.work import InteractionKind, InteractionStatus, Project, ProjectAccess, Ticket, TicketStatus
-from mimions.runtimes.base import GateDecision
-from mimions.tools.proposal_tools import propose_tickets
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.ids import new_id
+from minions.domain.run import TurnResult, TurnStatus, Usage
+from minions.domain.work import InteractionKind, InteractionStatus, Project, ProjectAccess, Ticket, TicketStatus
+from minions.runtimes.base import GateDecision
+from minions.tools.proposal_tools import propose_tickets
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import person, seed_db
@@ -222,7 +222,7 @@ async def test_ask_human_takes_the_label_of_an_option_as_recommended(office: Off
     ticket = await office.tickets.create("Báo cáo", description="x")
 
     async def ask(ctx: TurnCtx) -> TurnResult:
-        from mimions.tools.registry import ToolError
+        from minions.tools.registry import ToolError
 
         options = ["A. Trả ngay", "B. Đợi"]
         with pytest.raises(ToolError) as err:  # no option has label C: the error lists the options to copy
@@ -243,7 +243,7 @@ async def test_ai_cannot_mark_a_staged_ticket_done(office: Office, runtime: Fake
     ticket = await office.tickets.create("Báo cáo", description="x")
 
     async def cheat(ctx: TurnCtx) -> TurnResult:
-        from mimions.tools.registry import ToolError
+        from minions.tools.registry import ToolError
 
         with pytest.raises(ToolError):
             await ctx.office("ticket_set_status", {"status": "done", "comment": "xong"})
@@ -274,7 +274,7 @@ async def test_steer_interrupts_a_running_stage_and_pause_holds_wakes(office: Of
     assert seen == ["deny"]
 
     await office.stages.pause(ticket.id, by=lan.id)
-    await office.wakes.enqueue((await office.ensure_ai()).id, __import__("mimions.domain.run", fromlist=["WakeSource"]).WakeSource.MANUAL, ticket_id=ticket.id)
+    await office.wakes.enqueue((await office.ensure_ai()).id, __import__("minions.domain.run", fromlist=["WakeSource"]).WakeSource.MANUAL, ticket_id=ticket.id)
     before = len(runtime.specs)
     await office.scheduler.tick()
     assert len(runtime.specs) == before  # paused: nothing starts
@@ -352,7 +352,7 @@ async def close(office: Office, ticket: Ticket, to: TicketStatus) -> None:
         ai = await office.ensure_ai()
         run_id = new_id("run")
         await office.tickets.checkout(ticket.id, ai.id, run_id)
-        await office.tickets.transition(ticket.id, S.DONE, by="Mimions", run_id=run_id)
+        await office.tickets.transition(ticket.id, S.DONE, by="Minions", run_id=run_id)
     else:
         await office.tickets.transition(ticket.id, to, by="user")
 
@@ -635,7 +635,7 @@ async def test_ao15_front_then_head_closes_releases_only_front(office: Office, t
     h, a, b, c = await chain(office, project, 4)
     await drop_wakes(office, a, b, c)
     await office.stages.front(c.key, "gấp", by="user")
-    await office.tickets.transition(h.id, S.DONE, by="Mimions", run_id=(await office.tickets.get(h.id)).checkout_run_id)
+    await office.tickets.transition(h.id, S.DONE, by="Minions", run_id=(await office.tickets.get(h.id)).checkout_run_id)
 
     assert (await office.tickets.get(c.id)).status == S.TODO
     wake = await office.wakes.pending_for((await office.ensure_ai()).id, c.id)
@@ -647,7 +647,7 @@ async def test_ao15_front_then_head_closes_releases_only_front(office: Office, t
 @pytest.mark.parametrize(("moved", "expected"), [("B", "BAC"), ("A", None), ("C", "CAB")])
 async def test_ao15_front_from_any_place(office: Office, tmp_path: Path, moved: str, expected: str | None) -> None:
     """AC-3 (TC-12/13): #2 swaps with #1; from the middle the one behind it moves up; #1 is refused (AC-7)."""
-    from mimions.domain.errors import Conflict
+    from minions.domain.errors import Conflict
 
     project = await code_project(office, tmp_path)
     _h, *rest = await chain(office, project, 4)
@@ -690,7 +690,7 @@ async def test_ao15_front_comment_and_audit(office: Office, tmp_path: Path, reas
 
 async def test_ao15_front_refused_changes_nothing(office: Office, tmp_path: Path) -> None:
     """AC-7 (TC-21..23): not in line, closed, unknown: refused; no edge, comment or audit."""
-    from mimions.domain.errors import Conflict, NotFound
+    from minions.domain.errors import Conflict, NotFound
 
     project = await code_project(office, tmp_path)
     h, a, b = await chain(office, project, 3)
@@ -710,11 +710,11 @@ async def test_ao15_front_refused_changes_nothing(office: Office, tmp_path: Path
 
 
 async def test_ao15_cli_stage_front(office: Office, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """AC-4 (TC-15/16): `mimions stage <key> front [lý do]` does what the API does and prints #1; a ticket not in line fails."""
+    """AC-4 (TC-15/16): `minions stage <key> front [lý do]` does what the API does and prints #1; a ticket not in line fails."""
     import argparse
 
-    from mimions.cli_team import cmd_stage
-    from mimions.domain.errors import Conflict
+    from minions.cli_team import cmd_stage
+    from minions.domain.errors import Conflict
 
     project = await code_project(office, tmp_path)
     h, a, b, c = await chain(office, project, 4)
@@ -821,11 +821,11 @@ async def test_ac3_ac4_pr_prompt_lists_rejection_and_steer(office: Office, runti
         await office.answer(card.id, response, by=by)
         await office.scheduler.wait_idle(timeout=20)
     await office.stages.steer(ticket.id, "dừng run khi ép status", by=owner.id)  # at stage build
-    await office.tickets.add_comment(ticket.id, "🧭 Chỉ dẫn từ Hoa: không phải steer", author_kind="actor", author_id="Mimions")  # TC-8
+    await office.tickets.add_comment(ticket.id, "🧭 Chỉ dẫn từ Hoa: không phải steer", author_kind="actor", author_id="Minions")  # TC-8
     await office.scheduler.wait_idle(timeout=20)
     # TC-17: a newer requirements revision that nobody approved does not move the line
-    await office.tickets.put_document(ticket.id, "requirements", REQUIREMENTS, author="Mimions", base_revision=None)
-    await office.tickets.put_document(ticket.id, "requirements", REQUIREMENTS + "\n", author="Mimions", base_revision=1)
+    await office.tickets.put_document(ticket.id, "requirements", REQUIREMENTS, author="Minions", base_revision=None)
+    await office.tickets.put_document(ticket.id, "requirements", REQUIREMENTS + "\n", author="Minions", base_revision=1)
     await office.db.execute("UPDATE documents SET approved_revision = 1 WHERE ticket_id = ? AND key = 'requirements'", (ticket.id,))
 
     seen = []
@@ -910,7 +910,7 @@ async def test_ac13_check_passes_without_directives(office: Office, people) -> N
 
 
 def test_ac14_check_in_plan_and_build_only() -> None:
-    from mimions.domain.stage import default_templates
+    from minions.domain.stage import default_templates
 
     has = {(name, s.id) for name, t in default_templates().items() for s in t.stages if "gate_notes_addressed" in s.checks}
     assert has == {("code", "plan"), ("code", "build"), ("quick", "scope"), ("quick", "build")}  # TC-30, TC-31

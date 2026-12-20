@@ -1,5 +1,5 @@
 """AO-41: restart the office when it is idle, at a person's request (services/restart.py, web/restart_api.py, the CLI
-`mimions restart`, the page's restartView)."""
+`minions restart`, the page's restartView)."""
 
 from __future__ import annotations
 
@@ -17,18 +17,18 @@ import pytest
 import uvicorn
 import yaml
 
-from mimions.__main__ import cmd_restart
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.services.restart import CUT_NOTE, RestartService
-from mimions.services.selfimprove import RESTART_EXIT, SUPERVISED_ENV
-from mimions.web.server import COOKIE, create_app
+from minions.__main__ import cmd_restart
+from minions.app import Office
+from minions.config import Settings
+from minions.services.restart import CUT_NOTE, RestartService
+from minions.services.selfimprove import RESTART_EXIT, SUPERVISED_ENV
+from minions.web.server import COOKIE, create_app
 
 from .fakes import FakeRuntime
 from .seed import install_positions, seed_db
 
 TOKEN = "t" * 40
-HEADERS = {"X-Requested-With": "mimions"}
+HEADERS = {"X-Requested-With": "minions"}
 START = 1_800_000_000.0  # the fake clock's first reading (seconds)
 
 
@@ -228,7 +228,7 @@ def free_port() -> int:
 
 @pytest.fixture
 async def served(office: Office, restart: RestartService) -> AsyncIterator[int]:
-    """The office's web API on a free loopback port, the token where `mimions restart` reads it."""
+    """The office's web API on a free loopback port, the token where `minions restart` reads it."""
     secrets = office.settings.data_dir / "secrets"
     secrets.mkdir(parents=True, exist_ok=True)
     (secrets / "web_token").write_text(TOKEN, encoding="utf-8")
@@ -278,7 +278,7 @@ async def test_ac9_cli_without_graceful_while_waiting_cuts_at_once(office, runti
 
 async def test_ac11_cli_prints_the_error_when_the_office_is_not_supervised(office, served, unsupervised, capsys) -> None:
     code = await asyncio.to_thread(cmd_restart, restart_args(office, served, graceful=True))
-    assert (code, "mimions supervise" in capsys.readouterr().out) == (1, True)
+    assert (code, "minions supervise" in capsys.readouterr().out) == (1, True)
 
 
 async def test_ac11_cli_says_the_office_is_not_running(tmp_path, capsys) -> None:

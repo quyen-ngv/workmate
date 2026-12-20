@@ -7,12 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from mimions.ports.connection import ConnectionSpec
+from minions.ports.connection import ConnectionSpec
 
 from .test_ticket_models import client, office, runtime, start_ticket  # noqa: F401  (fixtures)
 
 DEEPSEEK = "openrouter:deepseek/deepseek-chat"
-TEAM_JS = Path(__file__).resolve().parents[1] / "src" / "mimions" / "web" / "static" / "team" / "team.js"
+TEAM_JS = Path(__file__).resolve().parents[1] / "src" / "minions" / "web" / "static" / "team" / "team.js"
 
 
 async def connect_openrouter(office) -> None:

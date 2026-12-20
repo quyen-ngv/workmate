@@ -5,12 +5,12 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.chat import ConversationKind, MessageKind
-from mimions.domain.run import TurnResult, TurnStatus
-from mimions.domain.work import InteractionKind, TicketStatus
-from mimions.services.chat import handle
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.chat import ConversationKind, MessageKind
+from minions.domain.run import TurnResult, TurnStatus
+from minions.domain.work import InteractionKind, TicketStatus
+from minions.services.chat import handle
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import install_positions, seed_db
@@ -99,8 +99,8 @@ async def test_actor_chatter_pauses_after_limit(office):
 
 
 async def test_relay_mention_does_not_wake_an_engaged_actor(office):
-    from mimions.domain.ids import new_id
-    from mimions.domain.run import Run, RunKind
+    from minions.domain.ids import new_id
+    from minions.domain.run import Run, RunKind
 
     pm, lan = await hire(office, "pm", "Phuong"), await hire(office, "writer", "Lan")
     conv = await office.chat.create_group("README", [pm.id, lan.id])

@@ -2,7 +2,7 @@
 stages with activity, a gate card and a question.
 
     uv run py scenarios/team_demo.py --home F:/_ao_demo
-    MIMIONS_HOME=F:/_ao_demo uv run mimions serve --no-browser   # then open /team
+    MINIONS_HOME=F:/_ao_demo uv run minions serve --no-browser   # then open /team
 """
 
 from __future__ import annotations
@@ -12,11 +12,11 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
-from mimions.app import Office
-from mimions.config import load_settings, write_default_config
-from mimions.domain.ids import new_id
-from mimions.domain.run import Run, RunKind, RunStatus, Usage
-from mimions.domain.work import InteractionKind
+from minions.app import Office
+from minions.config import load_settings, write_default_config
+from minions.domain.ids import new_id
+from minions.domain.run import Run, RunKind, RunStatus, Usage
+from minions.domain.work import InteractionKind
 
 
 async def main(home: Path) -> None:
@@ -71,7 +71,7 @@ async def main(home: Path) -> None:
         await office.tickets.put_document(t2.id, "requirements", "## AC\n- AC-1: Given ngày D, When kế toán tải báo cáo, Then có đủ giao dịch D.", author="Copilot", base_revision=None)
         await office.tickets.put_document(t2.id, "dossier", "# Dossier\n## Bối cảnh\nKế toán đối soát thủ công.", author="Copilot", base_revision=None)
         stage = await office.stages.stage_def(await office.tickets.get(t2.id))
-        from mimions.services.checks import CheckResult
+        from minions.services.checks import CheckResult
 
         await office.stages._open_gate(
             await office.tickets.get(t2.id), stage, "requirement", "1 AC, phạm vi: giao dịch đã chốt trong ngày.",
@@ -92,7 +92,7 @@ async def main(home: Path) -> None:
         )
         await office.db.execute("UPDATE tickets SET status = 'in_review' WHERE id = ?", (t3.id,))
         await office.runs.finish(run_id, RunStatus.RUNNING)  # keep it "running" for the demo board
-        print(f"Demo office ready at {home}. Run: MIMIONS_HOME={home} uv run mimions serve --no-browser, then open /team")
+        print(f"Demo office ready at {home}. Run: MINIONS_HOME={home} uv run minions serve --no-browser, then open /team")
     finally:
         await office.close()
 

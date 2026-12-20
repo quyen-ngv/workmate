@@ -9,13 +9,13 @@ from typing import Any, ClassVar
 import pytest
 from pydantic import BaseModel
 
-from mimions.adapters import registry
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.work import ProjectAccess
-from mimions.ports.connection import Capability, ConnectionSpec, ConnectorError, Health, Scope
-from mimions.tools.code_tools import CODE_TOOLS
-from mimions.tools.registry import ToolCtx, ToolError
+from minions.adapters import registry
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.work import ProjectAccess
+from minions.ports.connection import Capability, ConnectionSpec, ConnectorError, Health, Scope
+from minions.tools.code_tools import CODE_TOOLS
+from minions.tools.registry import ToolCtx, ToolError
 
 from .fakes import FakeRuntime
 from .seed import IDENT, build_repo, git, seed_db
@@ -250,7 +250,7 @@ async def test_a_team_never_reads_another_teams_code(office: Office, tmp_path: P
 
 
 def test_every_ticket_run_gets_the_code_tools() -> None:
-    from mimions.engine.executor import TICKET_TOOLS
+    from minions.engine.executor import TICKET_TOOLS
 
     names = {t.name for t in TICKET_TOOLS}
     assert {t.name for t in CODE_TOOLS} <= names and all(t.read_only for t in CODE_TOOLS)

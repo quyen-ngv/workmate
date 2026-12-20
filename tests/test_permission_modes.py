@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from mimions.app import position_template
-from mimions.domain.org import Position
-from mimions.security import shell
-from mimions.security.policy import (
+from minions.app import position_template
+from minions.domain.org import Position
+from minions.security import shell
+from minions.security.policy import (
     WAIT_LOOP_REASON,
     WHOLE_SUITE_REASON,
     Decision,
@@ -35,7 +35,7 @@ def engine(tmp_path) -> PolicyEngine:
 
 
 def engineer() -> Position:
-    data = position_template((resources.files("mimions.templates.positions") / "engineer.yaml").read_text(encoding="utf-8"))
+    data = position_template((resources.files("minions.templates.positions") / "engineer.yaml").read_text(encoding="utf-8"))
     return Position(id="pos", **data)
 
 
@@ -54,9 +54,9 @@ def decide(engine: PolicyEngine, c: ToolCallContext, command: str) -> Decision:
         'cat pnpm-workspace.yaml; ls packages packages/adapters; grep -n -i -E "layer|depend|import" AGENTS.md CONTRIBUTING.md | head -30',
         'head -60 scripts/check-module-boundaries.mjs; grep -n "module-boundaries" package.json .github -r | head; ls .dependency-cruiser* 2>/dev/null; ls doc | head -40',
         "cat scripts/check-module-boundaries.mjs | head -80; ls",
-        'git log --oneline -- src/mimions/runtimes/kiro_acp.py tests/test_kiro.py | head; grep -n -i kiro README.md docs/DESIGN.md | head -40',
+        'git log --oneline -- src/minions/runtimes/kiro_acp.py tests/test_kiro.py | head; grep -n -i kiro README.md docs/DESIGN.md | head -40',
         "ls; git ls-files | head -100",
-        'sed -n 195,260p src/mimions/web/team_api.py; grep -n "ControlBody" -A8 src/mimions/web/team_api.py | head -20',
+        'sed -n 195,260p src/minions/web/team_api.py; grep -n "ControlBody" -A8 src/minions/web/team_api.py | head -20',
         "cat tests/test_kiro.py",
         "find . -name '*.py' -newer pyproject.toml | wc -l",
         "git status --short && git diff --stat",
@@ -161,7 +161,7 @@ def test_split_respects_quotes_and_redirects():
 
 
 def test_remembered_prefixes_never_cover_a_whole_interpreter():
-    from mimions.security.policy import command_prefix
+    from minions.security.policy import command_prefix
 
     assert command_prefix(["py", "-m", "ruff", "check", "src"]) == "py -m ruff"
     assert command_prefix(["uvx", "ruff", "check", "src"]) == "uvx ruff"
@@ -778,6 +778,6 @@ def test_ac2_pytest_with_a_test_path_or_k_runs(engine, ws, command):
     assert verdict.decision == Decision.ALLOW, (command, verdict.reason)
 
 
-@pytest.mark.parametrize("command", ["grep -rn pytest src", "uv run python -m mimions.tests_report", "uv run ruff check"])
+@pytest.mark.parametrize("command", ["grep -rn pytest src", "uv run python -m minions.tests_report", "uv run ruff check"])
 def test_ac2_other_commands_are_not_the_whole_suite(engine, ws, command):
     assert engine.decide("Bash", {"command": command}, ctx(ws)).reason != WHOLE_SUITE_REASON

@@ -19,13 +19,13 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.errors import Conflict
-from mimions.domain.work import ProjectAccess, Ticket
-from mimions.engine.workspace import branch_name
-from mimions.services.merges import MergeError
-from mimions.web.server import create_app
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.errors import Conflict
+from minions.domain.work import ProjectAccess, Ticket
+from minions.engine.workspace import branch_name
+from minions.services.merges import MergeError
+from minions.web.server import create_app
 
 from .fake_adapters import connect, install, uninstall
 from .fakes import FakeRuntime
@@ -437,7 +437,7 @@ time.sleep(60)
 async def test_si30_ac6_cancelled_run_argv_kills_process_tree(tmp_path: Path) -> None:
     import psutil
 
-    from mimions.services.checks import run_argv
+    from minions.services.checks import run_argv
 
     pids = tmp_path / "pids.txt"
     task = asyncio.get_running_loop().create_task(run_argv([sys.executable, "-c", SPAWN, str(pids)], tmp_path, timeout=120))
@@ -482,12 +482,12 @@ async def test_si30_ac7_unexpected_error_is_audited(office: Office, tmp_path: Pa
 
 
 def test_ac8_no_ai_tool_can_merge() -> None:
-    import mimions.tools as tools_pkg
-    from mimions.tools.registry import ToolDef
+    import minions.tools as tools_pkg
+    from minions.tools.registry import ToolDef
 
     names: list[str] = []
     for info in pkgutil.iter_modules(tools_pkg.__path__):
-        module = importlib.import_module(f"mimions.tools.{info.name}")
+        module = importlib.import_module(f"minions.tools.{info.name}")
         source = Path(module.__file__ or "").read_text(encoding="utf-8")
         assert "merges." not in source and "MergeService" not in source, info.name
         for value in vars(module).values():
@@ -558,7 +558,7 @@ async def test_leftover_scratch_worktree_is_cleaned_up(office: Office, tmp_path:
 
 async def test_knowledge_goes_stale_after_a_button_merge(office: Office, tmp_path: Path) -> None:
     root, repo, ws = await at_pr(office, tmp_path)
-    note = await office.knowledge.note(kind="code_note", title="Số ngày phép", content="leave.py", by="Mimions", anchor={"path": "leave.py"})
+    note = await office.knowledge.note(kind="code_note", title="Số ngày phép", content="leave.py", by="Minions", anchor={"path": "leave.py"})
     commit(ws, {"leave.py": "x = 1\n"}, "leave")
     commit(repo, {"holiday.py": "DAYS = 11\n"}, "main moved on")
     await office.merges.start(root.key, by="user")

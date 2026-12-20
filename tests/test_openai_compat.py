@@ -15,13 +15,13 @@ from typing import Any
 import httpx
 import pytest
 
-from mimions.adapters.openai_compatible import ModelInfo, OpenAICompatible, ProviderConfig
-from mimions.domain.run import TurnResult, TurnStatus, Usage
-from mimions.runtimes.base import GateDecision, GateResult, TurnSpec
-from mimions.runtimes.openai_compat import MCP_SKIPPED, STOPPED_CALL, OpenAICompatRuntime
-from mimions.runtimes.session_store import DbSessionStore
-from mimions.services.providers import Provider, cost
-from mimions.tools.registry import BoundTool, ToolDef, schema
+from minions.adapters.openai_compatible import ModelInfo, OpenAICompatible, ProviderConfig
+from minions.domain.run import TurnResult, TurnStatus, Usage
+from minions.runtimes.base import GateDecision, GateResult, TurnSpec
+from minions.runtimes.openai_compat import MCP_SKIPPED, STOPPED_CALL, OpenAICompatRuntime
+from minions.runtimes.session_store import DbSessionStore
+from minions.services.providers import Provider, cost
+from minions.tools.registry import BoundTool, ToolDef, schema
 
 CLOUD = "https://openrouter.example/api/v1"
 LOCAL = "http://localhost:11434/v1"

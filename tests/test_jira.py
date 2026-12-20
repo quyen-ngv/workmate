@@ -7,10 +7,10 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.work import InteractionKind
-from mimions.ports.docs import Issue
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.work import InteractionKind
+from minions.ports.docs import Issue
 
 from .fake_adapters import FakeTracker, connect, install, uninstall
 from .fakes import FakeRuntime
@@ -31,8 +31,8 @@ async def office(tmp_path) -> AsyncIterator[Office]:
 
 async def approve_requirements(office: Office, ticket_id: int, by: str) -> None:
     ticket = await office.tickets.get(ticket_id)
-    await office.tickets.put_document(ticket.id, "requirements", "AC-1: Given x When y Then z", author="Mimions", base_revision=None)
-    await office.tickets.put_document(ticket.id, "dossier", "# Dossier", author="Mimions", base_revision=None)
+    await office.tickets.put_document(ticket.id, "requirements", "AC-1: Given x When y Then z", author="Minions", base_revision=None)
+    await office.tickets.put_document(ticket.id, "dossier", "# Dossier", author="Minions", base_revision=None)
     stage = await office.stages.stage_def(ticket)
     gate = await office.stages._open_gate(ticket, stage, "requirement", "xong", [], run_id=None)
     await office.answer(gate.id, {"approved": True}, by=by)
@@ -139,7 +139,7 @@ async def test_jira_cloud_asks_for_the_reporter_and_fills_it() -> None:
 
     import httpx
 
-    from mimions.adapters.atlassian.jira_cloud import JiraCloud, JiraCloudConfig
+    from minions.adapters.atlassian.jira_cloud import JiraCloud, JiraCloudConfig
 
     asked: list[list[str]] = []
 

@@ -11,12 +11,12 @@ from typing import Any
 import pytest
 from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.run import TurnResult, TurnStatus
-from mimions.runtimes import claude_sdk
-from mimions.runtimes.base import GateDecision, GateResult, TurnSpec
-from mimions.runtimes.claude_sdk import ClaudeSdkRuntime
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.run import TurnResult, TurnStatus
+from minions.runtimes import claude_sdk
+from minions.runtimes.base import GateDecision, GateResult, TurnSpec
+from minions.runtimes.claude_sdk import ClaudeSdkRuntime
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import seed_db

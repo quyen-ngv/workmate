@@ -9,13 +9,13 @@ from pathlib import Path
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.errors import OfficeError
-from mimions.domain.run import TurnResult, TurnStatus, Usage
-from mimions.domain.work import ProjectAccess, TicketStatus
-from mimions.runtimes.base import GateDecision
-from mimions.services.crosscheck import CROSSCHECKER, MAX_DOC, MAX_ROUNDS, REVIEWER, CrossCheckService, _ReadOnlyGate, blocks, parse_answer
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.errors import OfficeError
+from minions.domain.run import TurnResult, TurnStatus, Usage
+from minions.domain.work import ProjectAccess, TicketStatus
+from minions.runtimes.base import GateDecision
+from minions.services.crosscheck import CROSSCHECKER, MAX_DOC, MAX_ROUNDS, REVIEWER, CrossCheckService, _ReadOnlyGate, blocks, parse_answer
 
 from .fakes import FakeRuntime, TurnCtx, study
 from .seed import build_repo, person, seed_db
@@ -225,7 +225,7 @@ async def test_an_acceptance_survives_a_new_round_and_other_wording(office: Offi
     ]
     await office.stages.retry(child.id, by="user") if (await office.stages.status(current))["status"] == "failed" else None
     office.scheduler.kick()
-    await office.wakes.enqueue(current.assignee_actor_id, __import__("mimions.domain.run", fromlist=["WakeSource"]).WakeSource.MANUAL, ticket_id=child.id, payload={})
+    await office.wakes.enqueue(current.assignee_actor_id, __import__("minions.domain.run", fromlist=["WakeSource"]).WakeSource.MANUAL, ticket_id=child.id, payload={})
     await office.scheduler.wait_idle(timeout=30)
     assert "Checks passed" in outcomes[-1], outcomes[-1]
     (again,) = await office.crosscheck.findings(await office.tickets.get(child.id))

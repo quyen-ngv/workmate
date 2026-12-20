@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from mimions.doccore import (
+from minions.doccore import (
     Approved,
     Baseline,
     Evidence,
@@ -25,8 +25,8 @@ from mimions.doccore import (
     parse_sources,
     run_rules,
 )
-from mimions.doccore.model import RULE_TYPES
-from mimions.doccore.pack import DEFAULT_DIR
+from minions.doccore.model import RULE_TYPES
+from minions.doccore.pack import DEFAULT_DIR
 
 PACK = load_default()
 
@@ -482,7 +482,7 @@ def test_shipped_template_passes_the_template_rule(doctype):
 
 
 def test_doccore_imports_only_stdlib_pydantic_yaml():
-    package = Path(sys.modules["mimions.doccore"].__file__).parent
+    package = Path(sys.modules["minions.doccore"].__file__).parent
     allowed = set(sys.stdlib_module_names) | {"pydantic", "yaml"}
     bad = []
     files = sorted(package.rglob("*.py"))

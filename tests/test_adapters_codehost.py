@@ -10,10 +10,10 @@ from typing import Any
 import httpx
 import pytest
 
-from mimions.adapters.bitbucket_cloud import BitbucketCloud, BitbucketCloudConfig
-from mimions.adapters.github import GitHub, GitHubConfig
-from mimions.ports.code import ChangedFile, CloneAuth, RepoRef, TreeEntry
-from mimions.ports.connection import Capability, ConnectorError
+from minions.adapters.bitbucket_cloud import BitbucketCloud, BitbucketCloudConfig
+from minions.adapters.github import GitHub, GitHubConfig
+from minions.ports.code import ChangedFile, CloneAuth, RepoRef, TreeEntry
+from minions.ports.connection import Capability, ConnectorError
 
 
 class Fake:

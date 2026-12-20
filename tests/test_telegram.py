@@ -6,13 +6,13 @@ from typing import Any
 
 import pytest
 
-from mimions.app import Office
-from mimions.channels import tg_format as fmt
-from mimions.channels.telegram import TelegramBridge, TelegramError
-from mimions.channels.tg_menu import Wizard
-from mimions.channels.tg_progress import Progress
-from mimions.config import Settings
-from mimions.domain.work import InteractionKind
+from minions.app import Office
+from minions.channels import tg_format as fmt
+from minions.channels.telegram import TelegramBridge, TelegramError
+from minions.channels.tg_menu import Wizard
+from minions.channels.tg_progress import Progress
+from minions.config import Settings
+from minions.domain.work import InteractionKind
 
 from .fakes import FakeRuntime
 from .seed import install_positions, seed_db
@@ -442,7 +442,7 @@ def test_split_keeps_pieces_under_the_limit():
 async def test_bot_api_retries_rate_limits_and_never_leaks_the_token(monkeypatch):
     import httpx
 
-    from mimions.channels.telegram import BotApi, TelegramError
+    from minions.channels.telegram import BotApi, TelegramError
 
     token = "123456789:" + "A" * 35
     seen: list[str] = []
@@ -469,9 +469,9 @@ async def _no_sleep(_seconds: float) -> None:
 
 
 def test_token_comes_from_env_secrets_file_or_dotenv(tmp_path, monkeypatch):
-    from mimions.channels.telegram import load_token
+    from minions.channels.telegram import load_token
 
-    for key in ("MIMIONS_TELEGRAM_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM"):
+    for key in ("MINIONS_TELEGRAM_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.chdir(tmp_path)
     settings = Settings(data_dir=tmp_path / "home")

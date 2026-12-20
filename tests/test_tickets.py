@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from mimions.domain.errors import Conflict, InvalidTransition
-from mimions.domain.work import TicketStatus as S
+from minions.domain.errors import Conflict, InvalidTransition
+from minions.domain.work import TicketStatus as S
 
 
 @pytest.fixture

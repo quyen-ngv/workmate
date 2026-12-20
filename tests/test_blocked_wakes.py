@@ -10,10 +10,10 @@ from typing import Any
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.run import WakeSource
-from mimions.domain.work import Ticket, TicketStatus
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.run import WakeSource
+from minions.domain.work import Ticket, TicketStatus
 
 from .fakes import FakeRuntime
 from .seed import install_positions, seed_db

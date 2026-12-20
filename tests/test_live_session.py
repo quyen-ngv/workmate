@@ -9,11 +9,11 @@ from typing import Any
 import pytest
 from claude_agent_sdk import AssistantMessage, ResultMessage, StreamEvent, SystemMessage, TextBlock
 
-from mimions.domain.run import TurnStatus
-from mimions.runtimes import claude_sdk
-from mimions.runtimes.base import GateDecision, GateResult, TurnSpec
-from mimions.runtimes.claude_sdk import ClaudeSdkRuntime, _sdk_tool, _TurnCtx
-from mimions.tools.registry import ToolError
+from minions.domain.run import TurnStatus
+from minions.runtimes import claude_sdk
+from minions.runtimes.base import GateDecision, GateResult, TurnSpec
+from minions.runtimes.claude_sdk import ClaudeSdkRuntime, _sdk_tool, _TurnCtx
+from minions.tools.registry import ToolError
 
 
 class Gate:

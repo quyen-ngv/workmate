@@ -1,8 +1,8 @@
-// AO-26: the CI chip of a ticket at stage pr (src/mimions/web/static/team/ci.js). Run: node --test tests/js
+// AO-26: the CI chip of a ticket at stage pr (src/minions/web/static/team/ci.js). Run: node --test tests/js
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ciLink, ciView } from "../../src/mimions/web/static/team/ci.js";
+import { ciLink, ciView } from "../../src/minions/web/static/team/ci.js";
 
 test("AC-11 red CI shows 'CI đỏ', the red checks and the rounds used", () => {
   const view = ciView({ status: "red", failed: ["pytest", "mypy"], rounds: 1, limit: 2, waiting: false, people: false });

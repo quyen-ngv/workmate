@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from mimions.domain.queue import order_board, positions
+from minions.domain.queue import order_board, positions
 
 # H ← A ← B ← C: A waits for H, B for A, C for B (edges are (waiting ticket, ticket in front))
 CHAIN = [(2, 1), (3, 2), (4, 3)]

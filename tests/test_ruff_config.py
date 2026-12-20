@@ -25,7 +25,7 @@ DUMMY_LOOP_VARIABLE = '''def names(pairs: list[tuple[str, int]]) -> list[str]:
 def _ruff(source: str) -> subprocess.CompletedProcess[str]:
     # A name under src/ so the run uses the repo's rules without the tests/* ignores.
     return subprocess.run(
-        [sys.executable, "-m", "ruff", "check", "--no-cache", "--output-format", "concise", "--stdin-filename", "src/mimions/sample.py", "-"],
+        [sys.executable, "-m", "ruff", "check", "--no-cache", "--output-format", "concise", "--stdin-filename", "src/minions/sample.py", "-"],
         input=source, capture_output=True, text=True, encoding="utf-8", cwd=ROOT, check=False,
     )
 

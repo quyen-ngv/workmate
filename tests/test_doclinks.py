@@ -5,9 +5,9 @@ from __future__ import annotations
 
 import pytest
 
-from mimions.app import Office
-from mimions.doccore import LINK_VALID, PackError, build_pack, load_default, parse, run_rules
-from mimions.services.docs import DEP_READY
+from minions.app import Office
+from minions.doccore import LINK_VALID, PackError, build_pack, load_default, parse, run_rules
+from minions.services.docs import DEP_READY
 
 from .test_docflow import LOG, breakdown, design, designed, office, put, runtime, setup, spec  # noqa: F401  (fixtures)
 

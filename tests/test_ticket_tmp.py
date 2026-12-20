@@ -9,13 +9,13 @@ from pathlib import Path
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.org import Position, PositionPolicy, WorkspaceKind
-from mimions.engine.workspace import Workspace, ticket_tmp
-from mimions.security import shell
-from mimions.security.policy import Decision, PolicyEngine, ToolCallContext
-from mimions.security.shell import TICKET_TMP
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.org import Position, PositionPolicy, WorkspaceKind
+from minions.engine.workspace import Workspace, ticket_tmp
+from minions.security import shell
+from minions.security.policy import Decision, PolicyEngine, ToolCallContext
+from minions.security.shell import TICKET_TMP
 
 from .fakes import FakeRuntime
 from .seed import copy_repo, install_positions, seed_db
@@ -213,7 +213,7 @@ def test_the_offices_own_virtualenv_is_kept_out_of_the_ai_commands(tmp_path) -> 
     would import the office's installed packages instead of the worktree's code."""
     import os
 
-    from mimions.engine.workspace import without_office_venv
+    from minions.engine.workspace import without_office_venv
 
     venv, base = tmp_path / ".venv", tmp_path / "python"
     bin_dir = venv / ("Scripts" if os.name == "nt" else "bin")

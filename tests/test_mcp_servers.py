@@ -12,16 +12,16 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.org import Position, PositionPolicy
-from mimions.domain.run import TurnResult, TurnStatus
-from mimions.domain.team import McpServer, TeamSettings, check_mcp_name, validation_text
-from mimions.runtimes.base import GateDecision
-from mimions.runtimes.kiro_acp import _mcp_tool_name, acp_mcp_entry
-from mimions.security.policy import Decision, PolicyEngine, ToolCallContext
-from mimions.services.mcp_servers import McpServerError
-from mimions.web.server import create_app
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.org import Position, PositionPolicy
+from minions.domain.run import TurnResult, TurnStatus
+from minions.domain.team import McpServer, TeamSettings, check_mcp_name, validation_text
+from minions.runtimes.base import GateDecision
+from minions.runtimes.kiro_acp import _mcp_tool_name, acp_mcp_entry
+from minions.security.policy import Decision, PolicyEngine, ToolCallContext
+from minions.services.mcp_servers import McpServerError
+from minions.web.server import create_app
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import seed_db

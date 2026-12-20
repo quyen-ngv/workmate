@@ -1,9 +1,9 @@
-// AO-41: the restart the office waits for, as the page shows it (src/mimions/web/static/team/live.js restartView).
+// AO-41: the restart the office waits for, as the page shows it (src/minions/web/static/team/live.js restartView).
 // Run: node --test tests/js
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { restartView } from "../../src/mimions/web/static/team/live.js";
+import { restartView } from "../../src/minions/web/static/team/live.js";
 
 const labels = (view) => view.line.buttons.map((b) => b.label);
 
@@ -41,7 +41,7 @@ test("AC-6 each button names the action it sends", () => {
 });
 
 test("AC-10 not supervised: the Settings button is off with the hint", () => {
-  assert.deepEqual(restartView({ supervised: false, pending: false, wait_min: 10 }).button, { disabled: true, hint: "chạy office bằng mimions supervise để dùng" });
+  assert.deepEqual(restartView({ supervised: false, pending: false, wait_min: 10 }).button, { disabled: true, hint: "chạy office bằng minions supervise để dùng" });
 });
 
 test("AC-10 supervised and not waiting: the Settings button works, no hint", () => {

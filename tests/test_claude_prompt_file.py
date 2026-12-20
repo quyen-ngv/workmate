@@ -2,9 +2,9 @@
 
 from pathlib import Path
 
-from mimions.runtimes.base import TurnSpec
-from mimions.runtimes.claude_sdk import PROMPT_ARG_LIMIT, ClaudeSdkRuntime, _prompt_file
-from mimions.services.review import _ReadOnlyGate
+from minions.runtimes.base import TurnSpec
+from minions.runtimes.claude_sdk import PROMPT_ARG_LIMIT, ClaudeSdkRuntime, _prompt_file
+from minions.services.review import _ReadOnlyGate
 
 
 def _spec(system_prompt: str, *, coding_preset: bool) -> TurnSpec:
@@ -36,10 +36,10 @@ def test_long_prompt_goes_through_a_file() -> None:
 
 
 def test_ao77_ac5_short_preset_prompt_excludes_dynamic_sections() -> None:
-    options = ClaudeSdkRuntime()._options(_spec("Bạn là Mimions", coding_preset=True), _ReadOnlyGate(Path.cwd()))
+    options = ClaudeSdkRuntime()._options(_spec("Bạn là Minions", coding_preset=True), _ReadOnlyGate(Path.cwd()))
 
     assert options.system_prompt["exclude_dynamic_sections"] is True  # TC-8
-    assert options.system_prompt["append"] == "Bạn là Mimions"
+    assert options.system_prompt["append"] == "Bạn là Minions"
 
 
 def test_ao77_ac5_prompt_of_8001_chars_through_a_file_still_excludes_dynamic_sections() -> None:

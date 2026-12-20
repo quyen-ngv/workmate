@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { globList, ruleFiles, withFiles, withPaths } from "../../src/mimions/web/static/team/rules.js";
+import { globList, ruleFiles, withFiles, withPaths } from "../../src/minions/web/static/team/rules.js";
 
 test("AC-11 the glob box gives one glob per comma", () => {
   assert.deepEqual(globList(" src/web/**, db/** ,"), ["src/web/**", "db/**"]);

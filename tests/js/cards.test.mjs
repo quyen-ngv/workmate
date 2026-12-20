@@ -1,9 +1,9 @@
 // AO-38: which cards a pane shows and in what order, the line of an answered card, the order of the VIỆC list while
-// the mouse is on it (src/mimions/web/static/team/cards.js). Run: node --test tests/js
+// the mouse is on it (src/minions/web/static/team/cards.js). Run: node --test tests/js
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { answeredText, cardList, sideOrder } from "../../src/mimions/web/static/team/cards.js";
+import { answeredText, cardList, sideOrder } from "../../src/minions/web/static/team/cards.js";
 
 const question = (id) => ({ id, kind: "question", payload: { question: `Câu hỏi ${id}` } });
 const row = (ticket, status = "idle") => ({ ticket, status, title: `Việc ${ticket}` });

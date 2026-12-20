@@ -9,11 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.stage import default_templates
-from mimions.services import checks as checks_mod
-from mimions.services.checks import CheckContext, CheckResult, no_red_reason
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.stage import default_templates
+from minions.services import checks as checks_mod
+from minions.services.checks import CheckContext, CheckResult, no_red_reason
 
 from .seed import seed_db
 from .test_quality import build_ticket, git, repo_project
@@ -56,7 +56,7 @@ async def setup(office: Office, tmp_path: Path, *, code: str | None, test: str |
         (repo / "tests/check.py").write_text(test, encoding="utf-8")
     commit_all(repo)
     ticket_id = await build_ticket(office, project)
-    await office.tickets.put_document(ticket_id, "handoff", handoff, author="Mimions", base_revision=1)
+    await office.tickets.put_document(ticket_id, "handoff", handoff, author="Minions", base_revision=1)
     return ticket_id, repo
 
 
@@ -304,7 +304,7 @@ def test_ac12_build_stage_lists_the_check_after_repo_test_and_quick_does_not() -
     assert ids.index("repo:test") < ids.index("coverage_changed_lines") < ids.index("tests_catch_change") < ids.index("review_clean")
     quick = templates["quick"]
     assert all("tests_catch_change" not in s.checks for s in quick.stages)
-    from mimions.engine import prompt_pack
+    from minions.engine import prompt_pack
 
     assert "không cần test đỏ" in Path(prompt_pack.__file__).read_text(encoding="utf-8")
 

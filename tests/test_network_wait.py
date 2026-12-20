@@ -12,10 +12,10 @@ from typing import Any
 import httpx
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.run import TurnResult, TurnStatus, Usage, WakeRequest, WakeSource
-from mimions.domain.work import Ticket, TicketStatus
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.run import TurnResult, TurnStatus, Usage, WakeRequest, WakeSource
+from minions.domain.work import Ticket, TicketStatus
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import seed_db
@@ -160,7 +160,7 @@ async def test_ac2_waiting_ticket_status_says_retry_time(office: Office) -> None
 
 
 def test_ac2_team_pane_shows_retry_label_with_grey_dot() -> None:
-    static = Path(__file__).resolve().parents[1] / "src" / "mimions" / "web" / "static" / "team"
+    static = Path(__file__).resolve().parents[1] / "src" / "minions" / "web" / "static" / "team"
     js = (static / "team.js").read_text(encoding="utf-8")
     css = (static / "team.css").read_text(encoding="utf-8")
 
@@ -387,7 +387,7 @@ async def test_ac9_status_after_retry_is_not_waiting_network(office: Office) -> 
     ],
 )
 def test_ac4_api_url_of_runtime(runtime_name: str, env: dict[str, Any], expected: str) -> None:
-    from mimions.engine import failures
+    from minions.engine import failures
 
     settings = Settings(data_dir="x")
 
@@ -395,7 +395,7 @@ def test_ac4_api_url_of_runtime(runtime_name: str, env: dict[str, Any], expected
 
 
 def test_ac4_api_url_missing_from_settings_falls_back_to_default() -> None:
-    from mimions.engine import failures
+    from minions.engine import failures
 
     only_kiro = {"Kiro": "https://q.eu-central-1.amazonaws.com"}
 

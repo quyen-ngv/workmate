@@ -10,12 +10,12 @@ from pathlib import Path
 import httpx
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.run import TurnResult, TurnStatus, Usage
-from mimions.engine.activity import ActivityTracker
-from mimions.services.models import clean_choice, pick_effort, pick_model, with_choice
-from mimions.web.server import create_app
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.run import TurnResult, TurnStatus, Usage
+from minions.engine.activity import ActivityTracker
+from minions.services.models import clean_choice, pick_effort, pick_model, with_choice
+from minions.web.server import create_app
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import install_positions, seed_db
@@ -23,7 +23,7 @@ from .seed import install_positions, seed_db
 OFFICE_MODEL = "claude-sonnet-5-5"  # Settings › AI
 OFFICE_EFFORT = "medium"
 TOKEN = "t" * 40
-HEADERS = {"X-Requested-With": "mimions"}
+HEADERS = {"X-Requested-With": "minions"}
 CODE_STAGES = ["understand", "plan", "build", "pr", "close"]
 
 

@@ -14,7 +14,7 @@ import threading
 from pathlib import Path
 from types import SimpleNamespace
 
-from mimions.store import Database
+from minions.store import Database
 
 IDENT = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
 
@@ -107,9 +107,9 @@ def copy_repo(dest: Path, files: dict[str, str] | None = None, message: str = "i
 
 async def install_positions(office) -> None:
     """The positions the multi-actor engine tests hire into (tests/positions/*.yaml; the product ships only the engineer)."""
-    from mimions.app import position_template
-    from mimions.domain.ids import new_id
-    from mimions.domain.org import Position
+    from minions.app import position_template
+    from minions.domain.ids import new_id
+    from minions.domain.org import Position
 
     for item in sorted((Path(__file__).parent / "positions").glob("*.yaml")):
         data = position_template(item.read_text(encoding="utf-8"))

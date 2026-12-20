@@ -1,4 +1,4 @@
-"""AO-86: closing the office has a limit (a hard exit with the code asked for), and `mimions supervise` kills an office
+"""AO-86: closing the office has a limit (a hard exit with the code asked for), and `minions supervise` kills an office
 that asked to exit and is still alive RESTART_WAIT_S later (20/12 10:09: dead for 10 minutes)."""
 
 from __future__ import annotations
@@ -16,10 +16,10 @@ from pathlib import Path
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.services.selfimprove import EXIT_REQUESTED, RESTART_EXIT
-from mimions.supervise import Supervisor
+from minions.app import Office
+from minions.config import Settings
+from minions.services.selfimprove import EXIT_REQUESTED, RESTART_EXIT
+from minions.supervise import Supervisor
 
 from .fakes import FakeRuntime
 from .seed import seed_db

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from mimions.domain.work import ProjectAccess
+from minions.domain.work import ProjectAccess
 
 from .test_web import HEADERS, login
 from .test_web_team import office_client  # noqa: F401  (fixture re-export)
@@ -137,7 +137,7 @@ def test_a_ticket_worktree_is_editable_and_an_edit_is_noted_for_the_ai_without_w
     wakes_before, _ = c.portal.call(counts)
     sha = c.get("/api/workspace/file", params={"ref": ref, "path": "a.py"}).json()["sha"]
     for text in ("x = 2\n", "x = 3\n"):
-        r = c.put("/api/workspace/file", json={"ref": ref, "path": "a.py", "text": text, "base_sha": sha}, headers={**HEADERS, "X-Mimions-Name": "Lan"})
+        r = c.put("/api/workspace/file", json={"ref": ref, "path": "a.py", "text": text, "base_sha": sha}, headers={**HEADERS, "X-Minions-Name": "Lan"})
         assert r.status_code == 200
         sha = r.json()["sha"]
     wakes_after, edits = c.portal.call(counts)
@@ -149,7 +149,7 @@ def test_a_ticket_worktree_is_editable_and_an_edit_is_noted_for_the_ai_without_w
 async def test_an_ai_edit_inside_the_workspace_is_announced_to_open_ides(tmp_path: Path) -> None:
     from types import SimpleNamespace
 
-    from mimions.engine.executor import _edit_notifier
+    from minions.engine.executor import _edit_notifier
 
     published: list[tuple[str, dict]] = []
     office = SimpleNamespace(bus=SimpleNamespace(publish=lambda name, **data: published.append((name, data))))

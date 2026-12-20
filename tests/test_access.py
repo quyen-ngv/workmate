@@ -7,14 +7,14 @@ from collections.abc import AsyncIterator
 import httpx
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.core.http import ssl_context
-from mimions.domain.errors import PolicyDenied
-from mimions.domain.run import TurnResult, TurnStatus
-from mimions.domain.work import InteractionKind
-from mimions.runtimes.base import GateDecision
-from mimions.services.access import save_secret
+from minions.app import Office
+from minions.config import Settings
+from minions.core.http import ssl_context
+from minions.domain.errors import PolicyDenied
+from minions.domain.run import TurnResult, TurnStatus
+from minions.domain.work import InteractionKind
+from minions.runtimes.base import GateDecision
+from minions.services.access import save_secret
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import person, seed_db
@@ -119,7 +119,7 @@ async def test_access_asked_in_the_plan_is_approved_with_the_plan(office: Office
     await office.access.add_resource("orders-api", "http", team_id=t.id, config={"base_url": "https://orders.dev.acme.vn"})
     ticket = await office.tickets.create("Kế hoạch", description="x")
     await office.db.execute("UPDATE tickets SET team_id = ?, stage = 'plan', stage_template = 'code', owner_user_id = ? WHERE id = ?", (t.id, lan.id, ticket.id))
-    await office.tickets.put_document(ticket.id, "requirements", "AC-1: Given a When b Then c", author="Mimions", base_revision=None)
+    await office.tickets.put_document(ticket.id, "requirements", "AC-1: Given a When b Then c", author="Minions", base_revision=None)
     plan = "## Phương án A\nx\n## Phương án B\ny\nAC-1 → test_ac1\n| TC-1 | AC-1 | hợp lệ | a |\n| TC-2 | AC-1 | lỗi | b |\n## Truy cập\norders-api read"
 
     async def planning(ctx: TurnCtx) -> TurnResult:
@@ -144,7 +144,7 @@ async def test_the_ai_of_an_older_name_is_renamed_with_its_chat_not_hired_again(
     office.settings.ai_name = "Copilot"
     old = await office.ensure_ai()
     chat = await office.chat.dm(old.id)
-    office.settings.ai_name = "Mimions"
+    office.settings.ai_name = "Minions"
     ai = await office.ensure_ai()
-    assert ai.id == old.id and ai.name == "Mimions" and [a.name for a in await office.org.list_actors()] == ["Mimions"]
-    assert (await office.chat.get(chat.id)).title == "Mimions" and await office.org.find_actor("Copilot") is None
+    assert ai.id == old.id and ai.name == "Minions" and [a.name for a in await office.org.list_actors()] == ["Minions"]
+    assert (await office.chat.get(chat.id)).title == "Minions" and await office.org.find_actor("Copilot") is None

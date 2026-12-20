@@ -5,7 +5,7 @@ https://ar5iv.labs.arxiv.org/html/1611.08847 ; GitHub spec-kit `analyze`/`specif
 EARS https://alistairmavin.com/ears/).
 
 ## Đã làm (lát 1)
-- `VAGUE_TERMS` và `vague_terms()` trong `src/mimions/services/checks.py`; `check_ac_testable` trượt khi AC (kể cả `[review]`
+- `VAGUE_TERMS` và `vague_terms()` trong `src/minions/services/checks.py`; `check_ac_testable` trượt khi AC (kể cả `[review]`
   và dòng "Cách kiểm:") có từ mơ hồ, nêu AC và từ; `data["vague"]`.
 - Dặn trong `STAGE_INSTRUCTIONS["understand"]`.
 

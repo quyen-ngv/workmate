@@ -13,14 +13,14 @@ from typing import Any
 
 import pytest
 
-import mimions.services.codeintel as codeintel_mod
-from mimions.codeintel.index import index_repo, state_of
-from mimions.codeintel.query import CodeQuery
-from mimions.codeintel.store import IndexStore
-from mimions.codeintel.sync import SyncError, local_source
-from mimions.ports.intel import IndexState
-from mimions.services.codeintel import CodeIntelService, Repo
-from mimions.tools import code_tools
+import minions.services.codeintel as codeintel_mod
+from minions.codeintel.index import index_repo, state_of
+from minions.codeintel.query import CodeQuery
+from minions.codeintel.store import IndexStore
+from minions.codeintel.sync import SyncError, local_source
+from minions.ports.intel import IndexState
+from minions.services.codeintel import CodeIntelService, Repo
+from minions.tools import code_tools
 
 from .seed import IDENT, build_repo, git
 from .test_codeintel_partial import generated
@@ -80,7 +80,7 @@ async def test_a_ready_index_is_read_while_another_pass_holds_the_lock() -> None
         return repo.slug
 
     service.index = index  # type: ignore[method-assign]
-    import mimions.services.codeintel as mod
+    import minions.services.codeintel as mod
 
     real_state = mod.state_of
     mod.state_of = lambda _store, slug: IndexState(repo=f"state:{slug}")  # type: ignore[assignment]

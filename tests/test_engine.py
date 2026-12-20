@@ -7,14 +7,14 @@ from datetime import timedelta
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.core.schedule import local_now
-from mimions.domain.ids import new_id
-from mimions.domain.run import RateLimit, Run, RunKind, RunStatus, TurnResult, TurnStatus, WakeSource
-from mimions.domain.work import TicketStatus as S
-from mimions.engine.reaper import reap_orphans
-from mimions.runtimes.base import GateDecision
+from minions.app import Office
+from minions.config import Settings
+from minions.core.schedule import local_now
+from minions.domain.ids import new_id
+from minions.domain.run import RateLimit, Run, RunKind, RunStatus, TurnResult, TurnStatus, WakeSource
+from minions.domain.work import TicketStatus as S
+from minions.engine.reaper import reap_orphans
+from minions.runtimes.base import GateDecision
 
 from .fakes import FakeRuntime, TurnCtx, deferred
 from .seed import install_positions, seed_db

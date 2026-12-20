@@ -12,11 +12,11 @@ from datetime import timedelta
 import httpx
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.run import TurnResult, TurnStatus, Usage
-from mimions.security.redact import MASK, RedactFilter, Redactor
-from mimions.services.preflight import Preflight
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.run import TurnResult, TurnStatus, Usage
+from minions.security.redact import MASK, RedactFilter, Redactor
+from minions.services.preflight import Preflight
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import seed_db

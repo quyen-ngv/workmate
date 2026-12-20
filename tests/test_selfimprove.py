@@ -14,15 +14,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.ids import utcnow
-from mimions.domain.work import InteractionKind, ProjectAccess, Ticket, TicketStatus, branch_name
-from mimions.services import selfimprove
-from mimions.services.selfimprove import MARKER, RESTART_EXIT, RESULT, SUPERVISED_ENV
-from mimions.supervise import Supervisor
-from mimions.tools.registry import ToolCtx
-from mimions.tools.self_tools import run_events, self_improve_skip
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.ids import utcnow
+from minions.domain.work import InteractionKind, ProjectAccess, Ticket, TicketStatus, branch_name
+from minions.services import selfimprove
+from minions.services.selfimprove import MARKER, RESTART_EXIT, RESULT, SUPERVISED_ENV
+from minions.supervise import Supervisor
+from minions.tools.registry import ToolCtx
+from minions.tools.self_tools import run_events, self_improve_skip
 
 from .fakes import FakeRuntime
 from .seed import build_repo, git, seed_db
@@ -35,7 +35,7 @@ async def office(tmp_path, monkeypatch) -> AsyncIterator[Office]:
     o = Office(Settings(data_dir=tmp_path / "home", self_improve={"enabled": True}), runtime=FakeRuntime(scripts=[]))
     seed_db(o.settings.db_path)
     await o.open()
-    project = await o.projects.create("mimions", path=str(repo), access=ProjectAccess.WORKTREE)
+    project = await o.projects.create("minions", path=str(repo), access=ProjectAccess.WORKTREE)
     await o.projects.configure(project.id, profile={"test": "python -c pass"})
     yield o
     await o.close()
@@ -466,8 +466,8 @@ async def comments_of(office: Office, ticket_id: int) -> list[str]:
     return [row["body"] for row in await office.db.fetchall("SELECT body FROM comments WHERE ticket_id = ? ORDER BY id", (ticket_id,))]
 
 
-async def test_ac1_a_persons_merge_to_src_mimions_holds_the_queue_while_runs_are_in_progress(office: Office, monkeypatch) -> None:
-    await merge_persons_ticket(office, {"src/mimions/services/selfimprove.py": "MIN_SIGNALS = 3\n"})
+async def test_ac1_a_persons_merge_to_src_minions_holds_the_queue_while_runs_are_in_progress(office: Office, monkeypatch) -> None:
+    await merge_persons_ticket(office, {"src/minions/services/selfimprove.py": "MIN_SIGNALS = 3\n"})
     monkeypatch.setenv(SUPERVISED_ENV, "1")
     monkeypatch.setattr(type(office.scheduler), "running", property(lambda s: {"run_x": "busy"}))
 
@@ -477,8 +477,8 @@ async def test_ac1_a_persons_merge_to_src_mimions_holds_the_queue_while_runs_are
     assert not office.exit_requested.is_set()
 
 
-async def test_ac1_a_persons_merge_to_src_mimions_restarts_the_office_once_runs_are_over(office: Office, monkeypatch) -> None:
-    ticket, sha = await merge_persons_ticket(office, {"src/mimions/services/selfimprove.py": "MIN_SIGNALS = 3\n"})
+async def test_ac1_a_persons_merge_to_src_minions_restarts_the_office_once_runs_are_over(office: Office, monkeypatch) -> None:
+    ticket, sha = await merge_persons_ticket(office, {"src/minions/services/selfimprove.py": "MIN_SIGNALS = 3\n"})
     office.settings.self_improve.enabled = False
     monkeypatch.setenv(SUPERVISED_ENV, "1")
     monkeypatch.setattr(type(office.scheduler), "running", property(lambda s: {}))
@@ -494,7 +494,7 @@ async def test_ac1_a_persons_merge_to_src_mimions_restarts_the_office_once_runs_
 async def test_ac1_a_persons_merge_then_a_self_improvement_merge_restart_once_from_before_both(office: Office, monkeypatch) -> None:
     repo = Path((await office.self_improve.project()).path)
     before_both = git(repo, "rev-parse", "HEAD")
-    persons, _sha = await merge_persons_ticket(office, {"src/mimions/services/merges.py": "TIMEOUT = 60\n"})
+    persons, _sha = await merge_persons_ticket(office, {"src/minions/services/merges.py": "TIMEOUT = 60\n"})
     await add_run(office, error="boom")
     own = await office.self_improve.review("thử")
     (repo / "app.py").write_text("print('v2')\n", encoding="utf-8")
@@ -511,7 +511,7 @@ async def test_ac1_a_persons_merge_then_a_self_improvement_merge_restart_once_fr
 
 
 async def test_ac1_a_persons_merge_without_the_supervisor_asks_once_for_a_restart_by_hand(office: Office, monkeypatch) -> None:
-    ticket, _sha = await merge_persons_ticket(office, {"src/mimions/app.py": "VERSION = 2\n"})
+    ticket, _sha = await merge_persons_ticket(office, {"src/minions/app.py": "VERSION = 2\n"})
     monkeypatch.delenv(SUPERVISED_ENV, raising=False)
 
     await office.self_improve.tick()
@@ -520,12 +520,12 @@ async def test_ac1_a_persons_merge_without_the_supervisor_asks_once_for_a_restar
     assert not office.exit_requested.is_set()
     assert office.scheduler.hold is None
     assert [c for c in await comments_of(office, ticket.id) if "khởi động lại office" in c] == [
-        "Đã merge. Office không chạy dưới `mimions supervise` nên không tự restart: khởi động lại office để chạy bản mới."
+        "Đã merge. Office không chạy dưới `minions supervise` nên không tự restart: khởi động lại office để chạy bản mới."
     ]
 
 
 @pytest.mark.parametrize("files", [{"tests/test_selfimprove.py": "def test_x():\n    pass\n"}, {"docs/restart.md": "# Restart\n"}])
-async def test_ac2_a_merge_outside_src_mimions_does_not_restart(office: Office, monkeypatch, files: dict[str, str]) -> None:
+async def test_ac2_a_merge_outside_src_minions_does_not_restart(office: Office, monkeypatch, files: dict[str, str]) -> None:
     await merge_persons_ticket(office, files)
     monkeypatch.setenv(SUPERVISED_ENV, "1")
     monkeypatch.setattr(type(office.scheduler), "running", property(lambda s: {}))
@@ -537,10 +537,10 @@ async def test_ac2_a_merge_outside_src_mimions_does_not_restart(office: Office, 
 
 
 async def test_ac2_a_merge_on_another_project_does_not_restart(office: Office, tmp_path, monkeypatch) -> None:
-    repo = build_repo(tmp_path / "leave", {"src/mimions/app.py": "v1\n"})
+    repo = build_repo(tmp_path / "leave", {"src/minions/app.py": "v1\n"})
     other = await office.projects.create("leave", path=str(repo), access=ProjectAccess.WORKTREE)
     ticket = await office.tickets.create("Sửa đơn nghỉ phép", project_id=other.id)
-    (repo / "src/mimions/app.py").write_text("v2\n", encoding="utf-8")
+    (repo / "src/minions/app.py").write_text("v2\n", encoding="utf-8")
     git(repo, "commit", "-qam", "v2")
     monkeypatch.setenv(SUPERVISED_ENV, "1")
     monkeypatch.setattr(type(office.scheduler), "running", property(lambda s: {}))

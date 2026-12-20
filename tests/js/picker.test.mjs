@@ -1,8 +1,8 @@
-// AO-72: the model picker (src/mimions/web/static/team/picker.js). Run: node --test tests/js/*.test.mjs
+// AO-72: the model picker (src/minions/web/static/team/picker.js). Run: node --test tests/js/*.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { catalogList, catalogOptions, filterCatalog, groupTitle, modelCatalog, providerState } from "../../src/mimions/web/static/team/picker.js";
+import { catalogList, catalogOptions, filterCatalog, groupTitle, modelCatalog, providerState } from "../../src/minions/web/static/team/picker.js";
 
 const DEEPSEEK = { input_price: 0.27, output_price: 1.1, context_window: 64000, tools: true, vision: false, reasoning: true };
 

@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { priorityLabel, priorityOptions } from "../../src/mimions/web/static/team/priority.js";
-import { reasonRows, ticketRows } from "../../src/mimions/web/static/team/waits.js";
+import { priorityLabel, priorityOptions } from "../../src/minions/web/static/team/priority.js";
+import { reasonRows, ticketRows } from "../../src/minions/web/static/team/waits.js";
 
 test("AC-4 the reason table lists the 9 reasons in order, in hours to one decimal", () => {
   const rows = reasonRows({ reasons: [{ reason: "capacity", seconds: 7200, count: 3 }, { reason: "overlap", seconds: 5000, count: 1 }] });

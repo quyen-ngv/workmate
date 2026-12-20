@@ -7,12 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from mimions.codeintel import extractors, parse
-from mimions.codeintel.extractors_deploy import documents, pointers
-from mimions.codeintel.index import index_repo
-from mimions.codeintel.store import IndexStore
-from mimions.codeintel.sync import FolderSource
-from mimions.ports.intel import Fact, ParsedFile, RepoFacts
+from minions.codeintel import extractors, parse
+from minions.codeintel.extractors_deploy import documents, pointers
+from minions.codeintel.index import index_repo
+from minions.codeintel.store import IndexStore
+from minions.codeintel.sync import FolderSource
+from minions.ports.intel import Fact, ParsedFile, RepoFacts
 
 CHART_FILES = ["charts/orders/Chart.yaml", "charts/orders/values.yaml", "charts/orders/templates/deployment.yaml"]
 FACTS = RepoFacts(slug="acme/shop", languages=["java", "javascript", "json", "python", "typescript", "yaml"], files=CHART_FILES)

@@ -17,9 +17,9 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.work import InteractionKind, ProjectAccess, TicketStatus
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.work import InteractionKind, ProjectAccess, TicketStatus
 
 REFUND = '''"""Refund rules of the shop."""
 

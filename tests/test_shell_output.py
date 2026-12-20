@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 
-from mimions.runtimes.base import GateDecision, GateResult, TurnSpec
-from mimions.runtimes.claude_sdk import ClaudeSdkRuntime
+from minions.runtimes.base import GateDecision, GateResult, TurnSpec
+from minions.runtimes.claude_sdk import ClaudeSdkRuntime
 
 TRACEBACK = "Traceback (most recent call last):"
 

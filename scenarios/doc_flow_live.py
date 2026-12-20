@@ -15,9 +15,9 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.work import InteractionKind, ProjectAccess
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.work import InteractionKind, ProjectAccess
 
 TITLE = "Cho phép mỗi team chọn giai đoạn nào bắt buộc đọc nguồn"
 DESCRIPTION = (
@@ -41,7 +41,7 @@ async def main(home: Path, repo: Path, model: str, minutes: float) -> int:
     try:
         team = await office.teams.create_team("Office")
         lan = SimpleNamespace(id="Lan", name="Lan")  # a person is a name
-        project = await office.projects.create("mimions", path=str(repo), access=ProjectAccess.READ_ONLY)
+        project = await office.projects.create("minions", path=str(repo), access=ProjectAccess.READ_ONLY)
         await office.projects.configure(project.id, team_id=team.id)
         epic = await office.tickets.create(TITLE, description=DESCRIPTION, project_id=project.id)
         epic = await office.stages.start(epic.id, template="epic", by="user", team_id=team.id, owner_user_id=lan.id)

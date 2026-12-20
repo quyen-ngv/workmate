@@ -10,17 +10,17 @@ from typing import Any
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.ids import new_id
-from mimions.domain.run import Run, RunKind, TurnStatus
-from mimions.domain.work import ProjectAccess
-from mimions.engine.gate import OfficeGate
-from mimions.runtimes.base import GateDecision, GateResult, TurnSpec
-from mimions.runtimes.claude_sdk import ClaudeSdkRuntime
-from mimions.runtimes.kiro_acp import KiroAcpRuntime
-from mimions.services import checks, on_edit
-from mimions.services.checks import ProfileError, check_profile
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.ids import new_id
+from minions.domain.run import Run, RunKind, TurnStatus
+from minions.domain.work import ProjectAccess
+from minions.engine.gate import OfficeGate
+from minions.runtimes.base import GateDecision, GateResult, TurnSpec
+from minions.runtimes.claude_sdk import ClaudeSdkRuntime
+from minions.runtimes.kiro_acp import KiroAcpRuntime
+from minions.services import checks, on_edit
+from minions.services.checks import ProfileError, check_profile
 
 from .fakes import FakeRuntime
 from .seed import seed_db

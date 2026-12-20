@@ -11,11 +11,11 @@ import json
 
 import pytest
 
-from mimions.app import Office
-from mimions.domain.errors import NotFound, OfficeError
-from mimions.domain.run import TurnResult
-from mimions.domain.work import TicketStatus
-from mimions.services import docflow
+from minions.app import Office
+from minions.domain.errors import NotFound, OfficeError
+from minions.domain.run import TurnResult
+from minions.domain.work import TicketStatus
+from minions.services import docflow
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import IDENT, git
@@ -539,7 +539,7 @@ async def test_one_approval_from_anyone_passes_the_card(office: Office, runtime:
 
 
 async def test_the_card_counts_cross_check_differences_and_says_when_it_did_not_run(office: Office, designed) -> None:
-    from mimions.doccore.model import make_finding
+    from minions.doccore.model import make_finding
 
     team, lan, minh, hung, repo, epic, child = designed
     await office.docs.check(epic)  # the epic's own check pinned the code its analysis cites

@@ -7,15 +7,15 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
-from mimions.app import Office
-from mimions.domain.ids import new_id
-from mimions.domain.org import Actor
-from mimions.domain.run import Run, RunKind, WakeRequest, WakeSource
-from mimions.domain.stage import StageRun, default_templates
-from mimions.engine import prompt_pack
-from mimions.services import doccontext
-from mimions.services.doccontext import DocContext, glossary, is_name, numbers_of
-from mimions.services.docflow import pack_templates
+from minions.app import Office
+from minions.domain.ids import new_id
+from minions.domain.org import Actor
+from minions.domain.run import Run, RunKind, WakeRequest, WakeSource
+from minions.domain.stage import StageRun, default_templates
+from minions.engine import prompt_pack
+from minions.services import doccontext
+from minions.services.doccontext import DocContext, glossary, is_name, numbers_of
+from minions.services.docflow import pack_templates
 
 from .test_docflow import analysis, breakdown, design, designed, office, put, runtime, setup, spec  # noqa: F401  (fixtures)
 
@@ -210,7 +210,7 @@ async def test_a_design_names_what_depends_on_the_code_it_changes(office: Office
 
 def build(stage, ticket, *, template, context: str = "", redo: str = "", reasons: list[dict] | None = None) -> prompt_pack.StagePrompt:
     return prompt_pack.build(
-        actor=Actor(id="copilot", position_id="ai-engineer", name="Mimions"), ticket=ticket, template=template, stage=stage,
+        actor=Actor(id="copilot", position_id="ai-engineer", name="Minions"), ticket=ticket, template=template, stage=stage,
         stage_run=StageRun(id=1, ticket_id=ticket.id, stage=stage.id, attempt=2, started_at=""), language="Vietnamese", team_name=None,
         project_line="", dossier="", guidelines=[], memories=[], skills=[],
         wake=WakeRequest(id=1, actor_id="copilot", source=WakeSource.MANUAL, payload={"reasons": reasons or []}), resumed=False, answered=[],

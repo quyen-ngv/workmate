@@ -9,12 +9,12 @@ from typing import Any
 
 import pytest
 
-from mimions.domain.run import TurnStatus
-from mimions.runtimes import kiro_acp
-from mimions.runtimes.base import GateDecision, GateResult, TurnSpec
-from mimions.runtimes.kiro_acp import KiroAcpRuntime
-from mimions.runtimes.router import RuntimeRouter, is_kiro
-from mimions.tools.registry import BoundTool, ToolDef, schema
+from minions.domain.run import TurnStatus
+from minions.runtimes import kiro_acp
+from minions.runtimes.base import GateDecision, GateResult, TurnSpec
+from minions.runtimes.kiro_acp import KiroAcpRuntime
+from minions.runtimes.router import RuntimeRouter, is_kiro
+from minions.tools.registry import BoundTool, ToolDef, schema
 
 AGENT = [sys.executable, str(Path(__file__).parent / "fake_acp_agent.py")]
 
@@ -137,7 +137,7 @@ async def _ignore(_kind: str, _data: dict[str, Any]) -> None:
 
 
 async def test_a_tool_that_breaks_answers_with_an_error_and_keeps_the_server(workspace: Path):
-    from mimions.runtimes.office_mcp import ToolServer
+    from minions.runtimes.office_mcp import ToolServer
 
     async def broken(args: dict[str, Any], _ctx: Any) -> str:
         return args["missing"]
@@ -149,7 +149,7 @@ async def test_a_tool_that_breaks_answers_with_an_error_and_keeps_the_server(wor
 
 
 async def test_the_first_prompt_waits_until_the_agent_listed_the_office_tools(workspace: Path):
-    from mimions.runtimes.office_mcp import ToolServer
+    from minions.runtimes.office_mcp import ToolServer
 
     server = ToolServer([office_tool([])], Gate(workspace))
     assert await server.wait_listed(0.05) is False

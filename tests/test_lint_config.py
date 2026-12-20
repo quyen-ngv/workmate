@@ -17,11 +17,11 @@ from pathlib import Path
 import httpx
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.work import ProjectAccess
-from mimions.engine.gate import ENV_DUMP
-from mimions.services.projects import ProjectError
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.work import ProjectAccess
+from minions.engine.gate import ENV_DUMP
+from minions.services.projects import ProjectError
 
 from .fakes import FakeRuntime
 from .seed import seed_db
@@ -137,7 +137,7 @@ def test_ac7_readme_documents_the_lint_command() -> None:
 async def test_ac8_repo_lint_check_passes_on_this_repo(office) -> None:
     # No project path: the checkout may hold the office data dir (TEMP inside an office worktree), which
     # projects._validated rightly refuses; the check runs on ROOT through the workspace argument.
-    project = await office.projects.create("mimions", path=None, access=ProjectAccess.READ_ONLY)
+    project = await office.projects.create("minions", path=None, access=ProjectAccess.READ_ONLY)
     # The profile command is `uv run ruff check src tests`; the test calls the same ruff directly (no nested uv).
     await office.projects.configure(project.id, profile={"lint": [ruff(), *LINT.split()[3:]]})
     result, _ = await run_checks(office, await build_ticket(office, project), ROOT, "repo:lint")

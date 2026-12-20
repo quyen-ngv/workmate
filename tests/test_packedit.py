@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from mimions.services import packedit
-from mimions.services.docflow import pack_at, pack_path
+from minions.services import packedit
+from minions.services.docflow import pack_at, pack_path
 
 from .test_docweb import web  # noqa: F401  (fixture)
 from .test_web import HEADERS

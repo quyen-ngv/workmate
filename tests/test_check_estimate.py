@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from mimions.app import Office
-from mimions.domain.work import ProjectAccess
-from mimions.engine.activity import ActivityTracker, duration_text
+from minions.app import Office
+from minions.domain.work import ProjectAccess
+from minions.engine.activity import ActivityTracker, duration_text
 
 from .test_quality import build_ticket
 from .test_tests_catch_change import DOUBLE, GOOD, office, setup  # noqa: F401  (fixture)

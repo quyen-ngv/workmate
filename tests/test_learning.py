@@ -10,16 +10,16 @@ from typing import Any
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.errors import OfficeError
-from mimions.domain.knowledge import SkillRef, SkillScope
-from mimions.domain.run import TurnResult, TurnStatus, Usage, WakeRequest, WakeSource
-from mimions.domain.stage import StageRun, default_templates
-from mimions.domain.work import InteractionKind, Ticket, TicketStatus
-from mimions.engine import prompt_pack
-from mimions.services import metrics
-from mimions.services.learning import INPUT_LIMIT
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.errors import OfficeError
+from minions.domain.knowledge import SkillRef, SkillScope
+from minions.domain.run import TurnResult, TurnStatus, Usage, WakeRequest, WakeSource
+from minions.domain.stage import StageRun, default_templates
+from minions.domain.work import InteractionKind, Ticket, TicketStatus
+from minions.engine import prompt_pack
+from minions.services import metrics
+from minions.services.learning import INPUT_LIMIT
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import seed_db
@@ -155,7 +155,7 @@ async def test_ac2_run_nen_khong_co_tool_nao(office: Office, runtime: FakeRuntim
 
 async def test_ac3_dau_vao_co_dossier_tool_loi_check_fail_va_cau_hoi(office: Office) -> None:
     ticket = await ticket_in(office, "code")
-    await office.tickets.put_document(ticket.id, "dossier", "## Bối cảnh\nOwner muốn giữ nút bên phải.", author="Mimions", base_revision=None)
+    await office.tickets.put_document(ticket.id, "dossier", "## Bối cảnh\nOwner muốn giữ nút bên phải.", author="Minions", base_revision=None)
     await add_run(office, "run-a", ticket, cost=0.2)
     await office.runs.event("run-a", "tool_use", {"id": "t1", "tool": "Bash", "input": {"command": "ruff format"}})
     await office.runs.event("run-a", "tool_result", {"id": "t1", "text": "định dạng lại 140 file", "error": True})
@@ -175,7 +175,7 @@ async def test_ac3_dau_vao_co_dossier_tool_loi_check_fail_va_cau_hoi(office: Off
 async def test_ac3_dau_vao_dai_qua_40000_ky_tu_bi_cat(office: Office, size: int, expected: int) -> None:
     ticket = await ticket_in(office, "code")
     head = len(await office.learning.brief(ticket)) - len("(none)")
-    await office.tickets.put_document(ticket.id, "dossier", "x" * (size - head), author="Mimions", base_revision=None)
+    await office.tickets.put_document(ticket.id, "dossier", "x" * (size - head), author="Minions", base_revision=None)
 
     brief = await office.learning.brief(ticket)
 

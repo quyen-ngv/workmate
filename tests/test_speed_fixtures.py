@@ -12,13 +12,13 @@ from types import SimpleNamespace
 import aiosqlite
 import pytest
 
-from mimions.channels.telegram import BotApi
-from mimions.core.http import ssl_context
-from mimions.domain.work import ProjectAccess
-from mimions.security.redact import Redactor
-from mimions.services import projects
-from mimions.services.access import HttpEnvelope
-from mimions.store import Database
+from minions.channels.telegram import BotApi
+from minions.core.http import ssl_context
+from minions.domain.work import ProjectAccess
+from minions.security.redact import Redactor
+from minions.services import projects
+from minions.services.access import HttpEnvelope
+from minions.store import Database
 
 from . import seed
 

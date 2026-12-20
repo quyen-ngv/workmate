@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-STATIC = Path(__file__).resolve().parents[1] / "src" / "mimions" / "web" / "static"
+STATIC = Path(__file__).resolve().parents[1] / "src" / "minions" / "web" / "static"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")

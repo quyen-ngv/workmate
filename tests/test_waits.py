@@ -14,13 +14,13 @@ from typing import Any
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.ids import new_id, utcnow
-from mimions.domain.run import WakeSource
-from mimions.domain.work import InteractionKind, Priority, Project, ProjectAccess, Ticket, TicketStatus
-from mimions.engine import scheduler as scheduler_module
-from mimions.services.metrics import waits
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.ids import new_id, utcnow
+from minions.domain.run import WakeSource
+from minions.domain.work import InteractionKind, Priority, Project, ProjectAccess, Ticket, TicketStatus
+from minions.engine import scheduler as scheduler_module
+from minions.services.metrics import waits
 
 from .fakes import FakeRuntime
 from .seed import install_positions, seed_db
@@ -287,7 +287,7 @@ async def test_ac2_ticket_in_the_project_queue_waits_for_queue_until_the_one_in_
     run_id = new_id("run")
     await office.tickets.checkout(a.id, await _ai(office), run_id)
 
-    await office.tickets.transition(a.id, TicketStatus.DONE, by="Mimions", run_id=run_id)
+    await office.tickets.transition(a.id, TicketStatus.DONE, by="Minions", run_id=run_id)
 
     rows = await _waits_of(office, b)
     assert [(r["reason"], r["cause_key"]) for r in rows] == [("queue", a.key)]

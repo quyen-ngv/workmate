@@ -13,16 +13,16 @@ from typing import Any
 import httpx
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.run import RunStatus, split_model
-from mimions.domain.work import Ticket
-from mimions.ports.connection import ConnectionSpec, ConnectorError
-from mimions.runtimes.openai_compat import OpenAICompatRuntime
-from mimions.runtimes.router import RuntimeRouter
-from mimions.runtimes.session_store import DbSessionStore
-from mimions.services.preflight import Preflight
-from mimions.web.server import create_app
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.run import RunStatus, split_model
+from minions.domain.work import Ticket
+from minions.ports.connection import ConnectionSpec, ConnectorError
+from minions.runtimes.openai_compat import OpenAICompatRuntime
+from minions.runtimes.router import RuntimeRouter
+from minions.runtimes.session_store import DbSessionStore
+from minions.services.preflight import Preflight
+from minions.web.server import create_app
 
 from .fakes import FakeRuntime
 from .seed import install_positions, seed_db
@@ -34,7 +34,7 @@ MODEL = "deepseek/deepseek-chat"
 PRICED = {MODEL: {"input_price": 3.0, "output_price": 15.0}}
 OFFICE_MODEL = "claude-sonnet-5-5"
 TOKEN = "t" * 40
-HEADERS = {"X-Requested-With": "mimions"}
+HEADERS = {"X-Requested-With": "minions"}
 
 
 def tool_call(name: str, args: dict[str, Any], usage: dict[str, int] | None = None) -> dict[str, Any]:

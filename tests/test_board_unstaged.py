@@ -8,12 +8,12 @@ import contextlib
 import pytest
 from fastapi.testclient import TestClient
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.ids import new_id
-from mimions.domain.run import Run, RunKind, RunStatus
-from mimions.domain.work import InteractionKind, TicketStatus
-from mimions.web.server import create_app
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.ids import new_id
+from minions.domain.run import Run, RunKind, RunStatus
+from minions.domain.work import InteractionKind, TicketStatus
+from minions.web.server import create_app
 
 from .fakes import FakeRuntime
 from .seed import install_positions, seed_db
@@ -175,7 +175,7 @@ def test_ac3_ticket_without_workflow_with_a_question_stays_on_the_board(office_c
     office, c = office_client
     key = _call(c, _ticket, office)
     ticket = _call(c, office.tickets.get, key)
-    _call(c, office.interactions.create, InteractionKind.QUESTION, {"question": "Chờ tối đa bao lâu?", "asked_by": "Mimions"}, ticket_id=ticket.id)
+    _call(c, office.interactions.create, InteractionKind.QUESTION, {"question": "Chờ tối đa bao lâu?", "asked_by": "Minions"}, ticket_id=ticket.id)
 
     board = _board(c)
 

@@ -12,12 +12,12 @@ from pathlib import Path
 import pytest
 import yaml
 
-from mimions.__main__ import build_parser, cmd_eval
-from mimions.domain.evalcase import EvalCaseError, EvalResult, format_table, load_case
-from mimions.domain.run import TurnResult, TurnStatus, Usage
-from mimions.domain.stage import StageDef, StageTemplate
-from mimions.domain.work import Interaction, InteractionKind
-from mimions.evals import EvalConfig, EvalRunner, people_answer
+from minions.__main__ import build_parser, cmd_eval
+from minions.domain.evalcase import EvalCaseError, EvalResult, format_table, load_case
+from minions.domain.run import TurnResult, TurnStatus, Usage
+from minions.domain.stage import StageDef, StageTemplate
+from minions.domain.work import Interaction, InteractionKind
+from minions.evals import EvalConfig, EvalRunner, people_answer
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import IDENT, build_repo, git
@@ -388,7 +388,7 @@ async def test_ac6_eval_leaves_home_source_repo_untouched_and_removes_its_temp_f
     (home / "secrets").mkdir(parents=True)
     (home / "secrets/telegram_token").write_text("123:telegram", encoding="utf-8")
     (home / "office.db").write_bytes(b"real office data")
-    monkeypatch.setenv("MIMIONS_HOME", str(home))
+    monkeypatch.setenv("MINIONS_HOME", str(home))
     before = (digest(home / "secrets/telegram_token"), digest(home / "office.db"), git(sample.source, "rev-parse", "HEAD"))
     path = write_case(tmp_path / "cases", "vip", sample)
     runtime = FakeRuntime(scripts=whole_flow())

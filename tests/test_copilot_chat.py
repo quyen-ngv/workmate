@@ -11,15 +11,15 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
-from mimions.adapters import registry
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.run import TurnResult, TurnStatus
-from mimions.domain.work import InteractionKind
-from mimions.engine import context
-from mimions.ports.connection import Capability, ConnectionSpec, ConnectorError, Health, Scope
-from mimions.ports.docs import DocContent, DocRef
-from mimions.web.server import create_app
+from minions.adapters import registry
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.run import TurnResult, TurnStatus
+from minions.domain.work import InteractionKind
+from minions.engine import context
+from minions.ports.connection import Capability, ConnectionSpec, ConnectorError, Health, Scope
+from minions.ports.docs import DocContent, DocRef
+from minions.web.server import create_app
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import seed_db

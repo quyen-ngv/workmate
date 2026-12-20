@@ -22,8 +22,8 @@ from typing import Any
 import claude_agent_sdk
 import pytest
 
-from mimions.runtimes.base import GateDecision, GateResult, TurnSpec
-from mimions.runtimes.claude_sdk import ClaudeSdkRuntime
+from minions.runtimes.base import GateDecision, GateResult, TurnSpec
+from minions.runtimes.claude_sdk import ClaudeSdkRuntime
 
 BUNDLED_CLI = Path(claude_agent_sdk.__file__).parent / "_bundled" / ("claude.exe" if os.name == "nt" else "claude")
 MODEL = "claude-sonnet-4-5"
@@ -144,7 +144,7 @@ async def _ignore(kind: str, data: dict[str, Any]) -> None:
 
 async def _office_turn(home: _Home) -> None:
     spec = TurnSpec(
-        run_id="run_ao95", prompt="Chào", cwd=home.project, system_prompt="Bạn là Mimions", model=MODEL, tools=["Read"],
+        run_id="run_ao95", prompt="Chào", cwd=home.project, system_prompt="Bạn là Minions", model=MODEL, tools=["Read"],
         coding_preset=True, env=home.env(),
     )
     await ClaudeSdkRuntime().run_turn(spec, _AllowGate(), _ignore)

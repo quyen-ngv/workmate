@@ -9,14 +9,14 @@ from pathlib import Path
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.knowledge import MemoryKind, MemoryScope
-from mimions.domain.run import TurnResult, TurnStatus
-from mimions.domain.work import ProjectAccess, TicketStatus
-from mimions.ports.code import PrComment
-from mimions.tools.atlassian_tools import open_pull_request
-from mimions.tools.registry import ToolError
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.knowledge import MemoryKind, MemoryScope
+from minions.domain.run import TurnResult, TurnStatus
+from minions.domain.work import ProjectAccess, TicketStatus
+from minions.ports.code import PrComment
+from minions.tools.atlassian_tools import open_pull_request
+from minions.tools.registry import ToolError
 
 from .fake_adapters import FakeCodeHost, connect, install, uninstall
 from .fakes import FakeRuntime, TurnCtx
@@ -54,7 +54,7 @@ async def test_ac3_pull_request_from_the_main_branch_tells_the_ai_to_work_on_the
     git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init")
     ticket = await office.tickets.create("Hoàn tiền", description="Hoàn tiền 30 ngày")
 
-    pull_request = open_pull_request(office, ticket.id, repo, [], title="Hoàn tiền 30 ngày", description="AC-1", repo="acme/billing", author="Mimions")
+    pull_request = open_pull_request(office, ticket.id, repo, [], title="Hoàn tiền 30 ngày", description="AC-1", repo="acme/billing", author="Minions")
 
     with pytest.raises(ToolError, match="^You are on main; work on the ticket branch.$"):
         await pull_request

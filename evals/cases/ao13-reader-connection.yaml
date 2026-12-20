@@ -1,7 +1,7 @@
 # AO-13: code tools still hung while a long pass held its write transaction, and between two passes.
 title: Tool code đọc qua kết nối riêng; lượt đang chờ khoá cũng tính là bận
 description: |
-  `CodeIntelService` (src/mimions/services/codeintel.py) đọc chỉ mục qua cùng kết nối mà lượt index ghi. Khi một lượt
+  `CodeIntelService` (src/minions/services/codeintel.py) đọc chỉ mục qua cùng kết nối mà lượt index ghi. Khi một lượt
   của repo lớn đang mở giao dịch ghi, `code_outline` của repo khác vẫn treo hoặc đọc phải phần chưa commit. Thêm nữa,
   giữa lúc một lượt nhả khoá và lượt đang chờ được đánh thức, `self._lock.locked()` là False nên tool xếp hàng sau
   lượt đang chờ.
@@ -21,7 +21,7 @@ tests:
   - tests/test_codeintel_service.py::test_ac12_ac1_code_outline_answers_while_a_real_pass_of_a_big_repo_writes_the_db
   - tests/test_codeintel_service.py::test_ac1_a_pass_waiting_for_the_lock_counts_as_busy
 must_change:
-  - src/mimions/services/codeintel.py
+  - src/minions/services/codeintel.py
 profile:
   setup: uv sync
   test: uv run pytest

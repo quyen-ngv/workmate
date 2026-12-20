@@ -12,14 +12,14 @@ from typing import Any
 import httpx
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.errors import Conflict
-from mimions.domain.work import Interaction, InteractionKind, Ticket
-from mimions.ports.code import CiCheck
-from mimions.ports.connection import ConnectionSpec, ConnectorError
-from mimions.services.atlassian import ConnectedCodeHost
-from mimions.web.server import create_app
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.errors import Conflict
+from minions.domain.work import Interaction, InteractionKind, Ticket
+from minions.ports.code import CiCheck
+from minions.ports.connection import ConnectionSpec, ConnectorError
+from minions.services.atlassian import ConnectedCodeHost
+from minions.web.server import create_app
 
 from .fake_adapters import FakeCodeHost, connect, install, uninstall
 from .fakes import FakeRuntime

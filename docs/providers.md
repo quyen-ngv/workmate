@@ -1,6 +1,6 @@
 # Chạy AI bằng model của nhà cung cấp khác (OpenAI-compatible)
 
-Ngoài Claude và Kiro, Mimions chạy được mọi model có API **Chat Completions** kiểu OpenAI và hỗ trợ tool calling: OpenAI, OpenRouter, Google Gemini, DeepSeek, Qwen (DashScope), Mistral, Groq, Together, xAI, và LLM chạy trên máy (Ollama, LM Studio, vLLM, llama.cpp server).
+Ngoài Claude và Kiro, Minions chạy được mọi model có API **Chat Completions** kiểu OpenAI và hỗ trợ tool calling: OpenAI, OpenRouter, Google Gemini, DeepSeek, Qwen (DashScope), Mistral, Groq, Together, xAI, và LLM chạy trên máy (Ollama, LM Studio, vLLM, llama.cpp server).
 
 ## 1. Thêm nhà cung cấp
 

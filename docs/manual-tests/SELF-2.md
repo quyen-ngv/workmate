@@ -9,7 +9,7 @@ Check `ac_testable` (stage "Tìm hiểu", workflow "Code (đầy đủ)") trư�
 Bước: chạy
 
 ```
-uv run python -c "from mimions.services.checks import vague_terms as v; print(v('Then trang hiện nhanh'), v('Then nút \"Sửa nhanh\" bị ẩn'), v('Then ghi log vào nhánh chính'), v('Then hiện A, B v.v.'), v('gửi nếu\ncó thể'), v('Then hiện trong vòng 2 giây'))"
+uv run python -c "from minions.services.checks import vague_terms as v; print(v('Then trang hiện nhanh'), v('Then nút \"Sửa nhanh\" bị ẩn'), v('Then ghi log vào nhánh chính'), v('Then hiện A, B v.v.'), v('gửi nếu\ncó thể'), v('Then hiện trong vòng 2 giây'))"
 ```
 
 Kết quả mong đợi và kết quả chạy thật (2026-12-15):
@@ -27,7 +27,7 @@ Test tự động: `uv run pytest -q -p no:cacheprovider tests/test_quality.py t
 
 ## B. Trên giao diện (UI)
 
-Điều kiện đầu: Mimions chạy, có project và team, AI đã viết xong `requirements` của một ticket workflow "Code (đầy đủ)".
+Điều kiện đầu: Minions chạy, có project và team, AI đã viết xong `requirements` của một ticket workflow "Code (đầy đủ)".
 
 1. Mở ticket, tab Tài liệu, sửa `requirements`: thêm "hệ thống phản hồi nhanh" vào phần Then của một AC. Lưu.
 2. Ở thẻ check của stage "Tìm hiểu", bấm chạy lại check.

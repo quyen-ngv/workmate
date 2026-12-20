@@ -11,10 +11,10 @@ from typing import Any, ClassVar
 
 from pydantic import BaseModel
 
-from mimions.adapters import registry
-from mimions.ports.code import RepoRef, TreeEntry, WebhookEvent
-from mimions.ports.connection import Capability, ConnectionSpec, ConnectorError, Health
-from mimions.services.codeintel import Repo
+from minions.adapters import registry
+from minions.ports.code import RepoRef, TreeEntry, WebhookEvent
+from minions.ports.connection import Capability, ConnectionSpec, ConnectorError, Health
+from minions.services.codeintel import Repo
 
 from .seed import IDENT, git
 from .test_codeintel import PY_REPO

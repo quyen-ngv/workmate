@@ -9,9 +9,9 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.ports.connection import ConnectionSpec, ConnectorError
+from minions.app import Office
+from minions.config import Settings
+from minions.ports.connection import ConnectionSpec, ConnectorError
 
 from .fakes import FakeRuntime
 from .seed import seed_db

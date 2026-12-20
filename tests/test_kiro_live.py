@@ -12,10 +12,10 @@ from typing import Any
 
 import pytest
 
-from mimions.domain.run import TurnStatus
-from mimions.runtimes import kiro_acp
-from mimions.runtimes.base import GateDecision, GateResult, TurnSpec
-from mimions.runtimes.kiro_acp import KiroAcpRuntime
+from minions.domain.run import TurnStatus
+from minions.runtimes import kiro_acp
+from minions.runtimes.base import GateDecision, GateResult, TurnSpec
+from minions.runtimes.kiro_acp import KiroAcpRuntime
 
 LOGIN_TIMEOUT_S = 30
 

@@ -47,12 +47,12 @@ class FakeOffice:
 
     def answers(self) -> dict[str, Any]:
         ticket = {"id": 72, "key": KEY, "title": "Làm lại UI/UX", "status": "in_progress", "stage": "build", "stage_template": "code", "models_json": None}
-        ai = {"name": "Mimions", "model": "sonnet", "effort": "", "efforts": ["low", "medium", "high"], "kiro": {"models": []}}
+        ai = {"name": "Minions", "model": "sonnet", "effort": "", "efforts": ["low", "medium", "high"], "kiro": {"models": []}}
         return {
             "/api/board": {"teams": [], "tickets": self.tickets, "needs_you": 0, "closed_count": 0, "done_count": 0, "cancelled_count": 0},
             f"/api/tickets/{KEY}": {"ticket": ticket, "pending": [], "runs": [], "comments": [], "documents": [], "links": []},
             f"/api/tickets/{KEY}/stage": self.stage(),
-            "/api/copilot": {"conversation": {"id": "c1"}, "ai": {"name": "Mimions"}, "messages": [], "pending": [], "thinking": False},
+            "/api/copilot": {"conversation": {"id": "c1"}, "ai": {"name": "Minions"}, "messages": [], "pending": [], "thinking": False},
             "/api/setup": {"ai": ai, "projects": [], "teams": [], "integrations": [], "connections": {"telegram": {}}, "budget": {}, "tests": {}},
             "/api/connections": [{"name": "jira_cloud", "title": "Jira", "capabilities": [], "config_schema": {}, "connections": []},
                                  {"name": "openai_compatible", "title": "Nhà cung cấp model", "capabilities": [],

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
-from mimions.domain.run import Run, RunKind, RunStatus
+from minions.domain.run import Run, RunKind, RunStatus
 
 from .test_telegram import bind, bot, hire, office, until  # noqa: F401  (fixtures)
 

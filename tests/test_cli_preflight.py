@@ -13,11 +13,11 @@ from pathlib import Path
 import httpx
 import pytest
 
-from mimions.app import Office
-from mimions.config import Settings
-from mimions.domain.cli_agents import CODEX, GEMINI_CLI, KIRO, OPENCODE, QWEN_CODE, CliProfile
-from mimions.domain.work import Ticket, TicketStatus
-from mimions.services.preflight import Preflight
+from minions.app import Office
+from minions.config import Settings
+from minions.domain.cli_agents import CODEX, GEMINI_CLI, KIRO, OPENCODE, QWEN_CODE, CliProfile
+from minions.domain.work import Ticket, TicketStatus
+from minions.services.preflight import Preflight
 
 from .fakes import FakeRuntime
 from .seed import seed_db

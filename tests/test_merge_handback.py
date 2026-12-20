@@ -152,7 +152,7 @@ async def test_ac2_office_direction_is_not_a_self_improvement_signal(office: Off
     await office.stages.steer(root.id, "Merge bị xung đột ở: leave.py", by="office")
     await office.stages.steer(root.id, "giữ API cũ của leave.py", by="user")
 
-    text, _count = await office.self_improve.corrections("2000-01-01")
+    text, _count, _light = await office.self_improve.corrections("2000-01-01")
 
     assert "Chỉ dẫn từ Owner: giữ API cũ của leave.py" in text
     assert "Chỉ dẫn từ office" not in text

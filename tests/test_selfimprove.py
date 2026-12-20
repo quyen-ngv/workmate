@@ -85,7 +85,7 @@ async def test_the_digest_groups_what_went_wrong(office: Office) -> None:
     await add_event(office, bad, "health", {"state": "looping", "title": "sửa test_waive.py 3 lần mà không chạy lại test"})
     await add_event(office, bad, "check", {"id": "tests_changed", "status": "failed", "summary": "không có test nào đổi"})
     await add_run(office, status="succeeded")
-    text, signals = await office.self_improve.digest("2000-01-01")
+    text, signals, _light = await office.self_improve.digest("2000-01-01")
     assert signals == 4
     assert "## Run lỗi" in text and "process ended" in text
     assert "- Bash ×1" in text and "no kiro-cli" in text
@@ -104,7 +104,7 @@ async def test_a_review_opens_one_ticket_within_the_limits(office: Office) -> No
     # its own runs never start a review: a failure of the self-improvement ticket is not a signal
     await office.db.execute("UPDATE self_improve SET state = 'closed'")
     await add_run(office, error="lỗi của chính nó", ticket_id=ticket.id)
-    text, signals = await office.self_improve.digest("2000-01-01")
+    text, signals, _light = await office.self_improve.digest("2000-01-01")
     assert signals == 1 and "boom" in text and "lỗi của chính nó" not in text
 
 
@@ -193,6 +193,65 @@ async def test_the_ai_reads_a_run_and_can_skip(office: Office) -> None:
     await self_improve_skip({"reason": "lỗi môi trường"}, ctx)
     assert (await office.tickets.get(ticket.id)).status == TicketStatus.CANCELLED
     assert (await office.self_improve.rows())[0]["state"] == "skipped"
+
+
+async def test_ac1_skip_from_the_running_run_cancels_the_ticket_but_not_the_run(office: Office, monkeypatch) -> None:
+    await add_run(office, error="boom")
+    ticket = await office.self_improve.review("thử")
+    running = await add_run(office, status="running", ticket_id=ticket.id)
+    cancelled: list[str] = []
+    monkeypatch.setattr(office.runtime, "cancel", lambda run_id: _done(cancelled.append(run_id)))
+    ctx = ToolCtx(office, await office.ensure_ai(), None, running, ticket_id=ticket.id)  # type: ignore[arg-type]
+
+    await self_improve_skip({"reason": "đã được AO-42 sửa"}, ctx)
+
+    assert (await office.tickets.get(ticket.id)).status == TicketStatus.CANCELLED
+    assert (await office.self_improve.rows())[0]["state"] == "skipped"
+    assert cancelled == [], "the run calling the tool finishes its turn"
+
+
+async def test_ac2_tick_with_two_signals_opens_no_ticket(office: Office) -> None:
+    await add_run(office, error="boom")
+    await add_run(office, error="hết thời gian chờ")
+
+    await office.self_improve.tick()
+
+    assert await office.self_improve.rows() == []
+
+
+async def test_ac2_tick_with_only_light_signals_opens_no_ticket(office: Office) -> None:
+    run = await add_run(office, status="succeeded")
+    await add_event(office, run, "deviation", {"what": "đổi tên biến", "why": "rõ hơn", "major": False})
+    await add_event(office, run, "deviation", {"what": "thêm một test", "why": "thiếu ca biên", "major": False})
+    await add_event(office, run, "deviation", {"what": "tách hàm", "why": "dài quá 40 dòng", "major": False})
+
+    await office.self_improve.tick()
+
+    assert await office.self_improve.rows() == []
+
+
+async def test_ac2_three_signals_with_one_not_light_open_a_ticket(office: Office) -> None:
+    run = await add_run(office, error="process ended while the run was active")
+    await add_event(office, run, "deviation", {"what": "đổi tên biến", "why": "rõ hơn", "major": False})
+    await add_event(office, run, "deviation", {"what": "thêm một test", "why": "thiếu ca biên", "major": False})
+
+    await office.self_improve.tick()
+
+    assert len(await office.self_improve.rows()) == 1
+
+
+async def test_ac2_signals_below_the_threshold_add_up_into_one_ticket(office: Office) -> None:
+    await add_run(office, error="boom")
+    await add_run(office, error="hết thời gian chờ")
+    await office.self_improve.tick()
+    await add_run(office, error="mất kết nối tới kiro-cli")
+
+    await office.self_improve.tick()
+
+    rows = await office.self_improve.rows()
+    description = (await office.tickets.get(rows[0]["ticket_id"])).description
+    assert len(rows) == 1
+    assert "boom" in description and "hết thời gian chờ" in description and "mất kết nối tới kiro-cli" in description
 
 
 # ---- the supervisor ---------------------------------------------------------------------------------------------

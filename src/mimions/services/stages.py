@@ -1380,11 +1380,12 @@ class StageService:
         office.scheduler.kick()
         return await self._publish(ticket.id)
 
-    async def stop(self, ref: int | str, *, by: str, reason: str = "") -> Ticket:
+    async def stop(self, ref: int | str, *, by: str, reason: str = "", keep_run: str | None = None) -> Ticket:
+        """`keep_run`: the run asking for the stop from one of its tools; cancelling it would cut its own tool off."""
         office = self.office
         ticket = await office.tickets.get(ref)
         for run in await office.runs.for_ticket(ticket.id, limit=5):
-            if run.status.value == "running":
+            if run.status.value == "running" and run.id != keep_run:
                 await office.scheduler.stop_run(run.id)
         current = await self.current_run(ticket)
         if current is not None and current.finished_at is None:

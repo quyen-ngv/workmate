@@ -10,6 +10,7 @@ import { globList, ruleFiles, withFiles, withPaths } from "./rules.js";
 import { priorityLabel, priorityOptions } from "./priority.js";
 import { reasonRows, ticketRows } from "./waits.js";
 import { formatCost, isUnmeasured, usageText } from "./usage.js";
+import { catalogList, catalogOptions, filterCatalog, modelCatalog, PROVIDER_USE } from "./picker.js";
 
 const HEADERS = { "X-Requested-With": "mimions", "Content-Type": "application/json" };
 const icons = (names) => Object.fromEntries(Object.entries(names).map(([k, name]) => [k, icon(name)]));
@@ -1444,7 +1445,7 @@ function sheet(title, html) {
 }
 
 async function pageNewTask() {
-  const [team, setup] = await Promise.all([api("/api/team"), api("/api/setup")]);
+  const [team, setup] = await Promise.all([api("/api/team"), aiSetup()]);
   const body = sheet("Giao việc mới cho AI", `
     <div class="form">
       <label>Tiêu đề<input data-f="title" placeholder="vd. Hoàn tiền cho đơn VIP trong 60 ngày"></label>
@@ -1453,7 +1454,7 @@ async function pageNewTask() {
       <label>Người yêu cầu<input data-f="owner_user_id" placeholder="tên (để trống = ${esc(meName())})"></label>
       <label>Khi người chưa trả lời<select data-f="mode"><option value="wait">Chờ</option><option value="assume">Làm theo giả định</option></select></label>
       <label title="Khi có chỗ chạy, ticket ưu tiên cao được chạy trước; không ngắt việc đang chạy">Ưu tiên<select data-f="priority">${priorityOptions()}</select></label>
-      <label title="Đổi được sau trên ticket, cho cả ticket hoặc từng bước">Model<select data-f="model">${modelOptions(setup.ai, "", `Theo Cài đặt › AI (${setup.ai.model})`)}</select></label>
+      <label title="Đổi được sau trên ticket, cho cả ticket hoặc từng bước">Model<select data-f="model">${modelOptions(setup.ai, "", `Theo Cài đặt › AI (${setup.ai.model})`)}</select>${browseButton()}</label>
       <label>Effort<select data-f="effort">${effortOptions(setup.ai, "", "", `Theo Cài đặt › AI (${setup.ai.effort || "mặc định"})`)}</select></label>
     </div>
     <label>Mô tả<textarea data-f="description" rows="6" placeholder="Bối cảnh, mong muốn, link Jira/Confluence…"></textarea></label>
@@ -1504,15 +1505,15 @@ async function pageTicketChecks(key) {
 // The model and effort of one ticket and of each stage of its workflow (AO-10): a stage without its own follows the
 // ticket, a ticket without its own follows Settings › AI. Each row saves alone.
 async function pageTicketModels(key) {
-  const ai = (await api("/api/setup")).ai;
+  const ai = (await aiSetup()).ai;
   const d = state.details[key];
   let own = {};
   try { own = JSON.parse(d?.detail.ticket.models_json || "{}"); } catch { own = {}; }
   const office = `Cài đặt › AI (${ai.model}${ai.effort ? ` · ${ai.effort}` : ""})`;
   const ticketLabel = own.model ? `ticket (${own.model}${own.effort ? ` · ${own.effort}` : ""})` : office;
   const row = (stage, title, chosen, follow) => `<tr><td>${esc(title)}</td>
-      <td><select data-tm-model="${esc(stage)}">${modelOptions(ai, chosen.model || "", `Theo ${follow}`)}</select></td>
-      <td><select data-tm-effort="${esc(stage)}">${effortOptions(ai, chosen.model, chosen.effort, `Theo ${follow}`)}</select></td>
+      <td><select data-tm-model="${esc(stage)}" aria-label="Model · ${esc(title)}">${modelOptions(ai, chosen.model || "", `Theo ${follow}`)}</select>${browseButton()}</td>
+      <td><select data-tm-effort="${esc(stage)}" aria-label="Effort · ${esc(title)}">${effortOptions(ai, chosen.model, chosen.effort, `Theo ${follow}`)}</select></td>
       <td><button class="btn small primary" data-save-ticket-model="${esc(key)}" data-stage="${esc(stage)}">Lưu</button></td></tr>`;
   const stages = d?.stage?.template?.stages || [];
   const body = sheet(`Model của ${key}`, `<table class="list"><tr><th></th><th>Model</th><th>Effort</th><th></th></tr>
@@ -1736,7 +1737,7 @@ hoặc  {"mcpServers": {"github": {"command": "npx", "args": ["-y", "…"], "env
     </div>
     ${mcp ? `<div class="rev">Token trong env / header được tự tách ra lưu riêng, không nằm trong cấu hình.</div>` : ""}
     ${advancedHtml ? `<details class="advanced"><summary>Nâng cao${mcp ? ": dùng làm nguồn tài liệu cho office tự đọc" : ""}</summary><div class="form">${advancedHtml}</div></details>` : ""}
-    <div class="opts"><button class="btn primary" data-conn-save>Lưu</button>${c ? `<button class="btn" data-conn-test="${esc(c.id)}">Kiểm tra</button>${mcp ? `<button class="btn" data-conn-tools="${esc(c.id)}">Tool</button>` : ""}<button class="btn bad" data-conn-remove="${esc(c.id)}">Gỡ</button>` : ""}</div>
+    <div class="opts"><button class="btn primary" data-conn-save>Lưu</button>${c ? `<button class="btn" data-conn-test="${esc(c.id)}">Kiểm tra kết nối</button>${mcp ? `<button class="btn" data-conn-tools="${esc(c.id)}">Tool</button>` : ""}<button class="btn bad" data-conn-remove="${esc(c.id)}">Gỡ</button>` : ""}</div>
     ${mcp && c ? `<div data-tools-box="${esc(c.id)}"></div>` : ""}
   </div>`;
 }
@@ -1786,7 +1787,9 @@ const ADAPTER_LOOK = {
   mcp: { label: "MCP server", svg: `<path d="M9 3v5M15 3v5M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0ZM12 17v4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>` },
 };
 const PLUG_SVG = ADAPTER_LOOK.mcp.svg;
-const connUi = { tab: null, open: null, adding: false }; // tab: "configured" | "all"; open: the kind whose connections show
+// tab: "configured" | "all"; open: the kind whose connections show; focus: the connection opened at once (AO-72)
+const connUi = { tab: null, open: null, adding: false, focus: null };
+const MODEL_USES = new Set([PROVIDER_USE]);  // the kinds of the Model AI group
 
 function adapterLogo(name) {
   const look = ADAPTER_LOOK[name];
@@ -1805,13 +1808,26 @@ function adapterTile(a) {
   </div>`;
 }
 
+// The models a provider connection holds (AO-69 config.models), refreshed by "Lấy danh sách model" (GET /models).
+function providerModels(c) {
+  const models = Object.entries(c.config?.models || {});
+  const price = (m) => (m.input_price == null || m.output_price == null ? "—" : `$${m.input_price} / $${m.output_price}`);
+  const rows = models.map(([id, m]) => `<tr><td><code>${esc(id)}</code></td><td>${m.context_window ?? "—"}</td><td>${price(m)}</td>
+      <td>${[m.tools !== false && "tool", m.vision && "vision", m.reasoning && "reasoning"].filter(Boolean).join(", ")}</td></tr>`).join("");
+  return `<div class="provider-models"><div class="opts"><b>${models.length} model</b>
+      <button class="btn small" data-conn-test="${esc(c.id)}">${icon("arrow-path")} Lấy danh sách model</button></div>
+    ${rows ? `<table class="list"><tr><th>Model</th><th>Context</th><th>Giá vào / ra mỗi 1M</th><th>Hỗ trợ</th></tr>${rows}</table>`
+      : `<div class="empty">Chưa có model: bấm "Lấy danh sách model" hoặc thêm tay ở mục Nâng cao.</div>`}</div>`;
+}
+
 function adapterDetail(a) {
   const conns = (a.connections || []).map((c) => {
     const [cls, label] = HEALTH[c.health?.state] || HEALTH.unconfigured;
-    return `<details class="conn"><summary><span class="dot ${cls}"></span><b>${esc(c.id)}</b> <span class="chip ${cls}">${label}</span>
+    const extra = a.name === PROVIDER_USE ? providerModels(c) : "";
+    return `<details class="conn" data-conn-id="${esc(c.id)}" ${connUi.focus === c.id ? "open" : ""}><summary><span class="dot ${cls}"></span><b>${esc(c.id)}</b> <span class="chip ${cls}">${label}</span>
       <span class="rev">${c.enabled ? "" : "đang tắt · "}${a.name === "mcp" ? `tự chạy: ${esc((c.config?.allowed_tools || []).join(", ") || "không tool nào")}` : c.write ? "được ghi" : "chỉ đọc"}${c.health?.identity ? ` · ${esc(c.health.identity)}` : ""}</span>
       <div class="conn-desc ${c.description ? "" : "missing"}">${esc(c.description || "Chưa có mô tả: AI sẽ không biết khi nào nên đọc kết nối này.")}</div>
-      ${c.health?.state === "error" && c.health?.detail ? `<div class="rev">${esc(c.health.detail)}</div>` : ""}</summary>${connectionForm(a, c)}</details>`;
+      ${c.health?.state === "error" && c.health?.detail ? `<div class="rev">${esc(c.health.detail)}</div>` : ""}</summary>${extra}${connectionForm(a, c)}</details>`;
   }).join("");
   const adding = connUi.adding || !conns;
   return `<div class="conn-detail">
@@ -1823,12 +1839,18 @@ function adapterDetail(a) {
 }
 
 async function pageConnections() {
-  const adapters = await api("/api/connections");
+  const all = await api("/api/connections");
+  // Model AI (AO-72): where model providers are declared, kept above the systems the AI reads and writes
+  const models = all.filter((a) => MODEL_USES.has(a.name));
+  const adapters = all.filter((a) => !MODEL_USES.has(a.name));
+  const modelGroup = `<section class="conn-group" data-conn-group="models"><h3>Model AI</h3>
+    <p class="hint">Nhà cung cấp model theo chuẩn OpenAI (OpenAI, OpenRouter, Gemini, DeepSeek…) và model chạy trên máy (Ollama, LM Studio, vLLM). Model của chúng hiện ở mọi bộ chọn model.</p>
+    <div class="tile-grid">${models.map(adapterTile).join("")}</div></section>`;
   const configured = adapters.filter((a) => (a.connections || []).length);
   connUi.tab ||= configured.length ? "configured" : "all";
   const shown = connUi.tab === "configured" ? configured : adapters;
-  const open = adapters.find((a) => a.name === connUi.open);
-  const tabs = `<div class="conn-tabs">
+  const open = all.find((a) => a.name === connUi.open);
+  const tabs = `<h3>Hệ thống AI đọc và ghi</h3><div class="conn-tabs">
     <button class="${connUi.tab === "configured" ? "on" : ""}" data-conn-tab="configured">Đã cấu hình <span class="n">${configured.length}</span></button>
     <button class="${connUi.tab === "all" ? "on" : ""}" data-conn-tab="all">Tất cả <span class="n">${adapters.length}</span></button></div>`;
   // a command line or a raw HTTP API is wired by hand (regex, paths): kept apart unless already in use
@@ -1838,8 +1860,11 @@ async function pageConnections() {
   const grid = shown.length ? `<div class="tile-grid">${main.map(adapterTile).join("")}</div>`
       + (extra.length ? `<details class="tile-more" ${extra.some((a) => a.name === connUi.open) ? "open" : ""}><summary>Nâng cao: tự nối bằng lệnh CLI hoặc HTTP API</summary><div class="tile-grid">${extra.map(adapterTile).join("")}</div></details>` : "")
     : `<div class="empty">Chưa cấu hình kết nối nào. <button class="link" data-conn-tab="all">Xem tất cả</button></div>`;
-  sheet("Kết nối", tabs + grid + (open ? adapterDetail(open) : ""));
-  if (open) $(".conn-detail")?.scrollIntoView({ block: "nearest" });
+  const detail = open ? adapterDetail(open) : "";
+  const modelsOpen = open && MODEL_USES.has(open.name);
+  sheet("Kết nối", modelGroup + (modelsOpen ? detail : "") + tabs + grid + (modelsOpen ? "" : detail));
+  const focused = connUi.focus && $(`[data-conn-id="${CSS.escape(connUi.focus)}"]`);
+  (focused || (open && $(".conn-detail")))?.scrollIntoView({ block: "nearest" });
 }
 
 // ---- the document standard, layer by layer: office → team → project → epic ---------------------------------------
@@ -1942,26 +1967,76 @@ async function pageKb() {
 
 // The Jira project and Confluence space the AI uses, shown in Settings. The office keeps one
 // team record behind the scenes (where these settings live); people never see or manage teams.
-function aiSourcesHtml(team) {
+function aiSourcesHtml(team, ai) {
   if (!team) return "";
-  return `<div class="rule" data-team-form="${esc(team.id)}"><div class="h"><b>Jira và Confluence của AI</b></div>
-    <div class="b">Jira project: issue gắn nhãn «ai» trong project này thành việc. Confluence space: nơi AI tìm tài liệu. MCP server cắm thêm cho AI nằm ở Kết nối.</div>
+  return `<div class="rule" data-team-form="${esc(team.id)}"><div class="h"><b>Jira, Confluence và model của team</b></div>
+    <div class="b">Jira project: issue gắn nhãn «ai» trong project này thành việc. Confluence space: nơi AI tìm tài liệu. MCP server cắm thêm cho AI nằm ở Kết nối.
+      Model của team: dùng cho ticket của team khi ticket không tự chọn model.</div>
     <div class="form"><label>Jira project<input data-t="jira_project_key" value="${esc(team.jira_project_key || "")}" placeholder="vd. PAY"></label>
-      <label>Confluence space<input data-t="confluence_space" value="${esc(team.confluence_space || "")}" placeholder="vd. ARCH"></label><button class="btn" data-team-save="${esc(team.id)}">Lưu</button>
+      <label>Confluence space<input data-t="confluence_space" value="${esc(team.confluence_space || "")}" placeholder="vd. ARCH"></label>
+      <label>Model của team<select data-t="model">${modelOptions(ai, team.settings?.model || "", `Theo Cài đặt › AI (${ai.model})`)}</select>${browseButton()}</label>
+      <button class="btn" data-team-save="${esc(team.id)}">Lưu</button>
 </div></div>`;
 }
 
-const MODELS = [["sonnet", "Claude Sonnet (khuyên dùng)"], ["opus", "Claude Opus (mạnh nhất, tốn hơn)"], ["haiku", "Claude Haiku (nhanh, rẻ)"], ["kiro", "Kiro CLI · model mặc định của Kiro"]];
 const EFFORT_VI = { "": "Mặc định của model", low: "low · nhanh, ít suy nghĩ", medium: "medium", high: "high · suy nghĩ kỹ", xhigh: "xhigh", max: "max · tối đa, tốn nhất" };
 
-// The model <option>s of Settings › AI, the new-task form and a ticket's Model sheet (one list, AO-10): Claude models,
-// Kiro's default, and the Kiro models a session or `--list-models` named. `follow` labels a first "" option (no choice).
+// Settings › AI with the list every model picker offers: Claude, Kiro and each model provider's models (AO-72).
+async function aiSetup() {
+  const [setup, adapters] = await Promise.all([api("/api/setup"), api("/api/connections")]);
+  state.modelCatalog = modelCatalog(setup.ai, adapters);
+  setup.ai.catalog = state.modelCatalog;
+  return setup;
+}
+
+// The model <option>s of Settings › AI, the new-task form, a ticket's Model sheet and the team form (one list, AO-10,
+// AO-72), grouped by provider. `follow` labels a first "" option (no choice).
 function modelOptions(ai, current, follow) {
-  const kiro = (ai.kiro?.models || []).map((m) => [`kiro:${m.value}`, `Kiro · ${m.name}${m.name !== m.value ? ` (${m.value})` : ""}`]);
-  const all = [...MODELS, ...kiro];
-  const known = !current || all.some(([v]) => v === current) ? all : [[current, current], ...all];
-  const models = follow ? [["", follow], ...known] : known;
-  return models.map(([v, l]) => `<option value="${esc(v)}" ${v === current ? "selected" : ""}>${esc(l)}</option>`).join("");
+  return catalogOptions(ai.catalog || modelCatalog(ai, []), current, follow);
+}
+
+// The button beside a model <select> that opens the picker's panel: every model with its facts, a search box.
+const browseButton = () => `<button type="button" class="icon-btn" data-model-browse aria-label="Xem model theo nhà cung cấp" title="Xem model theo nhà cung cấp">${icon("magnifying-glass")}</button>`;
+
+let browsing = null;  // the <select> the open picker panel fills
+
+function closeModelBrowser() {
+  $("#model-browser")?.remove();
+  browsing = null;
+}
+
+function openModelBrowser(button) {
+  closeModelBrowser();
+  const row = button.closest("tr");
+  browsing = (row ? button.closest("td") : button.closest("label"))?.querySelector("select");
+  if (!browsing) return;
+  const inner = `<div class="model-browser-head"><input type="search" data-model-q placeholder="Tìm model theo tên hoặc id" aria-label="Tìm model">
+      <button type="button" class="icon-btn" data-model-close aria-label="Đóng">${icon("x-mark")}</button></div>
+    <div data-model-list>${catalogList(state.modelCatalog || [], browsing.value)}</div>`;
+  const html = row ? `<tr id="model-browser"><td colspan="${row.children.length}"><div class="model-browser" role="dialog" aria-label="Chọn model">${inner}</div></td></tr>`
+    : `<div id="model-browser" class="model-browser wide" role="dialog" aria-label="Chọn model">${inner}</div>`;
+  (row || button.closest("label")).insertAdjacentHTML("afterend", html);
+  $("[data-model-q]")?.focus();
+}
+
+function filterModelBrowser(query) {
+  const list = $("#model-browser [data-model-list]");
+  if (list) list.innerHTML = catalogList(filterCatalog(state.modelCatalog || [], query), browsing?.value);
+}
+
+function pickModel(value) {
+  if (browsing) {
+    browsing.value = value;
+    browsing.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  closeModelBrowser();
+}
+
+// Kết nối › Model AI, opened at one provider when `id` is given (the picker's "Kết nối", Settings › AI's link).
+async function openModelProviders(id = null) {
+  closeModelBrowser();
+  Object.assign(connUi, { tab: "all", open: PROVIDER_USE, adding: false, focus: id });
+  await pageConnections();
 }
 
 // The effort <option>s for `model`; the first, "", is `empty` (the model's default, or the next level's choice).
@@ -1982,17 +2057,18 @@ function modelChip(modelsJson) {
 // Model and effort of the office AI.
 function aiForm(ai) {
   return `<div class="form">
-      <label>Model<select data-ai="model">${modelOptions(ai, ai.model)}</select></label>
+      <label>Model<select data-ai="model">${modelOptions(ai, ai.model)}</select>${browseButton()}</label>
       <label>Hoặc model Kiro khác<input data-ai="kiro" placeholder="vd. claude-sonnet-4.6" title="Ghi id model của Kiro; để trống thì dùng ô Model"></label>
       <label>Effort<select data-ai="effort">${effortOptions(ai, ai.model, ai.effort, EFFORT_VI[""])}</select></label>
       <button class="btn primary" data-save-ai>Lưu</button>
       <button class="btn" data-kiro-models title="Hỏi kiro-cli các model tài khoản này dùng được">${icon("arrow-path")} Lấy model từ Kiro</button>
     </div>
+    <p><button type="button" class="link" data-model-providers>${icon("link")} Quản lý nhà cung cấp model (Kết nối › Model AI)</button></p>
     <p class="hint">Kiro tính phí theo credit: số credit mỗi lượt hiện cạnh số token. Effort chỉ áp khi model hỗ trợ mức đó; mức không hỗ trợ thì giữ mặc định.${ai.kiro?.model ? ` Phiên Kiro gần nhất chạy model <code>${esc(ai.kiro.model)}</code>.` : ""}</p>`;
 }
 
 async function pageSetup() {
-  const [s, teamList, self, restart] = await Promise.all([api("/api/setup"), api("/api/team"), api("/api/self-improve"), api("/api/restart")]);
+  const [s, teamList, self, restart] = await Promise.all([aiSetup(), api("/api/team"), api("/api/self-improve"), api("/api/restart")]);
   state.restart = restart;
   const restartButton = restartView(restart).button;
   const c = s.connections;
@@ -2051,7 +2127,7 @@ async function pageSetup() {
       <div class="b">${integrations.length ? integrations.map((a) => `${esc(a.title)}: ${a.connections.map((x) => `${esc(x.id)} (${x.enabled ? (HEALTH[x.state] || HEALTH.unconfigured)[1] : "đang tắt"}, ${x.write ? "được ghi" : "chỉ đọc"})`).join(", ")}`).join("\n")
         : "Mọi hệ thống bên ngoài (Jira, Confluence, Bitbucket Cloud hoặc Server / Data Center, GitHub…; cơ sở dữ liệu qua MCP) được nối ở trang Kết nối. Không có cũng được: AI làm trên máy này và nhờ người tạo PR."}</div>
       <div class="form"><button class="btn primary" data-page="connections">Mở Kết nối</button></div></div>
-    ${aiSourcesHtml(teamList.teams[0])}
+    ${aiSourcesHtml(teamList.teams[0], s.ai)}
     ${selfImproveHtml(self)}`);
 }
 
@@ -2146,6 +2222,11 @@ document.addEventListener("click", (e) => {
   const ds = t.dataset;
   if (ds.open) { e.preventDefault(); $("#overlay").hidden = true; openTicket(ds.open); return; }
   if (ds.chatStop !== undefined) return act(async () => { await api("/api/copilot/stop", { method: "POST" }); });
+  if (ds.modelBrowse !== undefined) { openModelBrowser(t); return; }
+  if (ds.modelClose !== undefined) { closeModelBrowser(); return; }
+  if (ds.modelPick) { pickModel(ds.modelPick); return; }
+  if (ds.modelConnect) return act(() => openModelProviders(ds.modelConnect));
+  if (ds.modelProviders !== undefined) return act(() => openModelProviders());
   if (ds.ideOpen) { e.preventDefault(); if (!$("#overlay").hidden) closeSheet(); openIde(ds.ideOpen); return; }
   if (ds.srcFile) { e.preventDefault(); return act(() => openSourceFile(ds.srcKey, ds.srcFile, ds.srcLoc)); }
   if (ds.shot) { sheet(ds.shotTitle || "Ảnh chụp", `<img class="shot-full" src="${esc(ds.shot)}" alt="${esc(ds.shotTitle || "")}">`); return; }
@@ -2304,14 +2385,15 @@ document.addEventListener("click", (e) => {
   });
   if (ds.std) return act(() => pageStandard(ds.std));
   if (ds.connTab) return act(async () => { connUi.tab = ds.connTab; await pageConnections(); });
-  if (ds.connOpen) return act(async () => { Object.assign(connUi, { open: connUi.open === ds.connOpen ? null : ds.connOpen, adding: false }); await pageConnections(); });
-  if (ds.connAdd) return act(async () => { Object.assign(connUi, { open: ds.connAdd, adding: true }); await pageConnections(); });
+  if (ds.connOpen) return act(async () => { Object.assign(connUi, { open: connUi.open === ds.connOpen ? null : ds.connOpen, adding: false, focus: null }); await pageConnections(); });
+  if (ds.connAdd) return act(async () => { Object.assign(connUi, { open: ds.connAdd, adding: true, focus: null }); await pageConnections(); });
   if (ds.connClose !== undefined) return act(async () => { Object.assign(connUi, { open: null, adding: false }); await pageConnections(); });
   if (ds.connSave !== undefined) return act(async () => {
     connUi.adding = false;
     const saved = await api("/api/connections", { method: "POST", body: connectionBody(t.closest("[data-conn-form]")) });
     const health = await api(`/api/connections/${encodeURIComponent(saved.id)}/test`, { method: "POST" });
     toast(`Đã lưu ${saved.id}: ${(HEALTH[health.state] || HEALTH.unconfigured)[1]}${health.detail ? ` — ${health.detail}` : ""}`, health.state === "error");
+    connUi.focus = saved.id;
     await pageConnections();
     if (saved.use === "mcp" && health.state === "ok") {
       // a server just saved: show its tools so people see what the AI gets and which run unattended
@@ -2342,6 +2424,7 @@ document.addEventListener("click", (e) => {
   if (ds.connTest) return act(async () => {
     const health = await api(`/api/connections/${encodeURIComponent(ds.connTest)}/test`, { method: "POST" });
     toast(`${ds.connTest}: ${(HEALTH[health.state] || HEALTH.unconfigured)[1]}${health.detail ? ` — ${health.detail}` : ""}`, health.state === "error");
+    connUi.focus = ds.connTest;  // the result and the models it found stay in view
     await pageConnections();
   });
   if (ds.connRemove) {
@@ -2535,7 +2618,9 @@ document.addEventListener("click", (e) => {
     const box = $(`[data-team-form="${CSS.escape(ds.teamSave)}"]`);
     const v = (n) => ($(`[data-t="${n}"]`, box)?.value || "").trim();
     const team = (await api("/api/team")).teams.find((t) => t.id === ds.teamSave);
-    await api(`/api/teams/${ds.teamSave}`, { method: "PUT", body: { name: team.name, jira_project_key: v("jira_project_key") || null, confluence_space: v("confluence_space") || null } });
+    // MCP servers are kept by the office as they are (their view here holds no secret): only the other settings go back
+    const settings = { ...Object.fromEntries(Object.entries(team.settings || {}).filter(([k]) => k !== "mcp_servers")), model: v("model") || null };
+    await api(`/api/teams/${ds.teamSave}`, { method: "PUT", body: { name: team.name, jira_project_key: v("jira_project_key") || null, confluence_space: v("confluence_space") || null, settings } });
     toast("Đã lưu");
     await pageSetup();
     await loadBoard();
@@ -2563,7 +2648,10 @@ function draftInput(e) {
   syncCard(c, key);
 }
 
-document.addEventListener("input", (e) => { proposalInput(e); draftInput(e); bypassInput(e); });
+document.addEventListener("input", (e) => {
+  proposalInput(e); draftInput(e); bypassInput(e);
+  if (e.target.matches?.("[data-model-q]")) filterModelBrowser(e.target.value);
+});
 
 // <details> of a card opened or closed by the person: remembered too (toggle does not bubble: capture).
 document.addEventListener("toggle", (e) => {
@@ -2669,6 +2757,7 @@ document.addEventListener("keydown", (e) => {
     const send = e.target.matches("[data-chat-input]") ? $("[data-chat-send]") : e.target.matches("[data-steer]") ? $("[data-send]", e.target.closest("[data-pane]")) : $("[data-answer-text]", e.target.closest("[data-card]"));
     if (send) { e.preventDefault(); send.click(); }
   }
+  if (e.key === "Escape" && $("#model-browser")) { closeModelBrowser(); return; }
   if (e.key === "Escape" && !$("#overlay").hidden) closeSheet();
 });
 

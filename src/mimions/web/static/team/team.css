@@ -9,7 +9,7 @@
   --line-strong: #3a3d46;
   --text: #e6e6e8;
   --muted: #9a9ba3;
-  --faint: #6c6e78;
+  --faint: #8a8c96;
   --accent: #7aa2ff;
   --accent-bg: #1d2740;
   --ok: #5cc98b;
@@ -51,16 +51,16 @@
     --line-strong: #cbc9c2;
     --text: #1d1d1b;
     --muted: #66655f;
-    --faint: #94938c;
+    --faint: #6e6d66;
     --accent: #2f5fd0;
     --accent-bg: #e7eefc;
-    --ok: #1f8a4c;
+    --ok: #18703d;
     --ok-bg: #e5f4ea;
-    --warn: #a86108;
+    --warn: #8a5006;
     --warn-bg: #fbf0dd;
     --danger: #b42323;
     --danger-bg: #fbe8e8;
-    --needs: #c2591c;
+    --needs: #a3481a;
     --needs-bg: #fdeee3;
     --add: #e3f5e8;
     --del: #fbe6e6;
@@ -385,10 +385,29 @@ table.list th { color: var(--faint); font-weight: 500; }
 .checklist .step.ok .tick { color: var(--ok); }
 .checklist .hint { margin-top: var(--gap-3); }
 
-/* focus: a quiet border instead of the browser's strong ring; keyboard focus on buttons stays visible */
+/* focus: a quiet border for the mouse; whatever Tab reaches gets a ring in the accent colour (AO-72 AC-13) */
 input:focus, textarea:focus, select:focus { outline: none; border-color: var(--line-strong); }
-button:focus { outline: none; }
-button:focus-visible { outline: 1px solid var(--line-strong); outline-offset: 1px; }
+button:focus, a:focus, summary:focus { outline: none; }
+:is(button, a, summary, input, textarea, select, [tabindex]):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* the model picker's panel (AO-72): a heading per provider, a row per model; a model that cannot run is dimmed */
+.icon-btn { background: none; border: 1px solid var(--line); border-radius: var(--radius); padding: 2px var(--gap-1); color: var(--muted); margin-left: var(--gap-1); vertical-align: middle; }
+.icon-btn:hover { color: var(--text); border-color: var(--line-strong); }
+.model-browser { border: 1px solid var(--line-strong); border-radius: var(--radius-lg); background: var(--panel); padding: var(--gap-2); max-height: 360px; overflow: auto; }
+.model-browser.wide { grid-column: 1 / -1; }
+.model-browser-head { display: flex; gap: var(--gap-2); position: sticky; top: 0; background: var(--panel); padding-bottom: var(--gap-2); }
+.model-browser-head input { flex: 1; min-width: 0; }
+.model-group h4 { margin: var(--gap-2) 0 var(--gap-1); font-size: var(--fs-sm); color: var(--muted); }
+.model-group ul { list-style: none; margin: 0; padding: 0; }
+.model-row { display: flex; align-items: center; gap: var(--gap-2); flex-wrap: wrap; border-radius: var(--radius); }
+.model-row.on { background: var(--accent-bg); }
+.model-row.off { opacity: .6; }
+.model-pick { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: var(--gap-1) var(--gap-2); overflow-wrap: anywhere; }
+.model-pick:not(:disabled):hover { background: var(--panel-2); }
+.model-pick:disabled { cursor: not-allowed; }
+.model-pick .tag { margin-left: var(--gap-1); }
+.conn-group { margin-bottom: var(--gap-4); }
+.provider-models { margin: var(--gap-2) 0; }
 .composer textarea { resize: none; }
 .chip .x { background: none; border: 0; padding: 0 0 0 var(--gap-1); color: var(--faint); }
 .chip .x:hover { color: var(--danger); }

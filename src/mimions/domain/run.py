@@ -67,6 +67,9 @@ class Usage(BaseModel):
     output_tokens: int = 0
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
+    # The part of cache_write_tokens written for 5 minutes, when the runtime tells it apart; the rest is the 1-hour
+    # write, priced higher (AO-77 BR-3). Not a fifth kind: totals never add it.
+    cache_write_5m_tokens: int = 0
     credits: float = 0.0  # what Kiro charges, in its credits (it reports credits, often no tokens)
     model: str = ""  # the model that answered (reported by the runtime, else the one asked for)
     # A model provider that reported no token count / a cost the office cannot know (AO-69): shown "không đo được", not 0
@@ -77,11 +80,13 @@ class Usage(BaseModel):
     @classmethod
     def from_sdk(cls, raw: dict[str, Any] | None) -> Usage:
         raw = raw or {}
+        creation = raw.get("cache_creation") or {}
         return cls(
             input_tokens=int(raw.get("input_tokens") or 0),
             output_tokens=int(raw.get("output_tokens") or 0),
             cache_read_tokens=int(raw.get("cache_read_input_tokens") or 0),
             cache_write_tokens=int(raw.get("cache_creation_input_tokens") or 0),
+            cache_write_5m_tokens=int(creation.get("ephemeral_5m_input_tokens") or 0) if isinstance(creation, dict) else 0,
         )
 
     def total(self) -> int:

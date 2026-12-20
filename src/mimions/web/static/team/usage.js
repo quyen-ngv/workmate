@@ -30,6 +30,14 @@ export function usageText(usage) {
   return isUnmeasured(usage) ? UNMEASURED : formatTokens(totalTokens(usage));
 }
 
+// Cache hit = cache read / (cache read + cache write + input) (AO-77 BR-4); "" when none of the three was counted.
+export function cacheHitText(usage) {
+  const read = Number(usage?.cache_read_tokens) || 0;
+  const sent = read + (Number(usage?.cache_write_tokens) || 0) + (Number(usage?.input_tokens) || 0);
+  if (!sent) return "";
+  return `cache ${((read / sent) * 100).toFixed(1).replace(".", ",")}%`;
+}
+
 export function costText(usage, usd) {
   if (!usd && (usage?.cost_unmeasured || usage?.unmeasured_runs)) return UNMEASURED;
   // a CLI's tokens priced by the office, not a cost it reported (AO-70)

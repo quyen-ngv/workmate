@@ -15,7 +15,7 @@ from mimions.security.redact import Redactor
 from mimions.store import Database
 
 EVENT_TEXT_LIMIT = 8000
-LIVE_KEYS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+LIVE_KEYS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cache_write_5m_tokens")
 
 
 class RunService:

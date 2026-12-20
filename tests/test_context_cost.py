@@ -331,7 +331,61 @@ def test_ac9_estimate_of_a_million_of_each_kind_on_opus_5_5() -> None:
 
     cost = pricing.estimate(usage)
 
-    assert cost == pytest.approx(29.20)
+    assert cost == pytest.approx(32.20)  # the cache write at the 1-hour rate since AO-77 (TC-24)
+
+
+def test_ao77_ac10_cache_write_not_split_costs_the_1_hour_rate() -> None:
+    usage = Usage(cache_write_tokens=1_000_000, model="claude-opus-5-5")
+
+    cost = pricing.estimate(usage)
+
+    assert cost == pytest.approx(8.00)  # TC-23
+
+
+def test_ao77_ac10_no_cache_write_adds_nothing() -> None:
+    usage = Usage(input_tokens=1_000_000, model="claude-opus-5-5")
+
+    cost = pricing.estimate(usage)
+
+    assert cost == pytest.approx(4.00)  # TC-32
+
+
+def test_ao77_ac10_model_without_a_price_costs_nothing() -> None:
+    usage = Usage(cache_write_tokens=1_000_000, model="kiro")
+
+    cost = pricing.estimate(usage)
+
+    assert cost == 0.0  # TC-32
+
+
+def test_ao77_ac11_cache_write_reported_as_5_minutes_costs_the_5_minute_rate() -> None:
+    usage = Usage(cache_write_tokens=1_000_000, cache_write_5m_tokens=1_000_000, model="claude-opus-5-5")
+
+    cost = pricing.estimate(usage)
+
+    assert cost == pytest.approx(5.00)  # TC-25
+
+
+def test_ao77_ac11_cache_write_partly_5_minutes_prices_each_part_at_its_rate() -> None:
+    usage = Usage(cache_write_tokens=1_000_000, cache_write_5m_tokens=400_000, model="claude-opus-5-5")
+
+    cost = pricing.estimate(usage)
+
+    assert cost == pytest.approx(6.80)  # TC-26: 0,4 × 5 + 0,6 × 8
+
+
+def test_ao77_ac11_sdk_usage_keeps_the_5_minute_cache_write() -> None:
+    raw = {"cache_creation_input_tokens": 1500, "cache_creation": {"ephemeral_5m_input_tokens": 1200, "ephemeral_1h_input_tokens": 300}}
+
+    usage = Usage.from_sdk(raw)
+
+    assert (usage.cache_write_tokens, usage.cache_write_5m_tokens) == (1500, 1200)  # TC-27
+
+
+def test_ao77_ac11_sdk_usage_without_cache_creation_has_no_5_minute_write() -> None:
+    usage = Usage.from_sdk({"cache_creation_input_tokens": 1500})
+
+    assert usage.cache_write_5m_tokens == 0  # TC-27
 
 
 @pytest.mark.parametrize(

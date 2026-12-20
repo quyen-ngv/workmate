@@ -86,7 +86,7 @@ def stage_prompt(ticket: Ticket, srcs: list[dict[str, Any]], template: str = "co
     tpl = default_templates()[template]
     stage = tpl.stage(stage_id)
     assert stage is not None
-    return prompt_pack.build(
+    prompt = prompt_pack.build(
         actor=Actor(id="copilot", position_id="ai-engineer", name="Mimions"),
         ticket=ticket,
         template=tpl,
@@ -105,7 +105,8 @@ def stage_prompt(ticket: Ticket, srcs: list[dict[str, Any]], template: str = "co
         new_comments=[],
         changes=[],
         sources=srcs,
-    ).system
+    )
+    return f"{prompt.system}\n\n{prompt.turn}"  # the rule is in the system prompt, the list in the first message (AO-77)
 
 
 # ---- AC-1, AC-2, AC-3, AC-13: found and kept ------------------------------------------------------------------
@@ -204,11 +205,17 @@ async def test_ac13_old_ticket_sources_on_next_run(office: Office, runtime: Fake
     assert await office.db.fetchone("SELECT 1 FROM ticket_sources WHERE ticket_id = ?", (ticket.id,)) is None
     (office.settings.workspaces_dir / ticket.key / "docs").mkdir(parents=True)  # a file that is not there is "missing" (AO-63)
     (office.settings.workspaces_dir / ticket.key / "docs" / "old.md").write_text("# Old\n", encoding="utf-8")
+    first_prompts: list[str] = []
+
+    async def keep_prompt(ctx: TurnCtx) -> None:
+        first_prompts.append(ctx.spec.prompt)  # the office reuses the spec for its reminder turn
+
+    runtime.scripts.append(keep_prompt)
 
     await office.scheduler.wait_idle(timeout=20)
     rows = await office.db.fetchall("SELECT ref FROM ticket_sources WHERE ticket_id = ?", (ticket.id,))
     assert [r["ref"] for r in rows] == ["docs/old.md"]
-    assert "docs/old.md — chưa đọc" in runtime.specs[0].system_prompt
+    assert "docs/old.md — chưa đọc" in first_prompts[0]
 
 
 # ---- AC-4 … AC-8: the check -------------------------------------------------------------------------------------

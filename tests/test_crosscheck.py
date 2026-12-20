@@ -143,6 +143,30 @@ async def test_a_finding_blocks_until_the_document_is_fixed(office: Office, runt
     assert checks["crosscheck_clean"] == "passed" and checks["doc_rules"] == "passed"
 
 
+def crosscheck_models(runtime: FakeRuntime) -> list[str]:
+    return [s.model for s in runtime.specs if s.system_prompt.startswith(CROSSCHECKER[:60])]
+
+
+async def test_ao77_ac8_crosscheck_run_uses_the_reviewer_stage_model(office: Office, runtime: FakeRuntime, task) -> None:
+    team, lan, minh, hung, epic, child = task
+    office.settings.ai_model = "claude-opus-5-5"
+    runtime.scripts += [write_design(office, child, epic, []), lambda ctx: _async(answer(ctx, []))]
+
+    await start(office, team, lan, child)
+
+    assert crosscheck_models(runtime) == ["claude-sonnet-5-5"]  # TC-17
+
+
+async def test_ao77_ac8_crosscheck_run_follows_the_model_the_ticket_chose(office: Office, runtime: FakeRuntime, task) -> None:
+    team, lan, minh, hung, epic, child = task
+    await office.db.execute("UPDATE tickets SET models_json = ? WHERE id = ?", (json.dumps({"model": "claude-opus-5-5"}), child.id))
+    runtime.scripts += [write_design(office, child, epic, []), lambda ctx: _async(answer(ctx, []))]
+
+    await start(office, team, lan, child)
+
+    assert crosscheck_models(runtime) == ["claude-opus-5-5"]  # TC-19
+
+
 async def _async(value):
     return value
 

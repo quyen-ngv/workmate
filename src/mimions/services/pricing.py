@@ -1,6 +1,7 @@
 """What tokens cost, to put a price on a run the runtime reported none for: one cut off by a restart or an error
-(AO-48). USD per million tokens, from platform.claude.com/docs/en/about-claude/pricing (20/12/2026); a cache write is
-priced at the 5-minute rate. A model not listed (Kiro, which charges credits, or an older Claude) costs 0."""
+(AO-48). USD per million tokens, from platform.claude.com/docs/en/about-claude/pricing (20/12/2026). A cache write is
+priced at the 1-hour rate, Claude Code's default on a subscription, except the part the runtime reports as written for
+5 minutes (AO-77 BR-3). A model not listed (Kiro, which charges credits, or an older Claude) costs 0."""
 
 from __future__ import annotations
 
@@ -13,9 +14,14 @@ from mimions.domain.run import Usage, is_kiro
 @dataclass(frozen=True)
 class Price:
     input: float
-    cache_write: float
+    cache_write: float  # written for 5 minutes
     cache_read: float
     output: float
+
+    @property
+    def cache_write_1h(self) -> float:
+        """A cache write kept for 1 hour costs twice the input."""
+        return 2 * self.input
 
 
 PRICES: dict[tuple[str, str], Price] = {
@@ -48,9 +54,11 @@ def estimate(usage: Usage) -> float:
     price = price_of(usage.model)
     if price is None:
         return 0.0
+    write_5m = min(usage.cache_write_5m_tokens, usage.cache_write_tokens)
     cost = (
         usage.input_tokens * price.input
-        + usage.cache_write_tokens * price.cache_write
+        + write_5m * price.cache_write
+        + (usage.cache_write_tokens - write_5m) * price.cache_write_1h
         + usage.cache_read_tokens * price.cache_read
         + usage.output_tokens * price.output
     )

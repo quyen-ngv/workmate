@@ -237,7 +237,7 @@ def _total(u: dict[str, int]) -> int:
 
 async def test_ac6_a_message_with_usage_sends_its_tokens() -> None:
     usage = await _consume([_msg("m1", _usage())])
-    assert usage == [{"input_tokens": 100, "output_tokens": 20, "cache_read_tokens": 1000, "cache_write_tokens": 50}]
+    assert usage == [{"input_tokens": 100, "output_tokens": 20, "cache_read_tokens": 1000, "cache_write_tokens": 50, "cache_write_5m_tokens": 0}]
     assert _total(usage[0]) == 1170
 
 

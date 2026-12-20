@@ -307,15 +307,18 @@ class ClaudeSdkRuntime:
 
         extra_args: dict[str, str | None] = {}
         system_prompt: Any
+        # The preset's per-machine sections (cwd, git status, date) move out of the system prompt, so every ticket of a
+        # stage shares its cache (AO-77); the SDK sends the flag at initialize, whichever way the prompt is passed.
+        preset = {"type": "preset", "preset": "claude_code", "exclude_dynamic_sections": True}
         if prompt_file is not None:
             # A long prompt goes in a file: on the command line it breaks the Windows limit (WinError 206).
             if spec.coding_preset:
-                system_prompt = {"type": "preset", "preset": "claude_code"}
+                system_prompt = preset
                 extra_args["append-system-prompt-file"] = str(prompt_file)
             else:
                 system_prompt = {"type": "file", "path": str(prompt_file)}
         elif spec.coding_preset:
-            system_prompt = {"type": "preset", "preset": "claude_code", "append": spec.system_prompt}
+            system_prompt = {**preset, "append": spec.system_prompt}
         else:
             system_prompt = spec.system_prompt
         mcp_servers: dict[str, Any] = {name: dict(cfg) for name, cfg in spec.mcp_servers.items() if name != INTERNAL_SERVER}
@@ -425,7 +428,7 @@ def _context_window(model_usage: dict[str, Any] | None) -> int:
     return int(entry.get("contextWindow") or 0) if isinstance(entry, dict) else 0
 
 
-USAGE_KEYS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+USAGE_KEYS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cache_write_5m_tokens")
 
 
 def _usage_growth(msg: AssistantMessage, seen: dict[str, dict[str, int]]) -> dict[str, int] | None:

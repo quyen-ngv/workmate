@@ -426,6 +426,22 @@ async def ready_soon(service: CodeIntelService, repo: Repo) -> None:
         await asyncio.sleep(0.05)
 
 
+async def test_ac1_code_outline_answers_while_the_pass_of_another_repo_holds_the_lock(tmp_path: Path) -> None:
+    service = service_in(tmp_path)
+    a, big = git_repo(tmp_path, "a"), git_repo(tmp_path, "big")
+    await service.index(a)
+    add_function(a)
+    gate, started = gated_source(service)
+    sweep = asyncio.create_task(service.ensure([big]))  # a pass that holds the lock until the gate opens
+    await wait_until(lambda: started == ["big"])
+
+    text = await asyncio.wait_for(code_tools.code_outline({"path": "gen/m1.py"}, tool_ctx(service, [a])), timeout=21)
+
+    gate.set()
+    await sweep
+    assert "f_1" in text and "đang cập nhật" in text
+
+
 async def test_ac2_code_outline_on_a_repo_left_indexing_answers_from_its_index(tmp_path: Path) -> None:
     service = service_in(tmp_path)
     a = await left_indexing(tmp_path, service)

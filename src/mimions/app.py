@@ -9,6 +9,7 @@ import logging
 import os
 import sys
 import threading
+import time
 from datetime import UTC, datetime
 from importlib import resources
 from typing import Any
@@ -94,6 +95,7 @@ from mimions.store import Database
 log = logging.getLogger(__name__)
 
 HARD_EXIT_DB_S = 5.0  # what the hard exit gives office.db to close before the process goes
+MERGE_POLL_S = 0.5  # how often the hard exit looks whether the merge it waits for has ended
 
 
 class Office:
@@ -300,14 +302,14 @@ class Office:
             self.telegram = None
 
     async def close(self, *, hard_exit_s: float | None = None) -> None:
-        """Stop everything. `hard_exit_s` (`mimions serve`): once no merge writes to git any more, the process exits
-        with `exit_code` after that many seconds even if closing hangs (AO-86: an index thread kept it alive 10 min)."""
+        """Stop everything. `hard_exit_s` (`mimions serve`): the process exits with `exit_code` that many seconds after
+        closing began even if it hangs, never while a merge writes to git (AO-86: an index thread kept it alive 10 min)."""
+        if hard_exit_s is not None:
+            self._exit_after(hard_exit_s)
         self.codeintel.stop()
         await self.scheduler.shutdown()
         await self.automations.shutdown()
         await self.merges.close()
-        if hard_exit_s is not None:
-            self._exit_after(hard_exit_s)
         await self.ui.close()
         for task in self._tasks:
             task.cancel()
@@ -328,6 +330,8 @@ class Office:
         loop = asyncio.get_running_loop()
 
         def hard_exit() -> None:
+            while self.merges.merging():  # a merge cut halfway leaves main half written (Owner, AO-86 CD-2)
+                time.sleep(MERGE_POLL_S)
             log.warning("the office did not stop within %ss: exiting with code %s", seconds, self.exit_code)
             # office.db closed cleanly when the loop still turns; a write left half done is rolled back at the next open
             with contextlib.suppress(Exception):

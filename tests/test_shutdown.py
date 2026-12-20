@@ -39,11 +39,11 @@ async def until(check: object, timeout: float = 5) -> None:
         await asyncio.sleep(0.02)
 
 
-async def close_hanging(office: Office, monkeypatch: pytest.MonkeyPatch) -> list[int]:
-    """Close the office with a part that never finishes; returns the codes os._exit was called with."""
+async def close_hanging(office: Office, monkeypatch: pytest.MonkeyPatch, part: object, method: str) -> list[int]:
+    """Close the office with `part.method` never finishing; returns the codes os._exit was called with."""
     exits: list[int] = []
     monkeypatch.setattr(os, "_exit", exits.append)
-    monkeypatch.setattr(office.ui, "close", asyncio.Event().wait)
+    monkeypatch.setattr(part, method, asyncio.Event().wait)
     office.request_exit(RESTART_EXIT)
     closing = asyncio.create_task(office.close(hard_exit_s=0.1))
     await until(lambda: exits)
@@ -56,15 +56,45 @@ async def close_hanging(office: Office, monkeypatch: pytest.MonkeyPatch) -> list
 async def test_ac7_a_close_that_hangs_exits_hard_with_the_code_asked_for(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     office = await opened_office(tmp_path)
 
-    exits = await close_hanging(office, monkeypatch)
+    exits = await close_hanging(office, monkeypatch, office.ui, "close")
 
     assert exits == [RESTART_EXIT]
+
+
+async def test_ac7_a_scheduler_that_never_stops_still_ends_in_a_hard_exit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    office = await opened_office(tmp_path)
+
+    exits = await close_hanging(office, monkeypatch, office.scheduler, "shutdown")
+
+    assert exits == [RESTART_EXIT]
+
+
+async def test_ac7_the_hard_exit_waits_while_a_merge_writes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    office = await opened_office(tmp_path)
+    exits: list[int] = []
+    polls: list[bool] = []
+    merging = threading.Event()
+    merging.set()
+    monkeypatch.setattr(os, "_exit", exits.append)
+    monkeypatch.setattr(office.ui, "close", asyncio.Event().wait)
+    monkeypatch.setattr(office.merges, "merging", lambda: polls.append(True) or merging.is_set())
+    closing = asyncio.create_task(office.close(hard_exit_s=0.05))
+
+    await until(lambda: len(polls) >= 2)
+    exited_while_merging = list(exits)
+
+    merging.clear()
+    await until(lambda: exits)  # the timer's thread must end on the fake os._exit, never on the real one
+    closing.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await closing
+    assert exited_while_merging == []
 
 
 async def test_ac7_the_hard_exit_closes_office_db_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     office = await opened_office(tmp_path)
 
-    await close_hanging(office, monkeypatch)
+    await close_hanging(office, monkeypatch, office.ui, "close")
 
     with pytest.raises(RuntimeError, match="Database is not open"):
         _ = office.db.conn

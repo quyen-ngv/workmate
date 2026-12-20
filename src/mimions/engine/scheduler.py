@@ -293,6 +293,11 @@ class Scheduler:
             # is closed; the wake runs when BLOCKERS_RESOLVED is coalesced into it
             await self._wait(wake, "queue", fronts[0])
             return False
+        if not wake.is_change and (blockers := await office.tickets.open_blockers(ticket.id)):
+            # checkout would refuse the run and close the wake with its comments: it stays pending until
+            # BLOCKERS_RESOLVED is coalesced into it
+            await self._wait(wake, "blocker", blockers[0])
+            return False
         # The stage is done and its gate card is open: the comments reach the AI after the answer.
         if ticket.stage and only_comments(wake.payload.get("reasons", [])) and await office.stages.waits_for_card(ticket):
             await office.waits.end(ticket.id)  # a wait for a person: counted from the card itself, never twice

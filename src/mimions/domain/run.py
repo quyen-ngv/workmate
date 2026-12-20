@@ -44,6 +44,11 @@ class WakeRequest(BaseModel):
     not_before: str | None = None
     created_at: str = ""
 
+    @property
+    def is_change(self) -> bool:
+        """A requirement change is among its reasons: it reaches the owner of a blocked ticket too."""
+        return any(reason.get("change") for reason in self.payload.get("reasons", []))
+
 
 def is_kiro(model: str | None) -> bool:
     """A model "kiro" / "kiro:<model>" runs on the Kiro CLI; anything else on Claude."""

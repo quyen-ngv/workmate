@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from mimions import proctree
 from mimions.core.http import node_ca_file
+from mimions.core.schedule import local_now
 from mimions.domain.cli_agents import KIRO, cli_model, profile_of
 from mimions.domain.errors import Conflict, OfficeError
 from mimions.domain.run import Run, RunKind, RunStatus, TurnResult, TurnStatus, Usage, WakeRequest, WakeSource
@@ -169,7 +170,8 @@ class Executor:
                     guidelines=compiled.guideline_lines(),
                 )
                 system, prompt = pack.system, pack.turn
-                rules = pack.parts.get("rules", "")
+                gate.stats.offered = pack.offered
+                rules =pack.parts.get("rules", "")
                 if rules:  # what the team rules cost in each turn, to judge RULES_LIMIT by (AO-48)
                     title = f"Rules của stage {stage_run.stage}: {len(rules) // 4} token"
                     await office.runs.event(run_id, "rules_size", {"title": title, "tokens": len(rules) // 4})
@@ -464,6 +466,7 @@ class Executor:
         redo = await office.doccontext.redo_block(ticket, stage, stage_run, reasons) if reasons else ""
         sources = await office.sources.list(ticket) + await office.sources.basis(ticket, stage, stage_run.id) if "sources_read" in stage.checks else None
         documents = await office.tickets.list_documents(ticket.id)
+        conventions = context.convention_block(project)
         return prompt_pack.build(
             actor=actor,
             ticket=ticket,
@@ -472,7 +475,7 @@ class Executor:
             stage_run=stage_run,
             language=office.settings.language,
             team_name=team.name if team else None,
-            project_line=context.project_line(project, cwd),
+            project_line=context.project_line(project, cwd, conventions=conventions),
             dossier=dossier.body if dossier else "",
             guidelines=guidelines,
             memories=known["memories"],
@@ -492,6 +495,7 @@ class Executor:
             redo=redo,
             directives=await office.stages.directives(ticket),
             requirements_rev=next((d.approved_revision for d in documents if d.key == "requirements"), None),
+            conventions=conventions,
         )
 
     async def _chat_memories_to_tell(
@@ -963,7 +967,7 @@ class Executor:
             await office.tickets.transition(
                 ticket.id, S.IN_REVIEW, by="office", run_id=run_id, comment="Lượt chạy kết thúc mà chưa chốt trạng thái; bạn xem giúp."
             )
-        elif current.status == S.TODO and run_id not in office.stages.finished_runs:
+        elif current.status == S.TODO and run_id not in office.stages.finished_runs and not _scheduled(current):
             await self._continue_later(actor_id, ticket.id, run_id)
         office.stages.finished_runs.discard(run_id)
         return RunStatus.SUCCEEDED, None
@@ -990,7 +994,7 @@ class Executor:
             return
         not_before = (datetime.now(UTC) + timedelta(seconds=20)).isoformat(timespec="seconds")
         await self.office.wakes.enqueue(
-            actor_id, WakeSource.MANUAL, ticket_id=ticket_id, payload={"continuation": streak + 1}, not_before=not_before
+            actor_id, WakeSource.CONTINUATION, ticket_id=ticket_id, payload={"continuation": streak + 1}, not_before=not_before
         )
 
     async def _fallback(self, ticket: Ticket, run_id: str, note: str, to: TicketStatus = S.TODO) -> None:
@@ -1098,6 +1102,11 @@ def _price_cli_turn(result: TurnResult, model: str) -> None:
         return
     result.cost_usd = pricing.estimate(result.usage.model_copy(update={"model": cli_model(result.usage.model)}))
     result.usage.cost_estimated = True
+
+
+def _scheduled(ticket: Ticket) -> bool:
+    """A ticket with no workflow waits for its date (AO-92 "Đang hẹn"); with a workflow the date is a deadline."""
+    return ticket.stage is None and ticket.due_at is not None and ticket.due_at > local_now().date().isoformat()
 
 
 def _tokens(usage: Usage) -> int:

@@ -3,11 +3,13 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import AsyncIterator
+from datetime import timedelta
 
 import pytest
 
 from mimions.app import Office
 from mimions.config import Settings
+from mimions.core.schedule import local_now
 from mimions.domain.ids import new_id
 from mimions.domain.run import RateLimit, Run, RunKind, RunStatus, TurnResult, TurnStatus, WakeSource
 from mimions.domain.work import TicketStatus as S
@@ -269,6 +271,74 @@ async def test_running_out_of_steps_continues_in_a_new_run(office, runtime):
     assert run.status == RunStatus.SUCCEEDED and "làm tiếp" in (run.error or "")
     [wake] = await office.wakes.pending()
     assert wake.ticket_id == t.id and wake.payload["reasons"][0]["continuation"] == 1
+
+
+async def progress_then_todo(ctx: TurnCtx):
+    await ctx.office("ticket_set_status", {"status": "todo", "comment": "Xong phần mở đầu, làm tiếp phần sau"})
+
+
+async def test_ac1_todo_run_queues_wake_with_continuation_source(office, runtime):
+    minh = await hire(office, "writer", "Minh")
+    runtime.scripts.append(progress_then_todo)
+    await office.tickets.create("Viết hướng dẫn cài đặt", assignee_actor_id=minh.id)
+
+    await office.scheduler.wait_idle(timeout=10)
+
+    [wake] = await office.wakes.pending()
+    assert wake.source == WakeSource.CONTINUATION
+
+
+async def test_ac1_continuation_run_prompt_says_no_person_woke_you(office, runtime):
+    minh = await hire(office, "writer", "Minh")
+    prompts: list[str] = []
+
+    async def finish(ctx: TurnCtx):
+        prompts.append(ctx.spec.prompt)  # the executor reuses the spec for a reminder: keep the opening prompt
+        await ctx.office("ticket_set_status", {"status": "done", "comment": "Hướng dẫn cài đặt đã viết xong"})
+
+    runtime.scripts += [progress_then_todo, finish]
+    await office.tickets.create("Viết hướng dẫn cài đặt", assignee_actor_id=minh.id)
+    await office.scheduler.wait_idle(timeout=10)
+    await office.db.execute("UPDATE wake_requests SET not_before = NULL WHERE status = 'pending'")
+
+    await office.scheduler.wait_idle(timeout=10)
+
+    assert "no person woke you" in prompts[0]
+
+
+async def test_ac2_todo_run_on_ticket_waiting_for_future_date_queues_no_wake(office, runtime):
+    minh = await hire(office, "writer", "Minh")
+    runtime.scripts.append(progress_then_todo)
+    tomorrow = (local_now() + timedelta(days=1)).date().isoformat()
+    await office.tickets.create("Đo lại chi phí prompt", assignee_actor_id=minh.id, due_at=tomorrow)
+
+    await office.scheduler.wait_idle(timeout=10)
+
+    assert await office.wakes.pending() == []
+
+
+@pytest.mark.parametrize("due_at", [None, "2020-01-03"])
+async def test_ac3_todo_run_on_ticket_past_due_or_undated_still_continues(office, runtime, due_at):
+    minh = await hire(office, "writer", "Minh")
+    runtime.scripts.append(progress_then_todo)
+    t = await office.tickets.create("Đo lại chi phí prompt", assignee_actor_id=minh.id, due_at=due_at)
+
+    await office.scheduler.wait_idle(timeout=10)
+
+    [wake] = await office.wakes.pending()
+    assert wake.ticket_id == t.id
+
+
+async def test_ac3_todo_run_on_ticket_due_today_still_continues(office, runtime):
+    minh = await hire(office, "writer", "Minh")
+    runtime.scripts.append(progress_then_todo)
+    today = local_now().date().isoformat()
+    t = await office.tickets.create("Đo lại chi phí prompt", assignee_actor_id=minh.id, due_at=today)
+
+    await office.scheduler.wait_idle(timeout=10)
+
+    [wake] = await office.wakes.pending()
+    assert wake.ticket_id == t.id
 
 
 async def test_one_ticket_never_gets_two_runs(office, runtime):

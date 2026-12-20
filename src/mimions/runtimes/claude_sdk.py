@@ -51,6 +51,9 @@ PROMPT_ARG_LIMIT = 8000
 INTERNAL_SERVER = "office"
 LIVE_IDLE_S = 600.0  # a live chat session nobody wrote to for this long is closed (resumed from the store later)
 SHELLS = {"Bash": "sh", "PowerShell": "ps"}  # shell tools whose commands the office limits (engine/command_guard.py)
+# The CLI loads the machine owner's auto-memory (MEMORY.md) and CLAUDE.md files whatever setting_sources says: an
+# actor sees only the data of its ticket and team (AO-95). Set last, so no spec or machine env turns them back on.
+PRIVATE_SOURCES_OFF = {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1"}
 
 
 @dataclass
@@ -354,7 +357,7 @@ class ClaudeSdkRuntime:
             # The CLI then gives the model a StructuredOutput tool and returns its input as ResultMessage.structured_output.
             output_format={"type": "json_schema", "schema": spec.output_schema} if spec.output_schema else None,
             cli_path=self.cli_path,
-            env={"CLAUDE_AGENT_SDK_CLIENT_APP": "mimions/0.1", **_bash_timeouts(ctx.guard), **spec.env},
+            env={"CLAUDE_AGENT_SDK_CLIENT_APP": "mimions/0.1", **_bash_timeouts(ctx.guard), **spec.env, **PRIVATE_SOURCES_OFF},
             extra_args=extra_args,
         )
 

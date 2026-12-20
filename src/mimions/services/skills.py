@@ -43,6 +43,7 @@ def slug(text: str) -> str:
 
 
 ARCHIVE = ".archive"  # <root>/.archive/actors/<AI>/<skill>: never scanned by list()
+DRAFTS = ".drafts"  # <root>/.drafts/actors/<AI>/<skill>: proposed after a ticket, not in prompts until confirmed (AO-78)
 
 
 def _utcnow() -> datetime:
@@ -457,6 +458,51 @@ class SkillService:
                 await self._commit(f"{author}: save {ref.name}/{path}", author)
         await self.touch_patch(ref)
         return self._load(ref)
+
+    def _draft_dir(self, ref: SkillRef) -> Path:
+        if ref.scope != SkillScope.ACTOR:
+            raise SkillError("Chỉ có skill nháp của một AI (phạm vi actors)")
+        self._dir(ref)  # checks the name and the owner
+        return self.root / DRAFTS / "actors" / ref.owner / ref.name
+
+    async def save_draft(self, ref: SkillRef, description: str, body: str, *, author: str) -> Skill:
+        """Write a proposed skill where list() does not look, so no prompt has it until a person confirms it."""
+        description = " ".join(description.split())[:300]
+        if not description:
+            raise SkillError("Cần mô tả: skill dùng khi nào")
+        if len(body.encode()) > MAX_BYTES:
+            raise SkillError("Skill quá dài")
+        folder = self._draft_dir(ref)
+        front = {"name": ref.name, "description": description, "metadata": {"created_by": author, "updated_by": author}}
+        async with self._lock:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "SKILL.md").write_text(
+                "---\n" + yaml.safe_dump(front, allow_unicode=True, sort_keys=False) + "---\n\n" + body.strip() + "\n",
+                encoding="utf-8",
+            )
+        return self._load(ref, folder=folder)
+
+    async def confirm_draft(self, ref: SkillRef, *, author: str) -> Skill:
+        """Move a proposed skill among the actor's skills. Refuses (422) when a skill already uses the name; nothing is
+        overwritten."""
+        async with self._lock:
+            src = self._draft_dir(ref)
+            if not (src / "SKILL.md").exists():
+                raise NotFound(f"Skill nháp '{ref.name}' không còn")
+            dest = self._dir(ref)
+            if dest.exists():
+                raise SkillError(f"Không xác nhận được: đã có skill '{ref.name}'. Đổi tên hoặc xoá skill đó trước")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(src), str(dest))
+            await self._commit(f"{author}: confirm skill actors/{ref.owner}/{ref.name}", author)
+        await self.touch_patch(ref)
+        skill = self._load(ref)
+        self.bus.publish("skill.saved", skill=skill.model_dump(), author=author)
+        return skill
+
+    async def drop_draft(self, ref: SkillRef) -> None:
+        async with self._lock:
+            shutil.rmtree(self._draft_dir(ref), ignore_errors=True)
 
     async def delete(self, ref: SkillRef, *, author: str, path: str | None = None) -> None:
         async with self._lock:

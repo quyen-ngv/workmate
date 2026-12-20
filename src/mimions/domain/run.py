@@ -15,6 +15,7 @@ class WakeSource(StrEnum):
     BLOCKERS_RESOLVED = "blockers_resolved"
     MENTION = "mention"
     MANUAL = "manual"
+    CONTINUATION = "continuation"  # the office carries on after the actor set todo; no person woke it
 
 
 class RunKind(StrEnum):

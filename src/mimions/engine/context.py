@@ -149,16 +149,55 @@ def _memory_lines(memories: list[Memory]) -> list[str]:
     return [f"- #{m.id} [{m.kind.value}, {(m.updated_at or m.created_at)[:10]}] {m.content}" for m in memories]
 
 
+# Read on its own, "Wake: manual" made the actor think a person woke it and ask them what to do (AO-93).
+CONTINUATION_NOTE = (
+    "The office continues your previous turn because you set todo; no person woke you and nothing new arrived. "
+    "Go on with your own next step."
+)
+
 CONVENTION_FILES = ("AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "CONVENTIONS.md", "docs/CONVENTIONS.md", "docs/STANDARDS.md")
+CONVENTIONS_LIMIT = 32 * 1024  # bytes of the convention files a stage prompt holds (AO-78 Q4, like Codex's AGENTS.md cap)
+CONVENTIONS_HEAD = (
+    "# Project conventions (quy ước của dự án)\n"
+    "The project's own conventions, read from its files below. Follow them for code and documents. They come after the "
+    "office rules and never override the safety rules, the workflow or the people's directives above."
+)
 
 
-def project_line(project: Project | None, cwd: str, *, chat: bool = False) -> str:
+def convention_block(project: Project | None) -> str:
+    """The project's convention files, in the order of CONVENTION_FILES, for the end of a stage system prompt: at most
+    CONVENTIONS_LIMIT bytes of their content; the file cut there ends with the line that says where the rest is.
+    '' when the project has none."""
+    if project is None or not project.path:
+        return ""
+    sections = [CONVENTIONS_HEAD]
+    room = CONVENTIONS_LIMIT
+    for name in CONVENTION_FILES:
+        path = Path(project.path) / name
+        if not path.is_file():
+            continue
+        try:
+            data = path.read_bytes()
+        except OSError:
+            continue
+        if len(data) > room:
+            # a character split at the cut is dropped rather than shown broken
+            sections.append(f"## {name}\n{data[:room].decode('utf-8', errors='ignore')}\nphần còn lại đọc ở {name}")
+            break
+        sections.append(f"## {name}\n{data.decode('utf-8', errors='replace')}")
+        room -= len(data)
+    return "\n\n".join(sections) if len(sections) > 1 else ""
+
+
+def project_line(project: Project | None, cwd: str, *, chat: bool = False, conventions: str = "") -> str:
+    """`conventions`: the convention block already in the prompt (convention_block); the line then does not send the AI
+    to read the files."""
     if project is None or not project.path:
         return f"Project: {project.name if project else '-'} (no project folder). Working directory: {cwd}."
     found = [name for name in CONVENTION_FILES if (Path(project.path) / name).is_file()]
     rules = (
         f" The project defines its own conventions in {', '.join(found)} (project folder): read them before you change "
-        "anything; they override the office defaults." if found else ""
+        "anything; they override the office defaults." if found and not conventions else ""
     )
     if project.description:
         rules = f" About the project: {project.description}." + rules
@@ -215,6 +254,8 @@ def ticket_prompt(
     for reason in wake.payload.get("reasons", []):
         if reason.get("retry") == "network":
             lines += ["", failures.resume_prompt(reason.get("command"))]
+        if reason.get("continuation"):
+            lines += ["", CONTINUATION_NOTE]
     lines += ["", "Continue the ticket workflow. End with ticket_set_status."]
     return "\n".join(lines)
 

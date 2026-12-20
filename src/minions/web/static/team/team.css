@@ -419,7 +419,7 @@ button:focus, a:focus, summary:focus { outline: none; }
 .model-browser-head { display: flex; gap: var(--gap-2); position: sticky; top: 0; background: var(--panel); padding-bottom: var(--gap-2); }
 .model-browser-head input { flex: 1; min-width: 0; }
 /* a model <select> and its picker button on one row (AO-103 AC-1) */
-.model-field { display: flex; align-items: center; gap: var(--gap-1); min-width: 0; }
+.model-field { display: flex; align-items: stretch; gap: var(--gap-1); min-width: 0; }
 .model-field select { flex: 1; min-width: 0; }
 .model-field .icon-btn { margin-left: 0; flex: none; }
 .model-kiro-id { margin-top: var(--gap-2); }

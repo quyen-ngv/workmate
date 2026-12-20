@@ -882,7 +882,7 @@ def review_acs(requirements: str, handoff: str) -> list[dict[str, str]]:
         if key in tagged:
             first = body.strip().splitlines()[0].strip() if body.strip() else ""
             title = AC_HEAD.sub("", first)[:200]  # the pane shows the id apart (AO-103 AC-7)
-            items.append({"id": key, "title": title or key,"how": how_to_check(body) or "", "done": handoff_line(handoff, key) or NO_HANDOFF_LINE})
+            items.append({"id": key, "title": title or key, "how": how_to_check(body) or "", "done": handoff_line(handoff, key) or NO_HANDOFF_LINE})
     return items
 
 

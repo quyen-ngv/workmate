@@ -81,9 +81,8 @@ class Executor:
         assert wake.ticket_id is not None
         await office.runs.start(Run(id=run_id, actor_id=actor.id, kind=RunKind.TICKET, ticket_id=wake.ticket_id))
 
-        change_wake = any(r.get("change") for r in wake.payload.get("reasons", []))
         try:
-            ticket = await office.tickets.checkout(wake.ticket_id, actor.id, run_id, ignore_blockers=change_wake)
+            ticket = await office.tickets.checkout(wake.ticket_id, actor.id, run_id, ignore_blockers=wake.is_change)
         except Conflict as exc:
             await office.runs.event(run_id, "skipped", {"reason": str(exc)})
             await office.runs.finish(run_id, RunStatus.CANCELLED, error=str(exc))

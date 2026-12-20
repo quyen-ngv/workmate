@@ -37,6 +37,8 @@ MAX_FILE_BYTES = 1_000_000
 TEST_DIRS = {"test", "tests", "testing", "__tests__", "spec"}
 # test_related (AO-62): files at most, files per runner call, seconds for all its calls
 RELATED_LIMIT, RELATED_BATCH, RELATED_BUDGET_S = 15, 5, 300.0
+# pytest's summary line of a red test: "FAILED tests/a.py::test_x[a b] - AssertionError: …" (the id stops at " - ")
+FAILED_LINE = re.compile(r"^FAILED ([^\s\[]+(?:\[[^\]]*\])?)", re.MULTILINE)
 
 
 @dataclass
@@ -269,7 +271,7 @@ def commands_for(profile: dict[str, Any], full: list[list[str]], tests: list[str
             continue
         # a runner gets only the files of its language: pytest exits 5 on a .mjs file before running any test (AO-16)
         tool = next(tool for arg in argv for tool in TAKES_FILES if tool in arg)
-        own = [f for f in tests if f.lower().endswith(RUNNER_FILES[tool])]
+        own = [f for f in tests if f.split("::")[0].lower().endswith(RUNNER_FILES[tool])]  # a file or a pytest node id
         if own:
             out.append([*argv, *own])
     return out or None
@@ -278,6 +280,16 @@ def commands_for(profile: dict[str, Any], full: list[list[str]], tests: list[str
 def takes_files(argv: list[str]) -> bool:
     """A known runner, that takes test files as trailing arguments."""
     return any(tool in arg for arg in argv for tool in TAKES_FILES)
+
+
+def runs_pytest(argv: list[str]) -> bool:
+    return any("pytest" in arg or "py.test" in arg for arg in argv)
+
+
+def failed_tests(output: str) -> list[str]:
+    """The node ids of pytest's `FAILED <nodeid>` lines, in order, each once; ERROR lines (collection, fixtures) are not
+    tests that ran red."""
+    return list(dict.fromkeys(FAILED_LINE.findall(output)))
 
 
 def gate_tests(ws: Path, main: str, listed: list[str]) -> list[str] | None:

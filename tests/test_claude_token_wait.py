@@ -51,7 +51,7 @@ async def office(tmp_path, monkeypatch, runtime, cli) -> AsyncIterator[Office]:
 
 
 def _fake_token() -> str:
-    return f"sk-ant-oat01-{secrets.token_urlsafe(32)}"
+    return f"oauth-gia-{secrets.token_urlsafe(32)}"
 
 
 def _fails_with(error: str):

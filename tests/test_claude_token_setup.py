@@ -7,7 +7,7 @@ from mimions.services.claude_login import ClaudeLogin
 
 from .test_web import HEADERS, client, login  # noqa: F401  (fixture re-export)
 
-TOKEN = "sk-ant-oat01-Gm7xQ2tLr9VbN4kWp8sEz3HdYc6FjA1uT5oKi0"
+TOKEN = "oauth-gia-token-cua-office-cho-api-cai-dat"
 
 
 def test_ac10_setup_tra_trang_thai_da_nhap_khong_tra_token(client, tmp_path):  # noqa: F811

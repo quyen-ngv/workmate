@@ -33,7 +33,7 @@ from .test_claude_private_sources_cli import BUNDLED_CLI, MODEL, _AllowGate
 ENV_PROMPT = "KIEM_ENV"  # the fake API answers this prompt with a Bash call that prints the environment
 ENV_COMMAND = 'env; printenv CLAUDE_CODE_OAUTH_TOKEN; echo "VAL=$CLAUDE_CODE_OAUTH_TOKEN"'
 RESET_AT = 1_893_456_000  # 2030-01-01 00:00 UTC, in the reset header
-OWNER_TOKEN = "sk-ant-oat01-fake-owner-sign-in"
+OWNER_TOKEN = "oauth-gia-chu-may-dang-nhap"
 
 pytestmark = pytest.mark.skipif(not BUNDLED_CLI.exists(), reason="the Claude CLI bundled with claude-agent-sdk is not installed")
 
@@ -98,7 +98,7 @@ class _Office:
     server: ThreadingHTTPServer
     store: DbSessionStore
     email: str = field(default_factory=lambda: f"chu-may-{secrets.token_hex(6)}@example.com")
-    token: str = field(default_factory=lambda: f"sk-ant-oat01-fake{secrets.token_hex(16)}")
+    token: str = field(default_factory=lambda: f"oauth-gia-{secrets.token_hex(16)}")
 
     def __post_init__(self) -> None:
         self.login = ClaudeLogin(self.data_dir, Redactor())

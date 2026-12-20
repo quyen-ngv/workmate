@@ -11,7 +11,7 @@ from playwright.async_api import Page, Route, expect
 from .test_answered_cards import browser  # noqa: F401  (fixture)
 from .test_ui_overhaul import FakeOffice, open_page
 
-TOKEN = "sk-ant-oat01-Gm7xQ2tLr9VbN4kWp8sEz3HdYc6FjA1uT5oKi0"
+TOKEN = "oauth-gia-token-cua-office-cho-trang-cai-dat"
 
 
 class TokenOffice(FakeOffice):

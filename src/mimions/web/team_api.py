@@ -791,6 +791,10 @@ class AiBody(BaseModel):
     effort: str | None = None  # "" = the model's default
 
 
+class LearnBody(BaseModel):
+    model: str  # the model of the run after a ticket is done (AO-78)
+
+
 def _argv(text: str) -> list[str] | list[list[str]] | None:
     """The commands of a form field, one per line, quotes respected: one line → an argv list (as before), several
     → a list of argv lists (run in order). None when empty; 422 for a quote that is never closed."""
@@ -922,6 +926,7 @@ def register_setup(app: FastAPI, office: Office) -> None:
             "ai": {
                 "name": office.settings.ai_name, "model": office.settings.ai_model or office.settings.default_model,
                 "effort": office.settings.ai_effort or "", "efforts": list(EFFORTS), "kiro": KiroAcpRuntime.options(),
+                "learn_model": office.settings.learn_model,
             },
             "tests": _tests_setup(office.settings),
             "budget": {"ticket_usd": office.settings.cost_cap_ticket_usd, "stage_usd": office.settings.cost_cap_stage_usd},
@@ -1085,6 +1090,20 @@ def register_setup(app: FastAPI, office: Office) -> None:
         path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
         return {"ok": True, "model": model, "effort": effort}
 
+    @app.post("/api/setup/learn")
+    async def setup_learn(body: LearnBody) -> dict[str, Any]:
+        import yaml
+
+        model = body.model.strip()
+        if not model:
+            raise HTTPException(422, "Chọn model")
+        office.settings.learn_model = model
+        path = office.settings.config_path
+        data = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}) if path.exists() else {}
+        data["learn_model"] = model
+        path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+        return {"ok": True, "model": model}
+
     @app.post("/api/setup/tests")
     async def setup_tests(body: TestsBody) -> dict[str, Any]:
         """What the office's test checks run: the tests a change needs ("changed") or the whole suite ("all")."""
@@ -1126,10 +1145,11 @@ def register_setup(app: FastAPI, office: Office) -> None:
     @app.get("/api/metrics")
     async def metrics(project: str = "", days: float = 30) -> dict[str, Any]:
         """Outcome numbers of the stage-flow tickets (services/metrics.py): merges, cost, gates sent back, failing checks."""
-        from mimions.services.metrics import outcome, waits
+        from mimions.services.metrics import outcome, tracking, waits
 
         data = await outcome(office.db, project_id=project or None, days=days)
         data["waits"] = await waits(office.db, project_id=project or None, days=days)
+        data["tracking"] = await tracking(office.db, project_id=project or None, days=days)
         data["projects"] = [{"id": p.id, "name": p.name} for p in await office.projects.list() if not p.is_default]
         return data
 

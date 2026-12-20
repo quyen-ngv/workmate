@@ -77,6 +77,7 @@ class Settings(BaseModel):
     ai_name: str = "Mimions"  # the single AI engineer every team works with
     ai_model: str | None = None  # None = default_model; "kiro" / "kiro:<id>" runs it on Kiro CLI
     ai_effort: str | None = None  # low | medium | high | xhigh | max (how hard the model thinks); None = its default
+    learn_model: str = "haiku"  # the run after a ticket is done that proposes skills, memories and KB items (AO-78)
     jira_poll_s: float = 60  # Jira mirror interval in seconds (0 = off)
     stall_after_s: float = 900  # watchdog: a run with no event for this long is stalled (stages not listed below)
     stall_after_s_by_stage: dict[str, float] = {"understand": 600, "build": 900}

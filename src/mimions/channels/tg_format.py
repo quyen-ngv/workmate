@@ -315,6 +315,12 @@ def card(item: dict[str, Any], web: str = "") -> tuple[str, list[list[Button]]]:
         return text, [[btn("✅ Tạo ticket", "y"), btn("Bỏ", "n")]]
     if kind == "propose_tickets":
         return proposal_card(p, btn)
+    if kind == "review_learned":
+        items = p.get("items") or []
+        head = f"💡 <b>AI đề xuất ghi nhớ {len(items)} mục</b> · {esc(p.get('ticket'))}"
+        lines = [f"{esc(it.get('n'))}. [{esc(it.get('type'))}] <b>{esc(it.get('title'))}</b>: {esc(str(it.get('text') or '')[:200])}" for it in items]
+        hint = "\n\n<i>Chọn giữ / bỏ từng mục trên web.</i>"
+        return f"{head}\n{fit_lines(lines, max(0, LIMIT - len(head) - len(hint) - 50))}{hint}", [[btn("✅ Giữ hết", "y"), btn("🗑 Bỏ hết", "n")]]
     if kind == "approve_automation":
         steps = "\n".join(f"{i}. {esc(step_label(s))}" for i, s in enumerate(p.get("steps") or [], 1))
         code = p.get("code") or {}
@@ -371,7 +377,7 @@ def response_for(item: dict[str, Any], choice: str) -> dict[str, Any]:
         return {"confirmed": True}
     if kind == "approve_automation":
         return {"approved": True, "run_now": choice == "y"}
-    if kind in ("approve_stage", "env_access", "propose_tickets"):
+    if kind in ("approve_stage", "env_access", "propose_tickets", "review_learned"):
         return {"approved": choice == "y"}
     if kind == "approve_access" and choice in ("gw", "gd"):
         return {"approved": True, "access": "worktree" if choice == "gw" else "direct"}
@@ -398,6 +404,8 @@ def verdict(item: dict[str, Any]) -> str:
         if not r.get("approved"):
             return "🗑 Đã bỏ hết"
         return f"✅ Đã tạo {', '.join(r.get('created') or [])}" if r.get("created") else "✅ Đã duyệt"
+    if kind == "review_learned":
+        return f"✅ Đã giữ {len(r.get('kept') or [])} mục" if r.get("kept") else "🗑 Đã bỏ hết"
     if kind == "env_access":
         if not r.get("approved"):
             return "⛔ Không cấp quyền"

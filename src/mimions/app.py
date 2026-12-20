@@ -53,6 +53,7 @@ from mimions.services.infra import InfraService
 from mimions.services.interactions import InteractionService
 from mimions.services.jira import JiraMirror
 from mimions.services.knowledge import KnowledgeService
+from mimions.services.learning import LearnService
 from mimions.services.links import LinkService
 from mimions.services.logs import LogService
 from mimions.services.mcp_servers import McpServerService
@@ -137,6 +138,7 @@ class Office:
         self.review = ReviewService(self)
         self.access = AccessService(self)
         self.knowledge = KnowledgeService(self)
+        self.learning = LearnService(self)  # one cheap run after a ticket is done proposes what to keep (AO-78)
         self.infra = InfraService(self)
         self.logs = LogService(self)
         self.ui = UiPreviewService(self)  # the ticket's temporary app for UI screenshots (SI-23)
@@ -220,6 +222,7 @@ class Office:
             self._tasks.append(asyncio.create_task(self.access.run_forever(), name="access-expiry"))
             self._tasks.append(asyncio.create_task(self.workspace_care.run_forever(), name="workspace-sweep"))
             self._tasks.append(asyncio.create_task(run_skill_curator(self), name="skills-curate"))
+            self._tasks.append(asyncio.create_task(self.learning.run_forever(), name="learn-after-ticket"))
             if self.settings.doc_sweep_s > 0:
                 self._tasks.append(asyncio.create_task(self.docs.run_forever(self.settings.doc_sweep_s), name="doc-sweep"))
             if self.settings.index_sweep_s > 0:
@@ -371,6 +374,8 @@ class Office:
             return await self.access.answer(item, response, by=by)
         if item.kind == InteractionKind.PROPOSE_TICKETS:
             return await self.proposals.answer(item, response, by=by)
+        if item.kind == InteractionKind.REVIEW_LEARNED:
+            return await self.learning.answer(item, response, by=by)
         if item.kind == InteractionKind.QUESTION:  # anyone may answer; who did is kept
             response = {**response, "answered_by": await self.teams.name_of(by)}
         if item.kind != InteractionKind.CONFIRM_TICKET:

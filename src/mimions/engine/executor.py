@@ -168,7 +168,8 @@ class Executor:
                     guidelines=compiled.guideline_lines(),
                 )
                 system, prompt = pack.system, pack.turn
-                rules = pack.parts.get("rules", "")
+                gate.stats.offered = pack.offered
+                rules =pack.parts.get("rules", "")
                 if rules:  # what the team rules cost in each turn, to judge RULES_LIMIT by (AO-48)
                     title = f"Rules của stage {stage_run.stage}: {len(rules) // 4} token"
                     await office.runs.event(run_id, "rules_size", {"title": title, "tokens": len(rules) // 4})
@@ -458,6 +459,7 @@ class Executor:
         redo = await office.doccontext.redo_block(ticket, stage, stage_run, reasons) if reasons else ""
         sources = await office.sources.list(ticket) + await office.sources.basis(ticket, stage, stage_run.id) if "sources_read" in stage.checks else None
         documents = await office.tickets.list_documents(ticket.id)
+        conventions = context.convention_block(project)
         return prompt_pack.build(
             actor=actor,
             ticket=ticket,
@@ -466,7 +468,7 @@ class Executor:
             stage_run=stage_run,
             language=office.settings.language,
             team_name=team.name if team else None,
-            project_line=context.project_line(project, cwd),
+            project_line=context.project_line(project, cwd, conventions=conventions),
             dossier=dossier.body if dossier else "",
             guidelines=guidelines,
             memories=known["memories"],
@@ -486,6 +488,7 @@ class Executor:
             redo=redo,
             directives=await office.stages.directives(ticket),
             requirements_rev=next((d.approved_revision for d in documents if d.key == "requirements"), None),
+            conventions=conventions,
         )
 
     async def _chat_memories_to_tell(

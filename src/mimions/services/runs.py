@@ -74,11 +74,12 @@ class RunService:
         """Everything spent and done on a ticket and its sub-tickets: tokens, cost, time, files, lines, commands."""
         rows = await self.db.fetchall(
             "WITH RECURSIVE t(id) AS (SELECT ? UNION SELECT c.id FROM tickets c JOIN t ON c.parent_id = t.id) "
-            "SELECT usage_json, cost_usd, stats_json, started_at, finished_at, actor_id FROM runs "
+            "SELECT usage_json, cost_usd, stats_json, started_at, finished_at, actor_id, purpose FROM runs "
             "WHERE ticket_id IN (SELECT id FROM t) AND status <> 'running'",
             (ticket_id,),
         )
-        total: dict[str, Any] = {"runs": len(rows), "cost_usd": 0.0, "duration_s": 0, "actors": set()}
+        # the run after the ticket is done (AO-78) is in the total and also apart, to be judged on its own
+        total: dict[str, Any] = {"runs": len(rows), "cost_usd": 0.0, "learn_cost_usd": 0.0, "duration_s": 0, "actors": set()}
         for key in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"):
             total[key] = 0
         total["credits"] = 0.0
@@ -88,6 +89,8 @@ class RunService:
                 total[key] += int(usage.get(key) or 0)
             total["credits"] = round(total["credits"] + float(usage.get("credits") or 0), 4)
             total["cost_usd"] += float(row["cost_usd"] or 0)
+            if row["purpose"] == "learn":
+                total["learn_cost_usd"] += float(row["cost_usd"] or 0)
             total["actors"].add(row["actor_id"])
             if row["started_at"] and row["finished_at"]:
                 total["duration_s"] += int((from_iso(row["finished_at"]) - from_iso(row["started_at"])).total_seconds())

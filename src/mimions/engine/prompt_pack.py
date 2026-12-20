@@ -346,11 +346,17 @@ OFFICE_RUNS_TESTS = {
 }
 
 
+SKILLS_SHOWN = 30
+
+
 @dataclass
 class StagePrompt:
     system: str
     turn: str
     parts: dict[str, str] = field(default_factory=dict)
+    # what the team knows that the stage session was given, by kind (memories, kb, skills, similar): ids, skill names
+    # and ticket keys, so a run can count which of them it used (AO-78 R-4)
+    offered: dict[str, list[str]] = field(default_factory=dict)
 
 
 def build(
@@ -382,11 +388,13 @@ def build(
     redo: str = "",
     directives: list[cd.Directive] | None = None,
     requirements_rev: int | None = None,
+    conventions: str = "",
 ) -> StagePrompt:
     """`context`: the Context block the office built for a ticket in a pack flow (services/doccontext.py);
     `redo`: what a run after a rejection is told besides the reviewer's note; `directives`: the ticket's binding
     directives (in the system prompt, so a resumed session has them too); `requirements_rev`: the approved revision
-    of the requirements, which wins over the ticket's original description (AO-18)."""
+    of the requirements, which wins over the ticket's original description (AO-18); `conventions`: the project's
+    convention files (context.convention_block)."""
     parts: dict[str, str] = {}
     team = f" of team {team_name}" if team_name else ""
     parts["base"] = "\n\n".join(
@@ -411,8 +419,9 @@ def build(
             "Similar earlier tickets (read their dossier with doc_get ticket=<key> key=dossier):\n"
             + "\n".join(f"- {s['key']} · {s['title']} ({s['status']})" for s in similar)
         )
-    if skills:
-        known.append("Skills (read with skill_read before using):\n" + "\n".join(skill_line(s) for s in active_first(skills)[:30]))
+    shown = active_first(skills)[:SKILLS_SHOWN]
+    if shown:
+        known.append("Skills (read with skill_read before using):\n" + "\n".join(skill_line(s) for s in shown))
     parts["known"] = "# What the team already knows\n" + "\n\n".join(known) if known else ""
     route = " → ".join(f"[{s.id}]" if s.id == stage.id else s.id for s in template.stages)
     gate = f"After it: gate '{stage.gate}'." if stage.gate else "No gate after it."
@@ -451,7 +460,10 @@ def build(
     # The system prompt holds only what stays the same for the whole stage session, so its cache is kept from turn to
     # turn (AO-35). The dossier and what the team knows change: a fresh session reads them in its first message; a
     # resumed one already has them in its transcript and reads the dossier again with doc_get when it needs to.
-    system = "\n\n".join(p for p in (parts["base"], parts["rules"], parts["stage"]) if p)
+    # The project's conventions go last: after every office rule they may not override, and after what every ticket of
+    # the stage shares, so that shared beginning keeps its cache across projects (AO-77, AO-78 CD-1).
+    parts["conventions"] = conventions.strip()
+    system = "\n\n".join(p for p in (parts["base"], parts["rules"], parts["stage"], parts["conventions"]) if p)
 
     delta = [f"Now: {describe_now()}."]
     if not resumed:
@@ -525,7 +537,13 @@ def build(
         "Continue the stage. End with stage_complete, a blocking ask_human, ticket_set_status in_review (waiting for a "
         "person: say for what) or ticket_set_status todo (you will continue by yourself).",
     ]
-    return StagePrompt(system=system, turn="\n".join(delta), parts=parts)
+    offered = {
+        "memories": [str(m.id) for m in memories],
+        "kb": [str(i.id) for i in kb or []],
+        "skills": [s.ref.name for s in shown],
+        "similar": [str(s["key"]) for s in similar or []],
+    }
+    return StagePrompt(system=system, turn="\n".join(delta), parts=parts, offered=offered)
 
 
 def pack_stage(stage: StageDef) -> bool:

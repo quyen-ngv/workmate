@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { catalogList, catalogOptions, filterCatalog, groupTitle, modelCatalog, providerState } from "../../src/minions/web/static/team/picker.js";
+import { catalogList, catalogOptions, filterCatalog, groupTitle, kiroIdRow, modelCatalog, providerState } from "../../src/minions/web/static/team/picker.js";
 
 const DEEPSEEK = { input_price: 0.27, output_price: 1.1, context_window: 64000, tools: true, vision: false, reasoning: true };
 
@@ -121,3 +121,17 @@ for (const [name, connection, state] of [
     assert.equal(providerState(connection), state);
   });
 }
+
+test("AO-103 AC-2 a search that matches no model offers it as a Kiro id", () => {
+  const html = kiroIdRow(modelCatalog({}, adapters(provider("openrouter"))), "claude-sonnet-4.6");
+
+  assert.match(html, /data-model-pick="kiro:claude-sonnet-4\.6">Dùng id Kiro <code>kiro:claude-sonnet-4\.6<\/code>/);
+});
+
+test("AO-103 AC-2 a search that matches a model offers no Kiro id", () => {
+  assert.equal(kiroIdRow(modelCatalog({}, adapters(provider("openrouter"))), "deep"), "");
+});
+
+test("AO-103 AC-2 an empty search offers no Kiro id", () => {
+  assert.equal(kiroIdRow(modelCatalog({}, []), "  "), "");
+});

@@ -10,7 +10,8 @@ import { globList, ruleFiles, withFiles, withPaths } from "./rules.js";
 import { priorityLabel, priorityOptions } from "./priority.js";
 import { reasonRows, ticketRows } from "./waits.js";
 import { cacheHitText, formatCost, isUnmeasured, usageText } from "./usage.js";
-import { catalogList, catalogOptions, filterCatalog, modelCatalog, PROVIDER_USE } from "./picker.js";
+import { catalogList, catalogOptions, filterCatalog, kiroIdRow, modelCatalog, PROVIDER_USE } from "./picker.js";
+import { HIDDEN_KEY, runnableModel, showWelcome, welcomeSteps } from "./onboarding.js";
 import { catalogBar, claudeCard, cliCard, localBody, localCard, templateBody, templateCard } from "./providers.js";
 
 const HEADERS = { "X-Requested-With": "minions", "Content-Type": "application/json" };
@@ -439,6 +440,10 @@ function restartHoldLine() {
   return text ? `<div class="quota-line">${icon("clock")} ${esc(text)}</div>` : "";
 }
 
+// The pages of the sidebar's foot: page, name (tooltip and aria-label), icon. One row of icons (AO-103 AC-10).
+const FOOT_PAGES = [["inbox", "Cần tôi", "hand-raised"], ["metrics", "Số đo", "chart-bar"], ["rules", "Rules", "scale"], ["kb", "Kiến thức", "academic-cap"],
+  ["connections", "Kết nối", "link"], ["standard", "Chuẩn tài liệu", "clipboard-document-check"], ["setup", "Cài đặt", "cog-6-tooth"]];
+
 function renderSidebar() {
   const { closed_count } = state.board;
   const needsYou = inboxTickets(state.board.tickets).length;  // the number "Cần tôi" lists (AO-52)
@@ -485,8 +490,8 @@ function renderSidebar() {
     </div>
     <div class="side-foot">
       <button class="me" data-me title="Tên ghi vào lịch sử cho thao tác trên trình duyệt này. Bấm để đổi (để trống = Owner, chủ máy).">${icon("user-circle")} ${esc(meName())}${state.me === "user" ? " (chủ máy)" : ""}</button>
-      <button data-page="inbox">Cần tôi ${needsYou ? `(${needsYou})` : ""}</button>
-      <button data-page="metrics">Số đo</button><button data-page="rules">Rules</button><button data-page="kb">Kiến thức</button><button data-page="connections">Kết nối</button><button data-page="standard">Chuẩn tài liệu</button><button data-page="setup">Cài đặt</button>
+      <nav class="side-nav" aria-label="Trang">${FOOT_PAGES.map(([page, label, ic]) => `<button data-page="${page}" title="${esc(label)}" aria-label="${esc(label)}">${icon(ic)}${
+        page === "inbox" && needsYou ? `<span class="badge">${needsYou}</span>` : ""}</button>`).join("")}</nav>
     </div>`;
   $(".side-scroll", $("#sidebar")).scrollTop = scroll;
   if (searching) {
@@ -620,10 +625,10 @@ Tôi sẽ hỏi lại những điểm còn thiếu, rồi đề xuất ticket v�
 
 // ---- tabs ----------------------------------------------------------------------------------------------------
 
-// The side panel's views: id, label, icon. Their switches sit on the panel itself, level with the ticket's head; a
-// hidden panel leaves a rail of these icons on the right edge.
-const SIDES = [["files", "Files", "folder"], ["changes", "Changes", "code-bracket"], ["dossier", "Dossier", "document-text"],
-  ["sources", "Nguồn", "link"], ["rules", "Rules", "scale"], ["access", "Access", "key"]];
+// The side panel's views: id (its tooltip, AO-103 BR-3), label, icon. Their switches sit on the panel itself, level with
+// the ticket's head; a hidden panel leaves a rail of these icons on the right edge.
+const SIDES = [["files", "Tệp", "folder"], ["changes", "Thay đổi", "code-bracket"], ["dossier", "Hồ sơ", "document-text"],
+  ["sources", "Nguồn", "link"], ["rules", "Quy tắc", "scale"], ["access", "Truy cập", "key"]];
 
 function renderTabs() {
   // the open tabs scroll inside their own strip, so the toggles at its right always stay in view (AO-7)
@@ -631,8 +636,10 @@ function renderTabs() {
     <div class="tabs-scroll">${state.open.map((key) => {
       const t = ticketInfo(key);
       const label = isIde(key) ? ides.get(key)?.ide.title() || key.slice(IDE.length).replace(/^(project|ticket):/, "") : t ? t.title : key;
-      return `<button class="tab ${state.focus === key ? "on" : ""}" data-tab="${esc(key)}"><span class="dot ${esc(t?.status || "")}"></span>
-        <span class="name">${isIde(key) ? icon("code-bracket") + " " : ""}${esc(label)}</span><span class="x" data-close="${esc(key)}">${icon("x-mark")}</span></button>`;
+      // a ticket's key stays whole before its cut title, so tabs with alike titles still tell apart (AO-103 AC-9)
+      const ticketKey = t && !isIde(key) ? `<span class="key">${esc(key)}</span>` : "";
+      return `<button class="tab ${state.focus === key ? "on" : ""}" data-tab="${esc(key)}" title="${esc(ticketKey ? `${key} · ${label}` : label)}"><span class="dot ${esc(t?.status || "")}"></span>
+        ${ticketKey}<span class="name">${isIde(key) ? icon("code-bracket") + " " : ""}${esc(label)}</span><span class="x" data-close="${esc(key)}">${icon("x-mark")}</span></button>`;
     }).join("")}</div>
     <div class="tabs-right">
       <button class="toggle ${state.split ? "on" : ""}" data-split title="Xem 2 việc cạnh nhau" aria-label="Xem 2 việc cạnh nhau">${icon("view-columns")}</button>
@@ -1350,7 +1357,7 @@ function renderPane(key) {
         <button class="btn small" data-ide-open="ticket:${esc(t.key)}" title="Mở thư mục làm việc của ticket: xem, sửa, xem thay đổi">${icon("code-bracket")} Code</button>
         ${closed ? `<span class="chip ${esc(t.status)}">${t.status === "cancelled" ? "Đã huỷ" : "Đã xong"} · ${esc(st.stage_title || "")}</span>`
           : `<span class="chip ${esc(st.status)}">${esc(st.stage_title || "")} · ${esc(labelSaysMore(st) ? st.status_label : STATUS_LABEL[st.status] || st.status || "")}</span>${waitChip(paneWait(key))}`}</div>
-      <div class="stepper">${stages.map((s) => `<span class="${marks[s.id] || ""}"${marks[s.id] === "skipped" ? ' title="bỏ qua"' : ""}>${esc(s.id)}${s.gate ? ` <b class="gate">${icon("hand-raised")}</b>` : ""}</span>`).join("→")}</div>
+      <div class="stepper">${stages.map((s) => `<span class="${marks[s.id] || ""}" title="${esc(s.id)}${marks[s.id] === "skipped" ? " · bỏ qua" : ""}">${esc(s.title || s.id)}${s.gate ? ` <b class="gate">${icon("hand-raised")}</b>` : ""}</span>`).join("→")}</div>
       <div class="pane-meta">
         ${st.who?.length ? `<span>chờ ${esc(st.who.join(", "))}</span>` : ""}
         ${steps.length ? `<span>bước ${st.steps_done}/${steps.length}</span>` : ""}
@@ -1433,12 +1440,12 @@ async function renderSide() {
   if (!state.side) {
     // hidden panel: one icon per view on the right edge, a click opens the panel on that view
     side.innerHTML = `<nav class="side-rail" aria-label="Mở bảng bên">${SIDES.map(([id, label, ic]) =>
-      `<button class="toggle" data-side="${id}" title="${esc(label)}" aria-label="${esc(label)}">${icon(ic)}</button>`).join("")}</nav>`;
+      `<button class="toggle" data-side="${id}" title="${esc(`${label} (${id})`)}" aria-label="${esc(label)}">${icon(ic)}</button>`).join("")}</nav>`;
     return;
   }
   side.innerHTML = `<div class="side-tabs">${SIDES.map(([id, label, ic]) =>
     // the open view says its name; the others are icons with a tooltip, so the row fits a narrow panel
-    `<button class="toggle ${state.side === id ? "on" : ""}" data-side="${id}" title="${esc(label)}" aria-label="${esc(label)}">${icon(ic)}${state.side === id ? `<span>${esc(label)}</span>` : ""}</button>`).join("")}
+    `<button class="toggle ${state.side === id ? "on" : ""}" data-side="${id}" title="${esc(`${label} (${id})`)}" aria-label="${esc(label)}">${icon(ic)}${state.side === id ? `<span>${esc(label)}</span>` : ""}</button>`).join("")}
     <button class="toggle side-hide" data-side="${esc(state.side)}" title="Ẩn bảng bên" aria-label="Ẩn bảng bên">${icon("chevron-double-right")}</button></div>
     <div class="side-body">Đang tải…</div>`;
   const body = $(".side-body", side);
@@ -1561,21 +1568,21 @@ async function gotoItem(link) {
 
 // ---- first run checklist -------------------------------------------------------------------------------------
 
+// The attribute that opens each first step's page (AO-103 AC-13).
+const WELCOME_OPEN = { project: "data-welcome-project", model: "data-model-providers", task: "data-new" };
+
 async function renderWelcome() {
   const box = $("#welcome");
   if (!box) return;
-  const s = await api("/api/setup");
-  const steps = [
-    ["Thêm repo/dự án cho AI làm việc", s.projects.length > 0, "setup"],
-    ["Kết nối Telegram (tuỳ chọn)", !!s.connections?.telegram?.configured, "setup"],
-    ["Kết nối code host / tài liệu: Bitbucket, Confluence, MCP… (tuỳ chọn)", (s.integrations || []).length > 0, "connections"],
-    ["Giao việc đầu tiên cho AI", state.board.tickets.length > 0, "new"],
-  ];
-  if (steps.every(([, ok]) => ok)) { box.innerHTML = ""; return; }
-  box.innerHTML = `<div class="checklist"><h2>Bắt đầu</h2>
-    ${steps.map(([label, ok, page]) => `<div class="step ${ok ? "ok" : ""}"><span class="tick">${icon(ok ? "check-circle" : "minus-circle")}</span><span class="name">${esc(label)}</span>
-      ${ok ? "" : page === "new" ? `<button class="btn primary" data-new>Giao việc</button>` : `<button class="btn" data-page="${page}">Mở</button>`}</div>`).join("")}
-    <div class="hint">AI: ${esc(s.ai.name)} · model ${esc(s.ai.model)}. Mọi thứ đều chỉnh được trong Cài đặt.</div></div>`;
+  if (localStorage.getItem(HIDDEN_KEY)) { box.innerHTML = ""; return; }
+  const [s, adapters] = await Promise.all([api("/api/setup"), api("/api/connections")]);
+  const runnable = runnableModel(s, adapters);
+  if (!showWelcome({ projects: s.projects.length, runnable, hidden: false })) { box.innerHTML = ""; return; }
+  const steps = welcomeSteps({ projects: s.projects.length, runnable, tickets: state.board.tickets.length });
+  box.innerHTML = `<div class="checklist" data-welcome><div class="checklist-head"><h2>Bắt đầu</h2><button class="btn small" data-welcome-hide title="Không hiện lại trên trình duyệt này">Ẩn</button></div>
+    ${steps.map((step, i) => `<div class="step ${step.done ? "ok" : ""}" data-step="${step.id}"><span class="tick">${step.done ? icon("check-circle") : `<b>${i + 1}</b>`}</span><span class="name">${esc(step.label)}</span>
+      <button class="btn ${step.done ? "" : "primary"}" ${WELCOME_OPEN[step.id]}>${esc(step.button)}</button></div>`).join("")}
+    <div class="hint">Mọi thứ đều chỉnh được trong Cài đặt.</div></div>`;
 }
 
 // ---- overlay pages -------------------------------------------------------------------------------------------
@@ -1583,6 +1590,22 @@ async function renderWelcome() {
 function closeSheet() {
   $("#overlay").hidden = true;
   if (!paneKeys().length) act(async () => { await loadBoard(); renderPanes(); }); // the start checklist reflects what was just set up
+}
+
+// A UI evidence picture over the whole page (AO-103 AC-8): its own size, at most the window; the close button, Esc or
+// the dark background close it and leave the pane as it was.
+function openLightbox(src, title) {
+  closeLightbox();
+  document.body.insertAdjacentHTML("beforeend", `<div id="lightbox" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+    <div class="lightbox-head"><span>${esc(title)}</span><button class="icon-btn" data-lightbox-close aria-label="Đóng ảnh" title="Đóng (Esc)">${icon("x-mark")}</button></div>
+    <img src="${esc(src)}" alt="${esc(title)}"></div>`);
+  const box = $("#lightbox");
+  box.addEventListener("click", (e) => { if (e.target === box) closeLightbox(); });
+  $("[data-lightbox-close]", box).focus();
+}
+
+function closeLightbox() {
+  $("#lightbox")?.remove();
 }
 
 function sheet(title, html) {
@@ -1602,7 +1625,7 @@ async function pageNewTask() {
       <label>Người yêu cầu<input data-f="owner_user_id" placeholder="tên (để trống = ${esc(meName())})"></label>
       <label>Khi người chưa trả lời<select data-f="mode"><option value="wait">Chờ</option><option value="assume">Làm theo giả định</option></select></label>
       <label title="Khi có chỗ chạy, ticket ưu tiên cao được chạy trước; không ngắt việc đang chạy">Ưu tiên<select data-f="priority">${priorityOptions()}</select></label>
-      <label title="Đổi được sau trên ticket, cho cả ticket hoặc từng bước">Model<select data-f="model">${modelOptions(setup.ai, "", `Theo Cài đặt › AI (${setup.ai.model})`)}</select>${browseButton()}</label>
+      <label title="Đổi được sau trên ticket, cho cả ticket hoặc từng bước">Model${modelField(`<select data-f="model">${modelOptions(setup.ai, "", `Theo Cài đặt › AI (${setup.ai.model})`)}</select>`)}</label>
       <label>Effort<select data-f="effort">${effortOptions(setup.ai, "", "", `Theo Cài đặt › AI (${setup.ai.effort || "mặc định"})`)}</select></label>
     </div>
     <label>Mô tả<textarea data-f="description" rows="6" placeholder="Bối cảnh, mong muốn, link Jira/Confluence…"></textarea></label>
@@ -1660,7 +1683,7 @@ async function pageTicketModels(key) {
   const office = `Cài đặt › AI (${ai.model}${ai.effort ? ` · ${ai.effort}` : ""})`;
   const ticketLabel = own.model ? `ticket (${own.model}${own.effort ? ` · ${own.effort}` : ""})` : office;
   const row = (stage, title, chosen, follow) => `<tr><td>${esc(title)}</td>
-      <td><select data-tm-model="${esc(stage)}" aria-label="Model · ${esc(title)}">${modelOptions(ai, chosen.model || "", `Theo ${follow}`)}</select>${browseButton()}</td>
+      <td>${modelField(`<select data-tm-model="${esc(stage)}" aria-label="Model · ${esc(title)}">${modelOptions(ai, chosen.model || "", `Theo ${follow}`)}</select>`)}</td>
       <td><select data-tm-effort="${esc(stage)}" aria-label="Effort · ${esc(title)}">${effortOptions(ai, chosen.model, chosen.effort, `Theo ${follow}`)}</select></td>
       <td><button class="btn small primary" data-save-ticket-model="${esc(key)}" data-stage="${esc(stage)}">Lưu</button></td></tr>`;
   const stages = d?.stage?.template?.stages || [];
@@ -2168,7 +2191,7 @@ function aiSourcesHtml(team, ai) {
       Model của team: dùng cho ticket của team khi ticket không tự chọn model.</div>
     <div class="form"><label>Jira project<input data-t="jira_project_key" value="${esc(team.jira_project_key || "")}" placeholder="vd. PAY"></label>
       <label>Confluence space<input data-t="confluence_space" value="${esc(team.confluence_space || "")}" placeholder="vd. ARCH"></label>
-      <label>Model của team<select data-t="model">${modelOptions(ai, team.settings?.model || "", `Theo Cài đặt › AI (${ai.model})`)}</select>${browseButton()}</label>
+      <label>Model của team${modelField(`<select data-t="model">${modelOptions(ai, team.settings?.model || "", `Theo Cài đặt › AI (${ai.model})`)}</select>`)}</label>
       <button class="btn" data-team-save="${esc(team.id)}">Lưu</button>
 </div></div>`;
 }
@@ -2189,8 +2212,10 @@ function modelOptions(ai, current, follow) {
   return catalogOptions(ai.catalog || modelCatalog(ai, []), current, follow);
 }
 
-// The button beside a model <select> that opens the picker's panel: every model with its facts, a search box.
+// A model <select> with the button that opens the picker's panel (every model with its facts, a search box) on its
+// row: a grid cell of .form would put the button under the box (AO-103 AC-1).
 const browseButton = () => `<button type="button" class="icon-btn" data-model-browse aria-label="Xem model theo nhà cung cấp" title="Xem model theo nhà cung cấp">${icon("magnifying-glass")}</button>`;
+const modelField = (select) => `<span class="model-field">${select}${browseButton()}</span>`;
 
 let browsing = null;  // the <select> the open picker panel fills
 
@@ -2202,10 +2227,12 @@ function closeModelBrowser() {
 function openModelBrowser(button) {
   closeModelBrowser();
   const row = button.closest("tr");
-  browsing = (row ? button.closest("td") : button.closest("label"))?.querySelector("select");
+  browsing = button.closest(".model-field")?.querySelector("select");
   if (!browsing) return;
   const inner = `<div class="model-browser-head"><input type="search" data-model-q placeholder="Tìm model theo tên hoặc id" aria-label="Tìm model">
+      <button type="button" class="btn small" data-kiro-reload title="Hỏi kiro-cli các model tài khoản này dùng được">${icon("arrow-path")} Tải lại model Kiro</button>
       <button type="button" class="icon-btn" data-model-close aria-label="Đóng">${icon("x-mark")}</button></div>
+    <div class="error" data-kiro-error hidden></div>
     <div data-model-list>${catalogList(state.modelCatalog || [], browsing.value)}</div>`;
   const html = row ? `<tr id="model-browser"><td colspan="${row.children.length}"><div class="model-browser" role="dialog" aria-label="Chọn model">${inner}</div></td></tr>`
     : `<div id="model-browser" class="model-browser wide" role="dialog" aria-label="Chọn model">${inner}</div>`;
@@ -2215,11 +2242,32 @@ function openModelBrowser(button) {
 
 function filterModelBrowser(query) {
   const list = $("#model-browser [data-model-list]");
-  if (list) list.innerHTML = catalogList(filterCatalog(state.modelCatalog || [], query), browsing?.value);
+  if (list) list.innerHTML = catalogList(filterCatalog(state.modelCatalog || [], query), browsing?.value) + kiroIdRow(state.modelCatalog || [], query);
+}
+
+// "Tải lại model Kiro" in the open picker: the list and every model <select> of the page take Kiro's models again;
+// what people chose and did not save yet stays chosen.
+async function reloadKiroModels() {
+  const error = $("#model-browser [data-kiro-error]");
+  error.hidden = true;
+  try {
+    await api("/api/setup/ai/kiro-models", { method: "POST" });
+    await aiSetup();
+  } catch (err) {
+    error.textContent = `Không lấy được model Kiro: ${plainError(err.message)}`;
+    error.hidden = false;
+    return;
+  }
+  for (const select of document.querySelectorAll(".model-field select")) {
+    const follow = select.querySelector('option[value=""]')?.textContent;
+    select.innerHTML = catalogOptions(state.modelCatalog, select.value, follow);
+  }
+  filterModelBrowser($("[data-model-q]")?.value || "");
 }
 
 function pickModel(value) {
   if (browsing) {
+    if (![...browsing.options].some((o) => o.value === value)) browsing.add(new Option(value, value), 0);  // a Kiro id typed in the search
     browsing.value = value;
     browsing.dispatchEvent(new Event("change", { bubbles: true }));
   }
@@ -2248,35 +2296,84 @@ function modelChip(modelsJson) {
   return stages ? `${label} +${stages} bước` : label;
 }
 
-// Model and effort of the office AI.
+// Model and effort of the office AI and the model that learns after a ticket. With the stage models below they are one
+// block of Settings with one "Lưu" (AO-103); `data-was` holds what is saved, so the button knows what changed.
 function aiForm(ai) {
+  const learn = ai.learn_model || "haiku";
   return `<div class="form">
-      <label>Model<select data-ai="model">${modelOptions(ai, ai.model)}</select>${browseButton()}</label>
-      <label>Hoặc model Kiro khác<input data-ai="kiro" placeholder="vd. claude-sonnet-4.6" title="Ghi id model của Kiro; để trống thì dùng ô Model"></label>
-      <label>Effort<select data-ai="effort">${effortOptions(ai, ai.model, ai.effort, EFFORT_VI[""])}</select></label>
-      <button class="btn primary" data-save-ai>Lưu</button>
-      <button class="btn" data-kiro-models title="Hỏi kiro-cli các model tài khoản này dùng được">${icon("arrow-path")} Lấy model từ Kiro</button>
-    </div>
-    <div class="form">
-      <label>Model học sau ticket<select data-learn-model title="Run nền sau khi ticket xong, đề xuất skill / memory / KB nháp">${modelOptions(ai, ai.learn_model || "haiku")}</select></label>
-      <button class="btn" data-save-learn>Lưu</button>
+      <label>Model${modelField(`<select data-ai="model" data-was="${esc(ai.model)}">${modelOptions(ai, ai.model)}</select>`)}</label>
+      <label>Effort<select data-ai="effort" data-was="${esc(ai.effort || "")}">${effortOptions(ai, ai.model, ai.effort, EFFORT_VI[""])}</select></label>
+      <label title="Run nền sau khi ticket xong, đề xuất skill / memory / KB nháp">Model học sau ticket${modelField(`<select data-learn-model data-was="${esc(learn)}">${modelOptions(ai, learn)}</select>`)}</label>
     </div>
     <p><button type="button" class="link" data-model-providers>${icon("link")} Quản lý nhà cung cấp model (Kết nối › Model AI)</button></p>
     <p class="hint">Kiro tính phí theo credit: số credit mỗi lượt hiện cạnh số token. Effort chỉ áp khi model hỗ trợ mức đó; mức không hỗ trợ thì giữ mặc định.${ai.kiro?.model ? ` Phiên Kiro gần nhất chạy model <code>${esc(ai.kiro.model)}</code>.` : ""}</p>`;
 }
 
-const STAGE_MODEL_TITLES = { reviewer: "Reviewer (review code, đối chiếu tài liệu)", close: "Bước close", pr: "Bước pr" };
+const STAGE_MODEL_TITLES = { reviewer: "Reviewer (review code, đối chiếu tài liệu)", close: "Bước Đóng", pr: "Bước Pull request" };
 
-// The office's model of some stages (AO-77): under the ticket's own choice, over the team and the model above. Each
-// row saves alone; "Theo Cài đặt › AI" clears it.
+// The office's model of some stages (AO-77): under the ticket's own choice, over the team and the model above.
+// "Theo Cài đặt › AI" clears it. Saved by the block's one "Lưu".
 function stageModelsForm(ai) {
-  const row = ([stage, model]) => `<tr><td>${esc(STAGE_MODEL_TITLES[stage] || stage)}</td>
-      <td><select data-stage-model="${esc(stage)}" aria-label="Model · ${esc(stage)}">${modelOptions(ai, model || "", `Theo Cài đặt › AI (${ai.model})`)}</select>${browseButton()}</td>
-      <td><button class="btn small primary" data-save-stage-model="${esc(stage)}">Lưu</button></td></tr>`;
+  const row = ([stage, model]) => `<tr><td title="${esc(stage)}">${esc(STAGE_MODEL_TITLES[stage] || stage)}</td>
+      <td>${modelField(`<select data-stage-model="${esc(stage)}" data-was="${esc(model || "")}" aria-label="Model · ${esc(STAGE_MODEL_TITLES[stage] || stage)}">${modelOptions(ai, model || "", `Theo Cài đặt › AI (${ai.model})`)}</select>`)}</td></tr>`;
   return `<h4>Model theo stage</h4>
     <table class="list" data-stage-models>${Object.entries(ai.stage_models || {}).map(row).join("")}</table>
     <p class="hint">Ticket chọn model riêng thì theo ticket. Model của nhà cung cấp hay CLI đặt ở đây luôn áp; model Claude ở đây chỉ áp khi model ở trên cũng là Claude.
       Gợi ý tiết kiệm: model mạnh cho build (ở trên), model rẻ có tool calling cho reviewer, close và pr.</p>`;
+}
+
+// The AI block of Settings: what changed since it was drawn or saved.
+function aiChanges(block) {
+  const changed = (el) => el && el.value !== el.dataset.was;
+  const stages = [...block.querySelectorAll("[data-stage-model]")].filter(changed);
+  return {
+    ai: changed($('[data-ai="model"]', block)) || changed($('[data-ai="effort"]', block)),
+    learn: changed($("[data-learn-model]", block)),
+    stages: Object.fromEntries(stages.map((el) => [el.dataset.stageModel, el.value])),
+  };
+}
+
+function aiDirty(block) {
+  const c = aiChanges(block);
+  return c.ai || c.learn || Object.keys(c.stages).length > 0;
+}
+
+// The block's "Lưu": on only while something differs from what is saved; "Đã lưu" once saved.
+function syncAiSave(block) {
+  const dirty = aiDirty(block);
+  $("[data-save-ai]", block).disabled = !dirty;
+  if (dirty) $("[data-ai-saved]", block).textContent = "";
+}
+
+// Sends each changed part to its endpoint in turn. A part that fails stops the rest and leaves "Lưu" on; the parts
+// already sent stay saved (they are independent settings).
+async function saveAiBlock(block) {
+  const status = $("[data-ai-saved]", block);
+  const c = aiChanges(block);
+  const sent = (selector) => { for (const el of block.querySelectorAll(selector)) el.dataset.was = el.value; };
+  status.textContent = "";
+  status.classList.remove("bad");
+  try {
+    if (c.ai) {
+      await api("/api/setup/ai", { method: "POST", body: { model: $('[data-ai="model"]', block).value, effort: $('[data-ai="effort"]', block).value } });
+      sent('[data-ai="model"], [data-ai="effort"]');
+    }
+    if (c.learn) {
+      await api("/api/setup/learn", { method: "POST", body: { model: $("[data-learn-model]", block).value } });
+      sent("[data-learn-model]");
+    }
+    if (Object.keys(c.stages).length) {
+      await api("/api/setup/stage-models", { method: "POST", body: { stage_models: c.stages } });
+      sent("[data-stage-model]");
+    }
+  } catch (err) {
+    syncAiSave(block);
+    status.textContent = `Chưa lưu xong: ${plainError(err.message)}`;
+    status.classList.add("bad");
+    return;
+  }
+  syncAiSave(block);
+  status.textContent = "Đã lưu";
 }
 
 async function pageSetup() {
@@ -2292,8 +2389,11 @@ async function pageSetup() {
   projectOpts.conn = (sel) => `<option value="">— không gắn —</option>${codeConns.concat(sel && !codeConns.some(([v]) => v === sel) ? [[sel, `${sel} (không còn)`]] : []).map(([v, l]) => `<option value="${esc(v)}" ${v === sel ? "selected" : ""}>${esc(l)}</option>`).join("")}`;
   sheet("Cài đặt", `
     <h3>AI</h3>
-    ${aiForm(s.ai)}
-    ${stageModelsForm(s.ai)}
+    <div class="ai-block" data-ai-block>
+      ${aiForm(s.ai)}
+      ${stageModelsForm(s.ai)}
+      <div class="ai-save"><button class="btn primary" data-save-ai disabled>Lưu</button><span class="saved" data-ai-saved role="status"></span></div>
+    </div>
 
     <h3>Kiểm tra</h3>
     <div class="form"><label>Test chạy ở mỗi vòng kiểm tra<select data-test-scope>
@@ -2322,7 +2422,7 @@ async function pageSetup() {
     ${restartButton.hint ? `<p class="hint">${esc(restartButton.hint)}</p>` : ""}
     <p class="hint">Không nhận lượt ticket mới (chat vẫn trả lời), chờ các lượt đang chạy xong rồi khởi động lại để nạp code mới. Từ dòng lệnh: <code>minions restart --graceful</code>.</p>
 
-    <h3>Repo / dự án</h3>
+    <h3 data-setup-projects>Repo / dự án</h3>
     <p class="hint">Thư mục repo trên máy này (để trống nếu repo chỉ nằm trên code host: office đọc qua kết nối). AI làm trên git worktree riêng cho mỗi việc, không sửa thẳng nhánh của bạn. Lệnh test/build để AI tự kiểm tra (để trống nếu chưa có).</p>
     ${s.projects.map((p) => projectForm(p, projectOpts)).join("")}
     ${projectForm({ id: "", name: "", path: "", team_id: "", repo_url: "", code_connection: "", main_branch: "", test: "", build: "", lint: "", ui_seed: "", ui_start: "", ui_url: "", ui_paths: "" }, projectOpts)}
@@ -2439,11 +2539,15 @@ document.addEventListener("click", (e) => {
   if (ds.modelBrowse !== undefined) { openModelBrowser(t); return; }
   if (ds.modelClose !== undefined) { closeModelBrowser(); return; }
   if (ds.modelPick) { pickModel(ds.modelPick); return; }
+  if (ds.kiroReload !== undefined) return act(reloadKiroModels);
+  if (ds.welcomeHide !== undefined) { localStorage.setItem(HIDDEN_KEY, "1"); $("#welcome").innerHTML = ""; return; }
+  if (ds.welcomeProject !== undefined) return act(async () => { await pageSetup(); $("[data-setup-projects]")?.scrollIntoView(); });
   if (ds.modelConnect) return act(() => openModelProviders(ds.modelConnect));
   if (ds.modelProviders !== undefined || ds.claudeOpen !== undefined) return act(() => openModelProviders());
   if (ds.ideOpen) { e.preventDefault(); if (!$("#overlay").hidden) closeSheet(); openIde(ds.ideOpen); return; }
   if (ds.srcFile) { e.preventDefault(); return act(() => openSourceFile(ds.srcKey, ds.srcFile, ds.srcLoc)); }
-  if (ds.shot) { sheet(ds.shotTitle || "Ảnh chụp", `<img class="shot-full" src="${esc(ds.shot)}" alt="${esc(ds.shotTitle || "")}">`); return; }
+  if (ds.shot) { openLightbox(ds.shot, ds.shotTitle || "Ảnh chụp"); return; }
+  if (ds.lightboxClose !== undefined) { closeLightbox(); return; }
   if (ds.closedToggle) {
     const box = closedBox(ds.closedToggle);
     box.open = !box.open;
@@ -2532,29 +2636,7 @@ document.addEventListener("click", (e) => {
     renderSidebar();
     if (cmd === "graceful") await pageSetup();
   });
-  if (ds.saveAi !== undefined) return act(async () => {
-    const other = $('[data-ai="kiro"]').value.trim();
-    const model = other ? `kiro:${other.replace(/^kiro:/, "")}` : $('[data-ai="model"]').value;
-    await api("/api/setup/ai", { method: "POST", body: { model, effort: $('[data-ai="effort"]').value } });
-    toast("Đã lưu model và effort");
-    await pageSetup();
-  });
-  if (ds.saveLearn !== undefined) return act(async () => {
-    await api("/api/setup/learn", { method: "POST", body: { model: $("[data-learn-model]").value } });
-    toast("Đã lưu model học sau ticket");
-    await pageSetup();
-  });
-  if (ds.saveStageModel) return act(async () => {
-    const stage = ds.saveStageModel;
-    await api("/api/setup/stage-models", { method: "POST", body: { stage_models: { [stage]: $(`[data-stage-model="${stage}"]`).value } } });
-    toast(`Đã lưu model của ${STAGE_MODEL_TITLES[stage] || stage}`);
-    await pageSetup();
-  });
-  if (ds.kiroModels !== undefined) return act(async () => {
-    const r = await api("/api/setup/ai/kiro-models", { method: "POST" });
-    toast(`Kiro có ${(r.models || []).length} model`);
-    await pageSetup();
-  });
+  if (ds.saveAi !== undefined) return act(() => saveAiBlock(t.closest("[data-ai-block]")));
   if (ds.saveProject) return act(async () => {
     const box = t.closest("[data-proj]");
     const v = (n) => ($(`[data-pf="${n}"]`, box)?.value || "").trim();
@@ -2975,6 +3057,8 @@ document.addEventListener("toggle", (e) => {
 document.addEventListener("change", (e) => {
   proposalInput(e);
   draftInput(e);
+  const aiBlock = e.target.closest?.("[data-ai-block]");
+  if (aiBlock) syncAiSave(aiBlock);
   if (e.target.dataset?.testCheck) act(async () => {
     await api("/api/setup/tests", { method: "POST", body: { [e.target.dataset.testCheck]: e.target.checked } });
     toast(`${e.target.dataset.testCheck}: ${e.target.checked ? "bật" : "tắt"} (mặc định chung)`);
@@ -3070,6 +3154,7 @@ document.addEventListener("keydown", (e) => {
   }
   const typing = e.target.closest?.("input, textarea, select, [contenteditable]");
   if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && shortcut(e.key)) { e.preventDefault(); return; }
+  if (e.key === "Escape" && $("#lightbox")) { closeLightbox(); return; }
   if (e.key === "Escape" && $("#model-browser")) { closeModelBrowser(); return; }
   if (e.key === "Escape" && !$("#overlay").hidden) closeSheet();
 });

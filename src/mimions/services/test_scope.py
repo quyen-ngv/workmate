@@ -6,6 +6,7 @@ Other tools (Jenkins, SonarQube …) run the whole suite for a client; this keep
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import fnmatch
 import json
@@ -33,6 +34,9 @@ MAX_TESTS = 120
 MOST, MIN_TESTS_FOR_MOST = 0.5, 8  # a changed file named by more than half of the tests (of 8 or more) is central
 MAX_ARG_CHARS = 16000  # a Windows command line holds about 32k
 MAX_FILE_BYTES = 1_000_000
+TEST_DIRS = {"test", "tests", "testing", "__tests__", "spec"}
+# test_related (AO-62): files at most, files per runner call, seconds for all its calls
+RELATED_LIMIT, RELATED_BATCH, RELATED_BUDGET_S = 15, 5, 300.0
 # pytest's summary line of a red test: "FAILED tests/a.py::test_x[a b] - AssertionError: …" (the id stops at " - ")
 FAILED_LINE = re.compile(r"^FAILED ([^\s\[]+(?:\[[^\]]*\])?)", re.MULTILINE)
 
@@ -45,6 +49,7 @@ class Plan:
     scope: str  # "changed" | "all"
     note: str
     tests: list[str] = field(default_factory=list)
+    central: list[str] = field(default_factory=list)  # changed files most tests name, left out of `tests`
 
     @property
     def data(self) -> dict[str, Any]:
@@ -114,8 +119,12 @@ def check_off(settings: Any, ticket: Any, check_id: str) -> str | None:
 
 
 def runnable(path: str) -> bool:
-    name = path.replace("\\", "/").rsplit("/", 1)[-1]
-    return any(fnmatch.fnmatchcase(name, pat) for pat in RUNNABLE)
+    *folders, name = path.replace("\\", "/").split("/")
+    if not any(fnmatch.fnmatchcase(name, pat) for pat in RUNNABLE):
+        return False
+    # under src/ a test_* module is code (services/test_scope.py), unless it sits in a test folder (AO-62); the
+    # runners' own suffixes (page.test.ts, FooTest.java) still mark a test next to the code
+    return not ("src" in folders and fnmatch.fnmatchcase(name, "test_*") and not TEST_DIRS & set(folders))
 
 
 def needs_whole_suite(changed: list[str]) -> str | None:
@@ -148,15 +157,11 @@ def select(ws: Path, changed: list[str], tracked: list[str], skip_central: bool 
     words = {w: p for p in changed if p not in tests for w in names_of(p)}  # word → the changed file it stands for
     if not words:
         return sorted(chosen), None
-    pattern = re.compile(r"(?<!\w)(" + "|".join(re.escape(w) for w in sorted(words, key=len, reverse=True)) + r")(?!\w)")
+    pattern = _name_pattern(words)
     named: dict[str, set[str]] = {w: set() for w in words}  # word → the tests that write it
     for test in tests:
-        file = ws / test
-        try:
-            if file.stat().st_size > MAX_FILE_BYTES:
-                continue
-            text = file.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
+        text = _read(ws / test)
+        if text is None:
             continue
         for word in set(pattern.findall(text)):
             named[word].add(test)
@@ -168,6 +173,80 @@ def select(ws: Path, changed: list[str], tracked: list[str], skip_central: bool 
         if words[word] not in central:
             chosen |= hits
     return sorted(chosen), ", ".join(central) or None
+
+
+def related(ws: Path, main: str, plan: Plan) -> tuple[list[str], list[str]]:
+    """(the test files test_related runs, most related first, at most RELATED_LIMIT; the related ones left out).
+    Order: test files the branch changed, tests that import a changed module, tests that import a module of the repo
+    importing one (1 step), then tests that only name a changed file; more mentions first within each (AO-62)."""
+    changed = [p for p in _changed(ws, main) or [] if p not in plan.central]
+    python = [p for p in _git_lines(ws, "ls-files") or [] if p.endswith(".py") and (ws / p).is_file()]
+    imports = {p: _imports(ws, p) for p in python}
+    targets = {_module(p) for p in changed if p.endswith(".py") and not runnable(p)}
+    near = {_module(p) for p in python if not runnable(p) and imports[p] & targets} - targets
+    rank = dict.fromkeys(plan.tests, 3)
+    for test in python:
+        if runnable(test) and imports[test] & targets:
+            rank[test] = 1
+        elif runnable(test) and imports[test] & near:
+            rank[test] = 2
+    for path in changed:
+        if path in rank or (runnable(path) and (ws / path).is_file()):
+            rank[path] = 0
+    words = [w for p in changed if not runnable(p) for w in names_of(p)]
+    pattern = _name_pattern(words) if words else None
+
+    def mentions(test: str) -> int:
+        text = _read(ws / test) if pattern else None
+        return len(pattern.findall(text)) if pattern and text else 0
+
+    ordered = sorted(rank, key=lambda test: (rank[test], -mentions(test), test))
+    return ordered[:RELATED_LIMIT], ordered[RELATED_LIMIT:]
+
+
+def _name_pattern(words: Any) -> re.Pattern[str]:
+    return re.compile(r"(?<!\w)(" + "|".join(re.escape(w) for w in sorted(set(words), key=len, reverse=True)) + r")(?!\w)")
+
+
+def _read(file: Path) -> str | None:
+    try:
+        if file.stat().st_size > MAX_FILE_BYTES:
+            return None
+        return file.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return None
+
+
+def _module(path: str) -> str:
+    """The dotted name Python imports a file by: src/mimions/services/checks.py → mimions.services.checks."""
+    parts = path.replace("\\", "/").removesuffix(".py").split("/")
+    if parts[0] == "src":
+        parts = parts[1:]
+    if parts[-1] == "__init__":
+        parts = parts[:-1]
+    return ".".join(parts)
+
+
+def _imports(ws: Path, path: str) -> set[str]:
+    """Every module a Python file imports, imports inside functions included; `from a import b` gives a and a.b."""
+    text = _read(ws / path)
+    try:
+        tree = ast.parse(text or "")
+    except (SyntaxError, ValueError):
+        return set()
+    package = _module(path).split(".")
+    if not path.endswith("__init__.py"):
+        package = package[:-1]
+    out: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            out.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = ".".join([*package[: len(package) - node.level + 1], *(node.module or "").split(".")]) if node.level else node.module or ""
+            base = base.strip(".")
+            out.add(base)
+            out.update(f"{base}.{alias.name}" for alias in node.names)
+    return out
 
 
 def commands_for(profile: dict[str, Any], full: list[list[str]], tests: list[str], command_list: Any) -> list[list[str]] | None:
@@ -286,7 +365,7 @@ def _plan(
     note = f"{len(tests)} file test liên quan tới {len(changed)} file đã đổi"
     if central:
         note += f"; bỏ qua {central} (hơn nửa số file test nhắc tới), toàn bộ test chạy ở check repo:test khi stage_complete"
-    return Plan(commands, "changed", note, tests)
+    return Plan(commands, "changed", note, tests, central.split(", ") if central else [])
 
 
 async def plan(settings: Any, ws: Path, main: str, profile: dict[str, Any], full: list[list[str]], command_list: Any, ticket: Any = None) -> Plan:

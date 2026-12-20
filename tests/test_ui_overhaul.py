@@ -212,6 +212,7 @@ async def test_ac11_ticket_pane_error_offers_retry_that_loads_it(browser, office
     office.fail.add(f"/api/tickets/{KEY}")
     page = await open_page(browser, office)
     await expect(page.locator(".pane .state-error")).to_contain_text("office không trả lời")
+    await shot(page, "ac11-pane-error")
     office.fail.clear()
     await page.click(f'[data-retry-ticket="{KEY}"]')
 

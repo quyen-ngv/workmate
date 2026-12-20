@@ -708,6 +708,18 @@ def register_rules(app: FastAPI, office: Office) -> None:
     async def kb_status(item_id: int, body: dict[str, Any]) -> dict[str, Any]:
         return (await office.knowledge.set_status(item_id, str(body.get("status") or ""), by=LOCAL_OWNER_ID)).model_dump()
 
+    @app.get("/api/memories")
+    async def memories() -> list[dict[str, Any]]:
+        """Every memory in use, so a person can see what goes into prompts (AO-105)."""
+        return await office.memory.active()
+
+    @app.post("/api/memories/{memory_id}/forget")
+    async def memory_forget(memory_id: int) -> dict[str, Any]:
+        """A person drops a wrong or stale memory: soft delete, out of prompts and searches from now on."""
+        memory = await office.memory.forget(memory_id)
+        await office.audit.record("memory:forget", "deleted", target=str(memory_id), detail={"by": LOCAL_OWNER_ID, "content": memory.content})
+        return {"ok": True, "id": memory_id}
+
     @app.get("/api/tickets/{key}/access")
     async def ticket_access(key: str) -> list[dict[str, Any]]:
         ticket = await office.tickets.get(key)

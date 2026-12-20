@@ -110,6 +110,19 @@ class MemoryService:
         )
         return [_memory(r) for r in rows]
 
+    async def active(self, *, limit: int = 500) -> list[dict[str, Any]]:
+        """Every memory in use (any scope, not a draft, not forgotten), newest first, for people to review (AO-105).
+
+        Each comes with `ticket_key` (its source ticket) and `owner` (the actor or position it belongs to)."""
+        rows = await self.db.fetchall(
+            "SELECT m.*, t.key AS ticket_key, COALESCE(a.name, p.title) AS owner FROM memories m "
+            "LEFT JOIN tickets t ON t.id = m.source_ticket_id LEFT JOIN actors a ON a.id = m.actor_id "
+            "LEFT JOIN positions p ON p.id = m.position_id "
+            "WHERE m.deleted_at IS NULL AND m.draft = 0 ORDER BY m.created_at DESC, m.id DESC LIMIT ?",
+            (limit,),
+        )
+        return [{**_memory(row).model_dump(), "ticket_key": row["ticket_key"], "owner": row["owner"]} for row in rows]
+
     async def search(self, actor: Actor, query: str, *, limit: int = 8, project_id: str | None | bool = True) -> list[Memory]:
         """`project_id`: True = every project's memories too (the AI's own search); a project id or None = that
         project's and the general ones (what a prompt is given)."""
@@ -181,6 +194,14 @@ class MemoryService:
             await tx.execute("UPDATE memories SET deleted_at = ? WHERE id = ?", (utcnow(), memory_id))
             await tx.execute("DELETE FROM memories_fts WHERE rowid = ?", (memory_id,))
         self.bus.publish("memory.deleted", memory_id=memory_id)
+
+    async def forget(self, memory_id: int) -> Memory:
+        """A person dropped a memory in use: soft-deleted like `delete`; a draft or an already forgotten one is NotFound."""
+        row = await self.db.fetchone("SELECT * FROM memories WHERE id = ? AND deleted_at IS NULL AND draft = 0", (memory_id,))
+        if not row:
+            raise NotFound(f"Memory {memory_id} not found")
+        await self.delete(memory_id)
+        return _memory(row)
 
     async def clear(self, actor: Actor) -> int:
         """Forget everything this actor learned on its own (position/shared memories stay)."""

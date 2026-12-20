@@ -62,6 +62,7 @@ class Settings(BaseModel):
     cost_cap_stage_usd: float = 0  # the same for one attempt of one stage
     context_window: int = 200_000  # tokens of the model's context, for the fill shown on a run
     context_fresh_pct: float = 70  # a stage session filled past this starts fresh next turn, from the dossier (AO-35)
+    context_fresh_tokens: int = 120_000  # ... or past this many tokens, whichever comes first (AO-76; 0 = no cap)
     restart_wait_min: float = 10  # "Khởi động lại khi rảnh" waits this long for the runs in progress, then asks a person (AO-41)
     auto_pr: bool = True # stage pr of the code flows: the office pushes and opens the PR itself, the AI is woken only when needed
     workspace_keep_days: float = 14  # the worktree of a done / cancelled ticket is removed after this many days (0 = never)

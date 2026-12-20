@@ -46,6 +46,7 @@ def test_setup_status_and_ai_model(client, tmp_path):  # noqa: F811
     assert s["connections"] == {
         "telegram": {"configured": False, "running": False, "bound": False, "bot": None, "env_override": None},
         "claude_token": {"configured": False},
+        "claude_api_key": {"configured": False},
     }
     assert s["integrations"] == [], "outside systems come from the connections"
     assert client.post("/api/setup/ai", json={"model": "opus"}, headers=HEADERS).json()["model"] == "opus"
@@ -101,7 +102,7 @@ def test_connections_are_verified_and_secrets_never_returned(client, tmp_path, m
     for secret in ("s3cret-jira", "s3cret-bb", TG_TOKEN, "lan@acme.vn", "acme.atlassian.net"):
         assert secret not in text
     setup = client.get("/api/setup").json()
-    assert setup["connections"]["telegram"]["configured"] and set(setup["connections"]) == {"telegram", "claude_token"}
+    assert setup["connections"]["telegram"]["configured"] and set(setup["connections"]) == {"telegram", "claude_token", "claude_api_key"}
     assert [(a["name"], a["title"], [(c["id"], c["scope"], c["enabled"], c["write"]) for c in a["connections"]]) for a in setup["integrations"]] == [
         ("jira_cloud", "Jira Cloud", [("jira-main", "office", True, False)])
     ]

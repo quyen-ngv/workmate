@@ -56,7 +56,8 @@ def _between(text: str, start: str, end: str) -> str:
 def test_ac5_every_model_picker_builds_its_list_with_model_options(start: str, end: str) -> None:
     page = _between(TEAM_JS.read_text(encoding="utf-8"), start, end)
 
-    assert ("modelOptions(" in page, "browseButton()" in page) == (True, True)
+    # modelField() puts the select and its browse button on one row (AO-103)
+    assert ("modelOptions(" in page, "modelField(" in page) == (True, True)
 
 
 def test_ac5_team_form_sends_the_chosen_model_in_its_settings() -> None:

@@ -1,0 +1,13 @@
+id: dotnet
+name: .NET
+detect: ["*.sln", "*.csproj", "*.fsproj"]
+suggest:
+  setup: [[dotnet, restore]]
+  test: [[dotnet, test]]
+  lint: [[dotnet, format, --verify-no-changes]]
+whole_suite_files: ["*.sln", "*.csproj", "*.fsproj", Directory.Build.props, Directory.Packages.props]
+test_files: ["*Tests.cs", "*Test.cs"]
+runners:
+  - match: [dotnet test]
+    takes_files: false
+    red_exit: [1]

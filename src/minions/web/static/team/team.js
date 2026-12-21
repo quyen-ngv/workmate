@@ -2515,7 +2515,8 @@ function projectForm(p, projectOpts) {
       <label>Giao diện: lệnh start<input data-pf="ui_start" value="${esc(p.ui_start)}" placeholder="vd. npm run dev -- --port {port}" title="Chỉ nghe 127.0.0.1; {port} và {data} được thay; token ở biến AO_UI_TOKEN"></label>
       <label>Giao diện: URL<input data-pf="ui_url" value="${esc(p.ui_url)}" placeholder="vd. http://127.0.0.1:{port}/login?t={token}"></label>
       <label>Giao diện: file UI (glob)<input data-pf="ui_paths" value="${esc(p.ui_paths)}" placeholder="vd. src/**/static/**, *.css"></label>
-      <button class="btn primary" data-save-project="${k}">${p.id ? "Lưu" : "Thêm"}</button>
+      <div class="row"><button class="btn" data-detect-toolchain="${k}" title="Đọc tên các file ở gốc repo (pyproject.toml, go.mod, Cargo.toml, pom.xml…) và điền lệnh đề xuất của gói toolchain vào các ô đang trống">Nhận diện lệnh</button>
+      <button class="btn primary" data-save-project="${k}">${p.id ? "Lưu" : "Thêm"}</button></div>
     </div>
     ${p.id ? `<div class="form perm">
       <label>Quyền của AI<select data-perm-mode="${k}">${PERM_MODES.map(([v, l]) => `<option value="${v}" ${v === (p.permission_mode || "workspace") ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
@@ -2646,6 +2647,18 @@ document.addEventListener("click", (e) => {
     if (cmd === "graceful") await pageSetup();
   });
   if (ds.saveAi !== undefined) return act(() => saveAiBlock(t.closest("[data-ai-block]")));
+  if (ds.detectToolchain) return act(async () => {
+    const box = document.querySelector(`[data-proj="${CSS.escape(ds.detectToolchain)}"]`);
+    const path = box?.querySelector('[data-pf="path"]')?.value.trim();
+    if (!path) return toast("Nhập thư mục repo trước");
+    const r = await api(`/api/setup/toolchain?path=${encodeURIComponent(path)}`);
+    if (!r.toolchains.length) return toast("Không nhận ra ngôn ngữ của repo này; thêm gói toolchain trong <data>/toolchains");
+    for (const [key, cmds] of Object.entries(r.commands)) {
+      const field = box.querySelector(`[data-pf="${key}"]`);
+      if (field && !field.value.trim()) field.value = cmds.map(argv => argv.join(" ")).join("\n");
+    }
+    toast(`Nhận ra: ${r.toolchains.map(t => t.name).join(", ")}. Xem lại lệnh rồi bấm Lưu`);
+  });
   if (ds.saveProject) return act(async () => {
     const box = t.closest("[data-proj]");
     const v = (n) => ($(`[data-pf="${n}"]`, box)?.value || "").trim();

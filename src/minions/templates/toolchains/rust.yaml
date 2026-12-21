@@ -1,0 +1,13 @@
+id: rust
+name: Rust
+detect: [Cargo.toml]
+suggest:
+  setup: [[cargo, fetch]]
+  test: [[cargo, test]]
+  lint: [[cargo, clippy, --all-targets, --, -D, warnings]]
+whole_suite_files: [Cargo.toml, Cargo.lock, build.rs]
+test_files: ["tests/*.rs"]
+runners:
+  - match: [cargo test, cargo nextest]
+    takes_files: false  # cargo takes a test name filter, not files: declare `test_changed` to narrow it
+    red_exit: [101, 100]

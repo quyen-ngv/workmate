@@ -1,0 +1,20 @@
+# A toolchain pack: what the office needs to know about one language's tools, as data (domain/toolchains.py).
+# Copy a file to <data>/toolchains/ and edit it to change it for this office; a new file adds a language.
+id: python
+name: Python
+detect: [pyproject.toml, setup.py, setup.cfg, requirements.txt, Pipfile]  # files at the repo root that mean this language
+suggest:  # the project commands proposed when a repo of this language is added (people edit them before saving)
+  setup: [[uv, sync]]
+  test: [[uv, run, pytest, -q]]
+  test_changed: [[uv, run, pytest, -q, "{tests}"]]
+  lint: [[uv, run, ruff, check, .]]
+# a change to one of these files reaches every test
+whole_suite_files: [conftest.py, pyproject.toml, uv.lock, poetry.lock, "requirements*.txt", setup.cfg, setup.py, pytest.ini, tox.ini]
+test_files: ["test_*.py", "*_test.py"]
+runners:
+  - match: [pytest, py.test]  # a word of the command line that names the runner
+    takes_files: true  # it takes test files (or test ids) as trailing arguments
+    files: [.py]  # the files it collects
+    # read only for a runner that takes test files: the office runs those ids again on main (AO-58)
+    failed: '^FAILED ([^\s\[]+(?:\[[^\]]*\])?)'  # group 1: the id of a red test, given back to the runner to run it again
+    red_exit: [1]  # exit codes that mean "some tests red" (anything else ran nothing to compare)

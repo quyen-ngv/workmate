@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from minions.app import Office
-from minions.domain import ci
+from minions.domain import ci, toolchains
 from minions.domain.errors import NotFound, OfficeError
 from minions.domain.queue import order_board
 from minions.domain.stage import TEMPLATE_TITLES, default_templates, stage_marks
@@ -1014,6 +1014,13 @@ def register_setup(app: FastAPI, office: Office) -> None:
             },
             "integrations": integrations,
         }
+
+    @app.get("/api/setup/toolchain")
+    async def setup_toolchain(path: str) -> dict[str, Any]:
+        """The languages a repo folder is in and the commands their toolchain packs propose (domain/toolchains.py);
+        only the names of the files at its root are read."""
+        folder = Path(path.strip()).expanduser()
+        return toolchains.suggest(folder) if path.strip() and folder.is_dir() else {"toolchains": [], "commands": {}}
 
     @app.post("/api/setup/project")
     async def setup_project(body: SetupProject) -> dict[str, Any]:

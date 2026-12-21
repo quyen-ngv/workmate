@@ -12,7 +12,7 @@ from minions.config import Settings
 from minions.domain.run import TurnResult, TurnStatus
 from minions.domain.work import ProjectAccess
 from minions.runtimes.base import GateDecision
-from minions.services.rules import gate_rules_hit, policy_denial
+from minions.services.rules import gate_rules_hit, instruction_globs, policy_denial
 
 from .fakes import FakeRuntime, TurnCtx
 from .seed import person, seed_db
@@ -183,3 +183,40 @@ def test_a_long_rule_is_never_cut_silently() -> None:
     assert lines[0].endswith("(cut at 2200 of 3000 characters: read CLAUDE.md in the project folder for the rest)")
     assert lines[1].endswith("(cut at 2200 of 3000 characters: rule_search R-2 for the rest)")
     assert lines[2] == "[R-3] Ngắn: dùng pytest"
+
+
+async def test_scoped_rule_files_of_other_agents_import_with_their_globs(office: Office, tmp_path) -> None:
+    import subprocess
+
+    repo = tmp_path / "repo"
+    files = {
+        ".cursor/rules/web.mdc": "---\ndescription: Web style\nglobs: src/web/**, *.css\n---\nDùng heroicons.",
+        ".cursor/rules/manual.mdc": "---\ndescription: Only on request\n---\nKhông tự áp.",
+        ".github/instructions/go.instructions.md": "---\napplyTo: \"**/*.go\"\n---\nTrả lỗi bằng errors.Join.",
+        ".claude/rules/sql.md": "---\npaths: [db/**]\n---\nMigration không xoá cột.",
+        "services/billing/AGENTS.md": "Billing dùng tiền dạng minor unit.",
+    }
+    for rel, text in files.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text, encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    project = await office.projects.create("billing", path=str(repo), access=ProjectAccess.READ_ONLY)
+    imported = {r.source: r for r in await office.rules.import_conventions(project, by="user")}
+    assert {k: v.files for k, v in imported.items()} == {
+        "file:.cursor/rules/web.mdc": ["src/web/**", "*.css"],
+        "file:.github/instructions/go.instructions.md": ["**/*.go"],
+        "file:.claude/rules/sql.md": ["db/**"],
+        "file:services/billing/AGENTS.md": ["services/billing/**"],
+    }
+    assert imported["file:.cursor/rules/web.mdc"].title == "Web style"
+
+
+@pytest.mark.parametrize(
+    ("rel", "meta", "globs"),
+    [(".cursor/rules/a.mdc", {"alwaysApply": True}, []), (".github/instructions/a.instructions.md", {"applyTo": "**"}, []),
+     (".kiro/steering/a.md", {"inclusion": "manual"}, None), (".kiro/steering/a.md", {"inclusion": "fileMatch", "fileMatchPattern": "app/**"}, ["app/**"]),
+     ("CLAUDE.md", {}, [])],
+)  # fmt: skip
+def test_instruction_globs_follow_each_tools_front_matter(rel, meta, globs) -> None:
+    assert instruction_globs(rel, meta) == globs

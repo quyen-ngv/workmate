@@ -1,0 +1,14 @@
+id: java-maven
+name: Java (Maven)
+detect: [pom.xml]
+suggest:
+  setup: [[mvn, -q, -DskipTests, install]]
+  test: [[mvn, -q, test]]
+  test_changed: [[mvn, -q, test, "-Dtest={test_names}", -Dsurefire.failIfNoSpecifiedTests=false]]
+  lint: [[mvn, -q, verify, -DskipTests]]
+whole_suite_files: [pom.xml]
+test_files: ["*Test.java", "*Tests.java", "*IT.java"]
+runners:
+  - match: [mvn, mvnw]
+    takes_files: false  # -Dtest takes class names: `test_changed` gets them as {test_names}
+    red_exit: [1]

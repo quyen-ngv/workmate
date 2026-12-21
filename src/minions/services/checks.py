@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 
+from minions.domain import toolchains
 from minions.domain.directives import CHECK as CD_CHECK
 from minions.domain.directives import unanswered
 from minions.domain.dossier import SYNC_SECTION, parse_dossier, render_dossier, set_sync_line, sync_line
@@ -382,7 +383,7 @@ class CheckRunner:
             outputs.append(f"$ {' '.join(argv)}\n{out}\n(exit {code}, {secs:.0f}s)")
             if code == 0:
                 continue
-            nodeids = test_scope.failed_tests(out) if key == "test" and test_scope.runs_pytest(argv) else []
+            nodeids = test_scope.failed_tests(out, argv) if key == "test" else []
             rerun = await self._on_main(ctx, nodeids) if nodeids else None
             if rerun is not None:
                 outputs.append(rerun.output)
@@ -461,10 +462,10 @@ class CheckRunner:
         for argv in commands:
             code, out, secs = await self.run_tests(argv, scratch, timeout=timeout, env=env)
             outputs.append(f"$ {' '.join(argv)}\n{out}\n(exit {code}, {secs:.0f}s)")
-            if code not in (0, 1):  # pytest: 1 = some tests red; any other exit ran nothing to compare
+            if not toolchains.ran_tests(argv, code):  # pytest: 1 = some tests red; any other exit ran nothing to compare
                 problem = "lệnh test hết giờ trên main" if code == 124 else f"lệnh test trên main thoát mã {code}"
                 return [], problem, "\n\n".join(outputs)
-            red += test_scope.failed_tests(out)
+            red += test_scope.failed_tests(out, argv)
         return red, "", "\n\n".join(outputs)
 
     async def _rule(self, check_id: str, ctx: CheckContext) -> CheckResult:

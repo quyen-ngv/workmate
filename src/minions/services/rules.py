@@ -29,6 +29,10 @@ if TYPE_CHECKING:
 FILES_TTL = 600  # seconds: how long a project's file list is kept for language rules
 GUIDELINE_BUDGET = 14000  # characters of guideline text in a prompt; the rest is listed for rule_search
 CONVENTION_FILES = ("CLAUDE.md", "AGENTS.md", ".github/copilot-instructions.md")
+# folders of rule files other coding agents read, each file with its own scope in its front matter
+RULE_FOLDERS = ((".cursor/rules", "*.md*"), (".github/instructions", "*.instructions.md"), (".claude/rules", "*.md"), (".kiro/steering", "*.md"))
+NESTED_FILES = ("AGENTS.md", "CLAUDE.md")  # in a sub-folder: the rules of that folder's files
+MAX_NESTED = 40
 URL_HOST = re.compile(r"https?://([^/\s:\"']+)", re.IGNORECASE)
 
 
@@ -317,32 +321,73 @@ class RuleService:
     # ---- repo conventions -------------------------------------------------------------------------------
 
     async def import_conventions(self, project: Any, *, by: str) -> list[Rule]:
-        """CLAUDE.md, AGENTS.md, .kiro/steering/*.md of a repo become active guidelines of scope repo:<project>.
-        Re-importing updates the same rules (matched by source file)."""
+        """A repo's own instruction files become active guidelines of scope repo:<project>, in the formats other
+        coding agents read, so one set of files serves them all (Stripe syncs its rule files between its agents):
+        CLAUDE.md / AGENTS.md / copilot-instructions at the root (every file), AGENTS.md / CLAUDE.md in a sub-folder
+        (that folder's files, like Codex), .cursor/rules/*.mdc (`globs`), .github/instructions/*.instructions.md
+        (`applyTo`), .claude/rules/*.md (`paths`) and .kiro/steering/*.md (`fileMatchPattern`). A rule with globs is
+        given only when the AI reads or edits a matching file. Re-importing updates the same rules (matched by source)."""
         if not project.path:
             return []
         base = Path(project.path)
-        files = [base / f for f in CONVENTION_FILES if (base / f).is_file()]
-        steering = base / ".kiro" / "steering"
-        if steering.is_dir():
-            files += sorted(steering.glob("*.md"))
         scope = f"repo:{project.id}"
         imported = []
-        for file in files:
+        for file in await self._instruction_files(base):
             rel = file.relative_to(base).as_posix()
             meta, body = split_front_matter(file.read_text(encoding="utf-8", errors="replace")[:20_000])
             if not body.strip():
                 continue
+            globs = instruction_globs(rel, meta)
+            if globs is None:  # a rule the other tool loads only on request (Cursor's "manual"): not given by itself
+                continue
+            spec = {"files": globs} if globs else {}
             existing = await self.office.db.fetchone("SELECT id FROM rules WHERE scope = ? AND source = ?", (scope, f"file:{rel}"))
-            title = str(meta.get("title") or f"Quy ước repo: {rel}")
+            title = str(meta.get("title") or meta.get("description") or f"Quy ước repo: {rel}")
             if existing:
                 rule = await self.get(existing["id"])
-                if rule.body.strip() != body.strip():
-                    rule = await self.update(rule.id, by=by, body=body)
+                if rule.body.strip() != body.strip() or rule.files != globs:
+                    rule = await self.update(rule.id, by=by, body=body, spec={**rule.spec, **spec} if globs else {k: v for k, v in rule.spec.items() if k != "files"})
             else:
-                rule = await self.propose(title=title, body=body, kind="guideline", scope=scope, by=by, activate=True, source=f"file:{rel}")
+                rule = await self.propose(title=title, body=body, kind="guideline", scope=scope, spec=spec, by=by, activate=True, source=f"file:{rel}")
             imported.append(rule)
         return imported
+
+    async def _instruction_files(self, base: Path) -> list[Path]:
+        files = [base / f for f in CONVENTION_FILES if (base / f).is_file()]
+        for folder, pattern in RULE_FOLDERS:
+            if (base / folder).is_dir():
+                files += sorted((base / folder).glob(pattern))
+        tracked = await self._tracked(str(base))  # nested AGENTS.md / CLAUDE.md: the ones git tracks, not a vendored copy
+        nested = sorted(f for f in tracked if "/" in f and f.rsplit("/", 1)[-1] in NESTED_FILES and not f.startswith((".", "node_modules/")))
+        files += [base / f for f in nested[:MAX_NESTED] if (base / f).is_file()]
+        return list(dict.fromkeys(files))
+
+
+def instruction_globs(rel: str, meta: dict[str, Any]) -> list[str] | None:
+    """The files a repo instruction file is for, from its place and its front matter: [] = every file, None = only
+    when asked for (Cursor: no globs and not alwaysApply, Kiro: inclusion manual)."""
+
+    def split(value: Any) -> list[str]:
+        items = value if isinstance(value, list) else str(value or "").split(",")
+        return [str(g).strip().strip("'\"") for g in items if str(g).strip()]
+
+    name = rel.rsplit("/", 1)[-1]
+    if rel.startswith(".cursor/rules/"):
+        globs = split(meta.get("globs"))
+        return globs if globs else ([] if meta.get("alwaysApply") or not meta else None)
+    if rel.startswith(".github/instructions/"):
+        globs = split(meta.get("applyTo"))
+        return [] if "**" in globs or not globs else globs
+    if rel.startswith(".claude/rules/"):
+        return split(meta.get("paths"))
+    if rel.startswith(".kiro/steering/"):
+        inclusion = str(meta.get("inclusion") or "always").lower()
+        if inclusion == "manual":
+            return None
+        return split(meta.get("fileMatchPattern")) if inclusion == "filematch" else []
+    if "/" in rel and name in NESTED_FILES:
+        return [f"{rel.rsplit('/', 1)[0]}/**"]
+    return []
 
 
 def inline_scoped(compiled: CompiledRules) -> CompiledRules:
@@ -426,4 +471,4 @@ def _rule(row: dict[str, Any]) -> Rule:
     )
 
 
-__all__ = ["RuleService", "inline_scoped", "policy_denial", "gate_rules_hit", "scope_kind"]
+__all__ = ["RuleService", "inline_scoped", "instruction_globs", "policy_denial", "gate_rules_hit", "scope_kind"]

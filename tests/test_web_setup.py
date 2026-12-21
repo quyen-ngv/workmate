@@ -54,6 +54,14 @@ def test_setup_status_and_ai_model(client, tmp_path):  # noqa: F811
     assert yaml.safe_load((tmp_path / "home" / "config.yaml").read_text(encoding="utf-8"))["ai_model"] == "opus"
 
 
+def test_the_project_form_can_ask_which_commands_a_repo_needs(client, tmp_path):  # noqa: F811
+    login(client)
+    (tmp_path / "Cargo.toml").write_text("[package]", encoding="utf-8")
+    got = client.get("/api/setup/toolchain", params={"path": str(tmp_path)}).json()
+    assert (got["toolchains"][0]["id"], got["commands"]["test"]) == ("rust", [["cargo", "test"]])
+    assert client.get("/api/setup/toolchain", params={"path": str(tmp_path / "nope")}).json() == {"toolchains": [], "commands": {}}
+
+
 def test_project_from_the_web_with_commands_and_conventions(client, tmp_path):  # noqa: F811
     login(client)
     repo = copy_repo(tmp_path / "billing")  # an empty commit on main

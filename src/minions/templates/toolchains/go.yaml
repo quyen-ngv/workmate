@@ -1,0 +1,13 @@
+id: go
+name: Go
+detect: [go.mod]
+suggest:
+  setup: [[go, mod, download]]
+  test: [[go, test, ./...]]
+  lint: [[go, vet, ./...]]
+whole_suite_files: [go.mod, go.sum]
+test_files: ["*_test.go"]
+runners:
+  - match: [go test]
+    takes_files: false  # go test takes packages, not files: declare `test_changed` in the profile to narrow it
+    red_exit: [1]

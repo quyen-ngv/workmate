@@ -20,6 +20,7 @@ from minions.adapters import _http as adapter_http
 from minions.config import Settings
 from minions.core import http as core_http
 from minions.core.events import EventBus
+from minions.domain import toolchains
 from minions.domain.chat import MessageKind
 from minions.domain.cli_agents import KIRO, PROFILES
 from minions.domain.errors import NotFound, PolicyDenied
@@ -106,6 +107,7 @@ MERGE_POLL_S = 0.5  # how often the hard exit looks whether the merge it waits f
 class Office:
     def __init__(self, settings: Settings, *, runtime: AgentRuntime | None = None) -> None:
         self.settings = settings
+        toolchains.configure(settings.data_dir)  # <data>/toolchains/*.yaml add or replace language packs
         self.db = Database(settings.db_path)
         self.bus = EventBus()
         self.redact = Redactor()

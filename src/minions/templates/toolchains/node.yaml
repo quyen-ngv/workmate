@@ -1,0 +1,16 @@
+id: node
+name: JavaScript / TypeScript
+detect: [package.json]
+suggest:
+  setup: [[npm, ci]]
+  test: [[npm, test]]
+  test_changed: [[npx, vitest, run, "{tests}"]]
+  lint: [[npx, eslint, .]]
+whole_suite_files: [package.json, package-lock.json, pnpm-lock.yaml, yarn.lock, bun.lockb, "jest.config.*", "vitest.config.*", "tsconfig*.json"]
+test_files: ["*.test.*", "*.spec.*"]
+runners:
+  - match: [jest, vitest]
+    takes_files: true
+    files: [.js, .jsx, .ts, .tsx, .mjs, .cjs, .mts, .cts]
+    failed: '^\s*(?:FAIL|×|✗)\s+(\S+\.(?:[cm]?[jt]sx?))'
+    red_exit: [1]

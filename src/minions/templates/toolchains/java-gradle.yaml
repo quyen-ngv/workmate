@@ -1,0 +1,12 @@
+id: java-gradle
+name: Java / Kotlin (Gradle)
+detect: [build.gradle, build.gradle.kts, settings.gradle, settings.gradle.kts]
+suggest:
+  test: [[./gradlew, test]]
+  lint: [[./gradlew, check, -x, test]]
+whole_suite_files: ["build.gradle*", "settings.gradle*", gradle.properties, "libs.versions.toml"]
+test_files: ["*Test.java", "*Tests.java", "*Test.kt", "*Tests.kt"]
+runners:
+  - match: [gradle, gradlew]
+    takes_files: false  # --tests takes class patterns: declare `test_changed` to narrow it
+    red_exit: [1]

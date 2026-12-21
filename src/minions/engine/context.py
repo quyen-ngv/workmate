@@ -47,8 +47,9 @@ You are an employee in an office of AI actors. All work is managed through ticke
 
 ## Standards
 - Documents follow the office templates (skill `doc-standards`): requirements, design, plan, test-plan,
-  test-report, change-request, meeting-notes. Code follows the project's conventions (skill
-  `python-project-standard` for Python) and comes with tests that pass.
+  test-report, change-request, meeting-notes. Code follows the project's own conventions (its AGENTS.md /
+  CLAUDE.md and rule files, then a language skill such as `python-project-standard` when one fits) and comes with
+  tests that pass, run with the project's own commands.
 - Plans carry owners, estimates and dates (ticket_create `due`). Keep the ticket tree the single source of truth.
 
 ## Requirement changes

@@ -362,7 +362,7 @@ class MergeService:
             secs += took
             if code == 0:
                 continue
-            nodeids = test_scope.failed_tests(out) if test_scope.runs_pytest(argv) else []
+            nodeids = test_scope.failed_tests(out, argv)
             rerun = None
             if 0 < len(nodeids) <= MAX_MAIN_RERUN:
                 rerun = await office.stages.checks.rerun_on(RerunTarget(Path(project.path or ""), project, root.key, main_sha), nodeids)

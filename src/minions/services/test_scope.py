@@ -16,19 +16,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from minions.domain import toolchains
+
 # changed: the test files that name a changed file; touched: only the test files the branch added or changed
 SCOPES = ("changed", "touched", "all")
-# a file of these names changes what every test sees
-WHOLE_SUITE = (
-    "conftest.py", "pyproject.toml", "uv.lock", "poetry.lock", "requirements*.txt", "setup.cfg", "setup.py", "pytest.ini", "tox.ini",
-    "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "jest.config.*", "vitest.config.*", "tsconfig*.json",
-    "pom.xml", "build.gradle*", "settings.gradle*", "go.mod", "go.sum", "Cargo.toml", "Cargo.lock",
-)  # fmt: skip
+# What a language's tools look like (the files every test depends on, the runners that take test files, how a log
+# names a red test) comes from the toolchain packs (domain/toolchains.py), not from this module.
 RUNNABLE = ("test_*", "*_test.*", "*.test.*", "*.spec.*", "*Test.*", "*Tests.*")  # a file the runner collects tests from
-TAKES_FILES = ("pytest", "py.test", "jest", "vitest")  # runners that take test files as trailing arguments
-JS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")
-RUNNER_FILES = {"pytest": (".py",), "py.test": (".py",), "jest": JS, "vitest": JS}  # the files each runner collects
 PLACEHOLDER = "{tests}"
+NAMES = "{test_names}"  # the test files' names without folder and suffix, joined by commas (-Dtest=FooTest,BarTest)
 GENERIC = {"index", "main", "mod", "utils", "util", "types", "base", "common", "core", "app"}  # too common to search by
 MAX_TESTS = 120
 MOST, MIN_TESTS_FOR_MOST = 0.5, 8  # a changed file named by more than half of the tests (of 8 or more) is central
@@ -37,8 +33,6 @@ MAX_FILE_BYTES = 1_000_000
 TEST_DIRS = {"test", "tests", "testing", "__tests__", "spec"}
 # test_related (AO-62): files at most, files per runner call, seconds for all its calls
 RELATED_LIMIT, RELATED_BATCH, RELATED_BUDGET_S = 15, 5, 300.0
-# pytest's summary line of a red test: "FAILED tests/a.py::test_x[a b] - AssertionError: …" (the id stops at " - ")
-FAILED_LINE = re.compile(r"^FAILED ([^\s\[]+(?:\[[^\]]*\])?)", re.MULTILINE)
 
 
 @dataclass
@@ -119,8 +113,12 @@ def check_off(settings: Any, ticket: Any, check_id: str) -> str | None:
 
 
 def runnable(path: str) -> bool:
-    *folders, name = path.replace("\\", "/").split("/")
-    if not any(fnmatch.fnmatchcase(name, pat) for pat in RUNNABLE):
+    path = path.replace("\\", "/")
+    *folders, name = path.split("/")
+    packs = toolchains.test_file_globs()  # a glob with a folder (tests/*.rs) is matched on the path
+    if not any(fnmatch.fnmatchcase(name, pat) for pat in RUNNABLE) and not any(
+        fnmatch.fnmatchcase(path if "/" in pat else name, pat) for pat in packs
+    ):
         return False
     # under src/ a test_* module is code (services/test_scope.py), unless it sits in a test folder (AO-62); the
     # runners' own suffixes (page.test.ts, FooTest.java) still mark a test next to the code
@@ -130,7 +128,7 @@ def runnable(path: str) -> bool:
 def needs_whole_suite(changed: list[str]) -> str | None:
     for path in changed:
         name = path.replace("\\", "/").rsplit("/", 1)[-1]
-        if any(fnmatch.fnmatchcase(name, pat) for pat in WHOLE_SUITE):
+        if any(fnmatch.fnmatchcase(name, pat) for pat in toolchains.whole_suite_files()):
             return name
     return None
 
@@ -257,11 +255,17 @@ def commands_for(profile: dict[str, Any], full: list[list[str]], tests: list[str
         for argv in declared:
             row: list[str] = []
             for arg in argv:
-                row.extend(tests) if arg == PLACEHOLDER else row.append(arg)
+                if arg == PLACEHOLDER:
+                    row.extend(tests)
+                elif PLACEHOLDER in arg or NAMES in arg:  # one argument: the tests joined by commas
+                    names = ",".join(dict.fromkeys(t.split("::")[0].replace("\\", "/").rsplit("/", 1)[-1].split(".", 1)[0] for t in tests))
+                    row.append(arg.replace(PLACEHOLDER, ",".join(tests)).replace(NAMES, names))
+                else:
+                    row.append(arg)
             out.append(row)
         return out
     # the command that is a known runner takes the files; the others (a linter before it …) run as they are
-    takes = [any(tool in arg for arg in argv for tool in TAKES_FILES) for argv in full]
+    takes = [takes_files(argv) for argv in full]
     if not any(takes):
         return None
     out = []
@@ -269,9 +273,7 @@ def commands_for(profile: dict[str, Any], full: list[list[str]], tests: list[str
         if not t:
             out.append(list(argv))
             continue
-        # a runner gets only the files of its language: pytest exits 5 on a .mjs file before running any test (AO-16)
-        tool = next(tool for arg in argv for tool in TAKES_FILES if tool in arg)
-        own = [f for f in tests if f.split("::")[0].lower().endswith(RUNNER_FILES[tool])]  # a file or a pytest node id
+        own = toolchains.own_files(argv, tests)  # a runner gets only the files of its language (AO-16)
         if own:
             out.append([*argv, *own])
     return out or None
@@ -279,17 +281,13 @@ def commands_for(profile: dict[str, Any], full: list[list[str]], tests: list[str
 
 def takes_files(argv: list[str]) -> bool:
     """A known runner, that takes test files as trailing arguments."""
-    return any(tool in arg for arg in argv for tool in TAKES_FILES)
+    return toolchains.takes_files(argv)
 
 
-def runs_pytest(argv: list[str]) -> bool:
-    return any("pytest" in arg or "py.test" in arg for arg in argv)
-
-
-def failed_tests(output: str) -> list[str]:
-    """The node ids of pytest's `FAILED <nodeid>` lines, in order, each once; ERROR lines (collection, fixtures) are not
-    tests that ran red."""
-    return list(dict.fromkeys(FAILED_LINE.findall(output)))
+def failed_tests(output: str, argv: list[str] | None = None) -> list[str]:
+    """The ids of the red tests the runner of `argv` names in its log (pytest's `FAILED <nodeid>` lines without argv),
+    in order, each once; [] when that runner cannot be given test ids back. ERROR lines are not tests that ran red."""
+    return toolchains.failed_tests(output, argv)
 
 
 def gate_tests(ws: Path, main: str, listed: list[str]) -> list[str] | None:
@@ -344,7 +342,7 @@ def _plan(
     if scope == "touched":
         own = sorted(p for p in changed if runnable(p) and (ws / p).is_file())
         if not own:  # nothing to give the runner: the other commands (lint...) still run
-            rest = [list(argv) for argv in full if not any(tool in arg for arg in argv for tool in TAKES_FILES)]
+            rest = [list(argv) for argv in full if not takes_files(argv)]
             return Plan(rest, "touched", "nhánh không thêm hay sửa file test nào, không chạy test")
         commands = commands_for(profile, full, own, command_list)
         if commands is None:

@@ -15,6 +15,7 @@ import pytest
 from minions.app import Office
 from minions.config import Settings
 from minions.domain.dossier import parse_dossier, render_dossier
+from minions.domain.run import WakeSource
 from minions.domain.stage import default_templates
 from minions.domain.work import Project, ProjectAccess, Ticket
 from minions.services.checks import CheckResult
@@ -378,3 +379,196 @@ def test_ac12_build_prompt_mentions_main_synced(template: str) -> None:
         assert "merges the main branch into your branch" in system
         assert "git merge <main>" in system and "resolve the conflicts, commit, then call stage_complete again" in system
     assert "main_synced" not in _prompt(template, True, stage_id="pr").system
+
+
+# ---- AO-110: main is merged when a run of the build stage starts ----------------------------------------------------
+
+BEHIND = "has commits this branch lacks"  # the prompt line of a run that starts behind main and could not merge it
+
+
+async def start_run(office: Office, ticket: Ticket) -> str:
+    """One run of the ticket by the office AI, over once the scheduler is idle: the prompt of its first turn."""
+    runtime = office.runtime
+    assert isinstance(runtime, FakeRuntime)
+    seen = len(runtime.specs)
+    ai = await office.ensure_ai()
+    if ticket.assignee_actor_id != ai.id:
+        await office.tickets.assign(ticket.id, ai.id, by="user")
+    else:
+        await office.wakes.enqueue(ai.id, WakeSource.MANUAL, ticket_id=ticket.id)
+    await office.scheduler.wait_idle(timeout=60)
+    events = await office.runs.events(runtime.specs[seen].run_id)
+    return next(e["payload"]["text"] for e in events if e["kind"] == "prompt")  # the spec's prompt is reused by later turns
+
+
+async def sync_notes(office: Office, ticket: Ticket) -> list[str]:
+    return [c.body for c in await office.tickets.comments(ticket.id, limit=100) if c.body.startswith("🔄 Đã cập nhật nhánh")]
+
+
+async def test_ao110_ac1_build_run_starts_on_a_merge_of_main(office: Office, tmp_path: Path) -> None:
+    ticket, _project, repo, ws = await at_build(office, tmp_path)
+    own = git(ws, "rev-parse", "HEAD")
+    main_tip = commit(repo, {"holiday.py": "y = 2\n"}, "holiday on main")
+
+    prompt = await start_run(office, ticket)
+
+    assert parents(ws) == [own, main_tip]
+    assert BEHIND not in prompt
+
+
+async def test_ao110_ac1_next_run_merges_main_again(office: Office, tmp_path: Path) -> None:
+    ticket, _project, repo, ws = await at_build(office, tmp_path)
+    commit(repo, {"holiday.py": "y = 2\n"}, "holiday on main")
+    await start_run(office, await office.tickets.get(ticket.id))
+    second = commit(repo, {"sick.py": "z = 3\n"}, "sick leave on main")
+
+    await start_run(office, await office.tickets.get(ticket.id))
+
+    assert parents(ws)[1] == second
+
+
+async def test_ao110_ac2_merge_at_run_start_leaves_the_sync_comment(office: Office, tmp_path: Path) -> None:
+    ticket, _project, repo, _ws = await at_build(office, tmp_path)
+    main_tip = commit(repo, {"holiday.py": "y = 2\n"}, "holiday on main")
+
+    await start_run(office, ticket)
+
+    notes = await sync_notes(office, ticket)
+    assert len(notes) == 1
+    assert f"({main_tip[:7]})" in notes[0]
+
+
+async def test_ao110_ac2_conflict_at_run_start_leaves_no_sync_comment(office: Office, tmp_path: Path) -> None:
+    ticket, _project, repo, ws = await at_build(office, tmp_path)
+    commit(ws, {"shared.py": "a = 'ticket'\n"}, "ticket edits shared")
+    commit(repo, {"shared.py": "a = 'main'\n"}, "main edits shared")
+
+    await start_run(office, ticket)
+
+    assert await sync_notes(office, ticket) == []
+
+
+async def test_ao110_ac3_conflict_keeps_the_branch_and_tells_the_ai(office: Office, tmp_path: Path) -> None:
+    ticket, _project, repo, ws = await at_build(office, tmp_path)
+    head = commit(ws, {"shared.py": "a = 'ticket'\n"}, "ticket edits shared")
+    commit(repo, {"shared.py": "a = 'main'\n"}, "main edits shared")
+
+    prompt = await start_run(office, ticket)
+
+    assert git(ws, "rev-parse", "HEAD") == head
+    assert git(ws, "status", "--porcelain") == ""
+    assert BEHIND in prompt
+    assert "shared.py" in prompt
+    assert "git merge main" in prompt
+
+
+async def test_ao110_ac3_merge_error_is_told_without_calling_it_a_conflict(office: Office, tmp_path: Path) -> None:
+    ticket, _project, repo, ws = await at_build(office, tmp_path)
+    head = git(ws, "rev-parse", "HEAD")
+    commit(repo, {"holiday.py": "y = 2\n"}, "holiday on main")
+    refuse_merges(repo)
+
+    prompt = await start_run(office, ticket)
+
+    assert git(ws, "rev-parse", "HEAD") == head
+    assert BEHIND in prompt
+    assert "hook says no" in prompt
+    assert "xung đột" not in prompt
+
+
+async def test_ao110_ac4_uncommitted_change_is_kept_and_the_ai_told_to_commit(office: Office, tmp_path: Path) -> None:
+    ticket, _project, repo, ws = await at_build(office, tmp_path)
+    head = git(ws, "rev-parse", "HEAD")
+    commit(repo, {"holiday.py": "y = 2\n"}, "holiday on main")
+    (ws / "leave.py").write_text("x = 'wip'\n", encoding="utf-8")
+
+    prompt = await start_run(office, ticket)
+
+    assert git(ws, "rev-parse", "HEAD") == head
+    assert (ws / "leave.py").read_text(encoding="utf-8") == "x = 'wip'\n"
+    assert BEHIND in prompt
+    assert "hãy commit trước" in prompt
+
+
+async def test_ao110_ac4_untracked_file_counts_as_uncommitted(office: Office, tmp_path: Path) -> None:
+    ticket, _project, repo, ws = await at_build(office, tmp_path)
+    head = git(ws, "rev-parse", "HEAD")
+    commit(repo, {"holiday.py": "y = 2\n"}, "holiday on main")
+    (ws / "draft.py").write_text("wip\n", encoding="utf-8")
+
+    prompt = await start_run(office, ticket)
+
+    assert git(ws, "rev-parse", "HEAD") == head
+    assert "hãy commit trước" in prompt
+
+
+async def test_ao110_ac5_detached_head_is_not_merged_and_the_ai_told_to_switch(office: Office, tmp_path: Path) -> None:
+    ticket, _project, repo, ws = await at_build(office, tmp_path)
+    git(ws, "switch", "-q", "--detach")
+    head = git(ws, "rev-parse", "HEAD")
+    commit(repo, {"holiday.py": "y = 2\n"}, "holiday on main")
+
+    prompt = await start_run(office, ticket)
+
+    assert git(ws, "rev-parse", "HEAD") == head
+    assert BEHIND in prompt
+    assert "git switch" in prompt
+
+
+async def test_ao110_ac5_detached_head_up_to_date_says_nothing(office: Office, tmp_path: Path) -> None:
+    ticket, _project, _repo, ws = await at_build(office, tmp_path)
+    git(ws, "switch", "-q", "--detach")
+
+    prompt = await start_run(office, ticket)
+
+    assert BEHIND not in prompt
+
+
+async def test_ao110_ac6_branch_with_all_of_main_is_left_alone(office: Office, tmp_path: Path) -> None:
+    ticket, _project, _repo, ws = await at_build(office, tmp_path)
+    head = git(ws, "rev-parse", "HEAD")
+
+    prompt = await start_run(office, ticket)
+
+    assert git(ws, "rev-parse", "HEAD") == head
+    assert await sync_notes(office, ticket) == []
+    assert BEHIND not in prompt
+
+
+async def test_ao110_ac6_branch_equal_to_main_makes_no_merge(office: Office, tmp_path: Path) -> None:
+    ticket, _project, repo, ws = await at_build(office, tmp_path)
+    git(ws, "reset", "-q", "--hard", git(repo, "rev-parse", "main"))
+
+    await start_run(office, ticket)
+
+    assert git(ws, "rev-list", "--merges", "--count", "HEAD") == "0"
+
+
+async def test_ao110_ac7_plan_run_does_not_merge(office: Office, tmp_path: Path) -> None:
+    ticket, _project, repo, ws = await at_build(office, tmp_path)
+    await office.db.execute("UPDATE tickets SET stage = 'plan' WHERE id = ?", (ticket.id,))
+    head = git(ws, "rev-parse", "HEAD")
+    commit(repo, {"holiday.py": "y = 2\n"}, "holiday on main")
+
+    await start_run(office, await office.tickets.get(ticket.id))
+
+    assert git(ws, "rev-parse", "HEAD") == head
+    assert await sync_notes(office, ticket) == []
+
+
+async def test_ao110_ac7_direct_project_is_not_merged(office: Office, tmp_path: Path) -> None:
+    repo = tmp_path / "leave"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")  # a direct project is not made a repo by the office
+    project = await office.projects.create("Leave", path=str(repo), access=ProjectAccess.DIRECT)
+    commit(repo, {"shared.py": "a = 1\n"}, "base")
+    git(repo, "branch", "-q", "leave")
+    commit(repo, {"holiday.py": "y = 2\n"}, "holiday on main")
+    git(repo, "switch", "-q", "leave")
+    head = commit(repo, {"leave.py": "x = 1\n"}, "leave")
+    ticket = await office.tickets.create("Nghỉ phép", project_id=project.id)
+    await office.db.execute("UPDATE tickets SET stage = 'build', stage_template = 'code' WHERE id = ?", (ticket.id,))
+
+    await start_run(office, await office.tickets.get(ticket.id))
+
+    assert git(repo, "rev-parse", "HEAD") == head

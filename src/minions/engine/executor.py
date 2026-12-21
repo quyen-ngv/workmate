@@ -16,13 +16,14 @@ from minions.core.http import node_ca_file
 from minions.core.schedule import local_now
 from minions.domain.cli_agents import KIRO, cli_model, profile_of
 from minions.domain.errors import Conflict, OfficeError
+from minions.domain.org import WorkspaceKind
 from minions.domain.run import Run, RunKind, RunStatus, TurnResult, TurnStatus, Usage, WakeRequest, WakeSource
 from minions.domain.work import Comment, InteractionKind, InteractionStatus, Ticket, TicketStatus
 from minions.ports.connection import Capability
 from minions.runtimes.base import TurnSpec
 from minions.services import pricing
 from minions.services.chat import handle
-from minions.services.checks import command_list, run_argv
+from minions.services.checks import CheckContext, check_main_synced, command_list, run_argv
 from minions.services.models import pick_effort, pick_model, ticket_models, with_stage_model
 from minions.services.rules import inline_scoped
 from minions.services.runs import LIVE_KEYS, ticket_session_key
@@ -106,6 +107,7 @@ class Executor:
             if ws.created or ws.notes:
                 await office.workspace_care.ready(ticket, project, ws)
             stage_run = await office.stages.ensure_run(ticket) if ticket.stage else None
+            main_note = await self._sync_main(ticket, stage_run, project, ws) if stage_run is not None else ""
             read_dirs = list(ws.read_dirs)
             if stage_run is not None:
                 read_dirs += await self._reference_dirs(ticket, project)
@@ -167,7 +169,7 @@ class Executor:
                     await office.runs.event(run_id, "rules", {"refs": compiled.refs, "titles": [r.title for r in compiled.guidelines + compiled.scoped + compiled.policies]})
                 pack = await self._stage_prompt(
                     ticket, stage_run, actor, project, str(ws.path), wake, resume is not None, answered, new_comments, changes,
-                    guidelines=compiled.guideline_lines(),
+                    guidelines=compiled.guideline_lines(), main_note=main_note,
                 )
                 system, prompt = pack.system, pack.turn
                 gate.stats.offered = pack.offered
@@ -400,6 +402,25 @@ class Executor:
             )
         return fresh
 
+    async def _sync_main(self, ticket: Ticket, stage_run: Any, project: Any, ws: Any) -> str:
+        """Merge new commits of main into the ticket's worktree when a run of a stage with main_synced starts (AO-110),
+        so the AI does not write code on an old main. Returns the prompt line for a merge that could not be made."""
+        if ws.kind != WorkspaceKind.GIT_WORKTREE:
+            return ""
+        office = self.office
+        try:
+            stage = await office.stages.stage_def(ticket)
+            if "main_synced" not in stage.checks:
+                return ""
+            result = await check_main_synced(CheckContext(office, ticket, stage, stage_run, ws.path, project, None))
+        except Exception:  # isolation boundary: stage_complete still runs main_synced, the run must not fail here
+            log.exception("merge main at the start of a run of %s", ticket.key)
+            return ""
+        if result.status != "failed":
+            return ""
+        return (f"The main branch has commits this branch lacks and the office could not merge them when this turn started: "
+                f"{result.summary} Do that before you change any code.")
+
     async def _recovery_note(self, ticket: Any, stage_run: Any, wake: WakeRequest, cwd: str) -> str:
         """For a turn after a crash or a restart (AO-35): where the last turn stopped, what the worktree holds and
         which checks passed, so the AI picks up from there instead of starting over."""
@@ -450,6 +471,7 @@ class Executor:
         changes: list,
         *,
         guidelines: list[str],
+        main_note: str = "",
     ) -> prompt_pack.StagePrompt:
         office = self.office
         template = await office.stages.template_of(ticket)
@@ -491,7 +513,7 @@ class Executor:
             office_runs_tests=bool(command_list((project.profile if project else None) or {}, "test")),
             sources=sources,
             context=doc_context,
-            recovery_note=await self._recovery_note(ticket, stage_run, wake, cwd),
+            recovery_note="\n\n".join(n for n in (main_note, await self._recovery_note(ticket, stage_run, wake, cwd)) if n),
             redo=redo,
             directives=await office.stages.directives(ticket),
             requirements_rev=next((d.approved_revision for d in documents if d.key == "requirements"), None),

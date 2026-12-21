@@ -454,6 +454,25 @@ async def test_ac10_quota_hold_threshold_95_percent(office: Office, runtime: Fak
     assert len(runtime.specs) == runs
 
 
+async def test_quota_hold_share_comes_from_the_settings(office: Office, runtime: FakeRuntime) -> None:
+    office.settings.quota_hold = 0.99
+    office.scheduler.observe_rate_limit(warning(0.97, 3600))
+
+    await start(office)
+
+    assert len(runtime.specs) == 1
+
+
+async def test_saved_quota_is_judged_again_with_a_new_share_after_restart(office: Office, runtime: FakeRuntime) -> None:
+    office.scheduler.observe_rate_limit(warning(0.97, 3600))  # held at the default 0.95
+    office.settings.quota_hold = 0.99
+    office.scheduler = Scheduler(office, office.settings.max_concurrent_runs)
+
+    await start(office)
+
+    assert len(runtime.specs) == 1
+
+
 async def test_ac10_quota_97_percent_after_reset_runs_ticket(office: Office, runtime: FakeRuntime) -> None:
     office.scheduler.observe_rate_limit(warning(0.97, -1))
 

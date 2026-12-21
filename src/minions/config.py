@@ -35,6 +35,8 @@ class Settings(BaseModel):
     key_prefix: str = "AO"
     language: str = "Vietnamese"  # language actors use with the user
     max_concurrent_runs: int = 2  # ~0.4 GB RAM per run
+    # share of a quota used from which no new ticket run starts until its reset (AO-49 BR-4); 1 or more = never hold
+    quota_hold: float = 0.95
     test_scope: str = "changed"  # office test checks: "changed" = tests the change needs, "all" = the whole suite every time
     # optional test checks the office does not run unless a ticket turns them on (services/test_scope.py OPTIONAL)
     checks_off: list[str] = ["flaky_rerun"]

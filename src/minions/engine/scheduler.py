@@ -30,7 +30,6 @@ log = logging.getLogger(__name__)
 CLOSED = {TicketStatus.DONE, TicketStatus.CANCELLED}
 NOT_RUN = {*CLOSED, TicketStatus.BACKLOG}  # a wake never runs these: closed, or put aside by a person (AO-99)
 FOOTPRINT_TTL_S = 30.0
-QUOTA_HOLD = 0.95  # share of the quota used from which no new ticket run starts until the reset (AO-49 BR-4)
 # A seven-day warning comes early and lasts until the reset (AO-82): the cap stays whole below the first share, halves
 # below the second and drops to 1 from there. Any other warning (five_hour, unknown kind or usage) drops it to 1.
 WEEKLY_HALF_CAP = 0.85
@@ -49,10 +48,10 @@ def _warning_cap(info: dict[str, Any], max_runs: int) -> int:
     return 1
 
 
-def _quota_hold(info: dict[str, Any]) -> float:
-    """Until when a quota report holds new ticket runs: its reset when it says QUOTA_HOLD or more is used, else 0."""
+def _quota_hold(info: dict[str, Any], share: float) -> float:
+    """Until when a quota report holds new ticket runs: its reset when it says `share` or more is used, else 0."""
     utilization, resets = info.get("utilization"), info.get("resets_at")
-    if utilization is None or not resets or float(utilization) < QUOTA_HOLD:
+    if utilization is None or not resets or float(utilization) < share:
         return 0.0
     return float(resets)
 
@@ -92,7 +91,7 @@ class Scheduler:
     def observe_rate_limit(self, info: dict[str, Any]) -> None:
         if info.get("utilization") is not None:
             # only a report that says how much is used moves the hold: a plain "allowed" after a warning says nothing
-            self._tickets_held_until = _quota_hold(info)
+            self._tickets_held_until = _quota_hold(info, self.office.settings.quota_hold)
             if self._tickets_held_until > time.time():
                 log.warning("usage at %s of the limit; no new ticket run until %s", info["utilization"], info.get("resets_at"))
         self.last_rate_limit = {**info, "seen_at": time.time(), "tickets_held_until": self._tickets_held_until}
@@ -119,7 +118,11 @@ class Scheduler:
         if info.get("status") == "rejected" and resets and float(resets) > time.time():
             self._paused_until = float(resets)  # still over the limit: do not start runs that would fail
         held = info.get("tickets_held_until")
-        self._tickets_held_until = float(held) if isinstance(held, int | float) else _quota_hold(info)
+        if info.get("utilization") is not None or not isinstance(held, int | float):
+            # the share may have changed since the report was saved: judge the saved report again
+            self._tickets_held_until = _quota_hold(info, self.office.settings.quota_hold)
+        else:  # the last report gave no usage: the hold an earlier report set still stands
+            self._tickets_held_until = float(held)
         # a file saved before AO-100 has no map of warnings: its last report is the only one known
         saved = info.pop("warnings", None)
         reports = saved.values() if isinstance(saved, dict) else [info]
@@ -147,7 +150,7 @@ class Scheduler:
         return limiting
 
     def quota_hold(self) -> dict[str, Any] | None:
-        """{until, utilization, kind} while the quota holds new ticket runs: used up to QUOTA_HOLD, rejected, or a
+        """{until, utilization, kind} while the quota holds new ticket runs: used up to settings.quota_hold, rejected, or a
         warning that lowers the cap (`until` is a Unix time, None when the report gave no reset in the future; `kind`
         is the limit that holds, e.g. five_hour or seven_day); else None."""
         now = time.time()
